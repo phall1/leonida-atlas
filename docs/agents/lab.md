@@ -1,0 +1,1 @@
+- [Flamingo Sky](the-lab.md): a seeded constellation made from mapped flamingos.
