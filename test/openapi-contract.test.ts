@@ -10,7 +10,7 @@ const Input = Schema.Struct({
   limit: small,
   shift: Schema.Int.check(Schema.isBetween({ minimum: -50, maximum: 50 })),
   roundTrip: Schema.Boolean,
-  q: Schema.Literals(["Vice", "bank", "beach", "mural"]),
+  q: Schema.Union([Schema.Literals(["Vice", "bank", "beach", "mural"]), Schema.String.check(Schema.isMaxLength(40))]),
   place: Schema.Literals(["gtavimap:mural_1010_01", "gtavimap:mural_1010_02"])
 })
 type Input = typeof Input.Type
@@ -75,14 +75,14 @@ describe("served OpenAPI contract", () => {
     const response = await app.handler(new Request("http://atlas.test/api/openapi.json"))
     expect(response.status).toBe(200)
     spec = await response.json() as OpenApi.OpenAPISpec
-    samples = await Effect.runPromise(Arbitrary.sampleEffect(Arbitrary.schema(Input), { seed: "atlas-http-contract", count: 5 }))
+    samples = await Effect.runPromise(Arbitrary.sampleEffect(Arbitrary.schema(Input), { seed: "atlas-http-contract", count: 12 }))
   }, 180_000)
   afterAll(async () => { await app?.dispose() })
 
   test("every published method and path has an input generator", () => {
+    const verbs = new Set(["get", "put", "post", "delete", "options", "head", "patch", "trace"])
     const published = Object.entries(spec.paths).flatMap(([path, methods]) =>
-      Object.entries(methods).filter(([, op]) => typeof op === "object" && "operationId" in op)
-        .map(([method]) => `${method.toUpperCase()} ${path}`))
+      Object.keys(methods).filter((method) => verbs.has(method)).map((method) => `${method.toUpperCase()} ${path}`))
     expect(Object.keys(operations).sort()).toEqual(published.sort())
   })
 

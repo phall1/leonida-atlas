@@ -115,6 +115,12 @@ describe("MCP Streamable HTTP", () => {
       expect(await ack.text()).toBe("")
       const list = await envelope<ToolList>(await post({ id: "list", method: "tools/list", params: {} }, headers), "list")
       expect(list.result.tools).toContainEqual(expect.objectContaining({ name: "get_entity" }))
+      const lookup = await envelope<CallResult>(await post({
+        id: "lookup", method: "tools/call", params: { name: "get_entity", arguments: { id: "chapter:3" } }
+      }, headers), "lookup")
+      expect(lookup.result.isError ?? false).toBe(false)
+      const record = lookup.result.content.find((item) => item.type === "text")
+      expect(JSON.parse(record!.text)).toMatchObject({ entity: { id: "chapter:3" } })
       const end = await app.handler(new Request(endpoint, { method: "DELETE", headers }))
       // Client-initiated termination is optional.
       if (end.ok) {
