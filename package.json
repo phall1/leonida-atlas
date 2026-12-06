@@ -18,7 +18,7 @@
     "data:build": "bun scripts/build-data.ts",
     "basemap:build": "bun scripts/build-basemap.ts --no-pmtiles",
     "tiles": "bun scripts/build-tiles.ts --force && bun scripts/build-shell.ts",
-    "deploy": "bun run data:sql && bun run assets && alchemy deploy --stage prod --profile ${ALCHEMY_PROFILE:-phux} --yes && curl -fsS -o /dev/null --max-time 60 https://gta.phall.io/api/health && echo 'store warm'",
+    "deploy": "bun run data:sql && bun run assets && alchemy deploy --stage prod --profile ${ALCHEMY_PROFILE:-phux} --yes && bun scripts/wait-live.ts",
     "plan": "bun run data:sql && bun run assets && alchemy plan --stage prod --profile ${ALCHEMY_PROFILE:-phux}",
     "prepare": "effect-tsgo patch --typescript --oxlint",
     "serve": "bun run db:local && bun src/local.ts",
