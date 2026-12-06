@@ -11,7 +11,9 @@ import { DurableObject } from "cloudflare:workers"
 import { Layer, Scheduler } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
 import { Atlas, RoadGraph } from "./atlas/Atlas.ts"
-import { STATEMENT_SEPARATOR } from "./atlas/Store.ts"
+import { edgeCached, wantsMarkdown } from "./atlas/EdgeCache.ts"
+import { fetchSnapshot, snapshotType } from "./atlas/Snapshots.ts"
+import { importBatches } from "./atlas/Store.ts"
 import type { RoadGraphData } from "./atlas/Roads.ts"
 import { Routes } from "./server/Http.ts"
 
@@ -25,9 +27,6 @@ const asset = async (env: Env, path: string) => {
   if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`)
   return response
 }
-
-/** Statements per import transaction: each batch stays well inside the 30 s `blockConcurrencyWhile` limit. */
-const IMPORT_BATCH = 300
 
 const SyncScheduler = Layer.succeed(Scheduler.Scheduler, new Scheduler.MixedScheduler("sync"))
 
@@ -73,29 +72,21 @@ export class AtlasStore extends DurableObject<Env> {
     // Stream the script so the whole text never sits in memory at once (the DO has 128 MB).
     const reader = gz.body!.pipeThrough(new DecompressionStream("gzip")).pipeThrough(new TextDecoderStream()).getReader()
     const started = Date.now()
-    let buffer = ""
-    let batch: Array<string> = []
     let count = 0
-    const flush = async () => {
-      const statements = batch
-      batch = []
+    let batches = 0
+    let maxBatchMs = 0
+    for await (const statements of importBatches(reader)) {
+      const startedBatch = Date.now()
       count += statements.length
+      batches++
       await this.ctx.blockConcurrencyWhile(async () => {
         this.ctx.storage.transactionSync(() => {
           for (const statement of statements) this.ctx.storage.sql.exec(statement)
         })
       })
+      maxBatchMs = Math.max(maxBatchMs, Date.now() - startedBatch)
     }
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (value) buffer += value
-      const parts = buffer.split(STATEMENT_SEPARATOR)
-      buffer = done ? "" : parts.pop()!
-      for (const statement of parts) if (statement.trim()) batch.push(statement)
-      if (batch.length >= IMPORT_BATCH || (done && batch.length > 0)) await flush()
-      if (done) break
-    }
-    console.log(JSON.stringify({ event: "atlas.imported", version, statements: count, ms: Date.now() - started }))
+    console.log(JSON.stringify({ event: "atlas.imported", version, statements: count, batches, maxBatchMs, ms: Date.now() - started }))
   }
 
   override async fetch(request: Request) {
@@ -136,11 +127,10 @@ const HOME_LINKS = [
   '</sitemap.xml>; rel="sitemap"; type="application/xml"'
 ].join(", ")
 
-const wantsMarkdown = (request: Request) => /\btext\/markdown\b/.test(request.headers.get("accept") ?? "")
-
 /** Read-only GETs are cached at the edge for a few minutes, keyed on the deploy so a new deploy shows at once. */
 const cacheable = (request: Request, pathname: string) =>
-  request.method === "GET" && pathname !== "/api/health" && pathname !== "/mcp" && !pathname.startsWith("/mcp/") && !pathname.startsWith("/api/docs")
+  request.method === "GET" && request.url.length <= 3000 && !request.headers.has("range") && !request.headers.has("authorization") &&
+  pathname !== "/api/health" && pathname !== "/mcp" && !pathname.startsWith("/mcp/") && !pathname.startsWith("/api/docs")
 
 const withHeaders = (response: Response, headers: Record<string, string>) => {
   const out = new Response(response.body, response)
@@ -149,29 +139,30 @@ const withHeaders = (response: Response, headers: Record<string, string>) => {
 }
 
 /** This deploy's id (written by `bun run assets`), so a deploy never serves pages cached by the previous one. */
-let buildId: Promise<string> | undefined
-const currentBuild = (env: Env) =>
-  buildId ??= env.ASSETS.fetch(new Request("https://assets.local/data/build.json"))
-    .then((r) => (r.ok ? r.json() as Promise<{ id: string }> : { id: "dev" }))
-    .then((b) => b.id, () => "dev")
+let buildId: string | undefined
+const currentBuild = async (env: Env) => {
+  if (buildId) return buildId
+  // Cache the value, not in-flight binding I/O tied to another request.
+  const build = await env.ASSETS.fetch(new Request("https://assets.local/data/build.json"))
+    .then((r) => r.ok ? r.json() as Promise<{ id?: string }> : undefined)
+    .catch(() => undefined)
+  if (typeof build?.id === "string" && build.id) buildId = build.id
+  return buildId
+}
 
 const fromStore = async (request: Request, env: Env, ctx: ExecutionContext, pathname: string) => {
-  const store = env.ATLAS.getByName("atlas")
-  if (!cacheable(request, pathname)) return withHeaders(await store.fetch(request), CORS)
-  // The cache key carries the representation, since pages negotiate HTML or Markdown on Accept.
-  const keyUrl = new URL(request.url)
-  if (wantsMarkdown(request)) keyUrl.searchParams.set("__format", "md")
-  keyUrl.searchParams.set("__build", await currentBuild(env))
-  const key = new Request(keyUrl.toString(), { method: "GET" })
+  const type = snapshotType(pathname)
+  if (type) {
+    const snapshot = await fetchSnapshot(request, type, (req) => env.ASSETS.fetch(req))
+    if (snapshot) return withHeaders(snapshot, CORS)
+  }
+  const origin = async (req: Request) => withHeaders(await env.ATLAS.getByName("atlas").fetch(req), CORS)
+  if (!cacheable(request, pathname)) return origin(request)
+  const build = await currentBuild(env)
+  if (!build) return origin(request)
   // The DOM lib in this tsconfig hides the Workers-only `caches.default`.
   const cache = (caches as unknown as { readonly default: Cache }).default
-  const hit = await cache.match(key)
-  if (hit) return hit
-  const response = await store.fetch(request)
-  if (!response.ok) return withHeaders(response, CORS)
-  const cached = withHeaders(response, { ...CORS, "cache-control": response.headers.get("cache-control") ?? "public, max-age=300" })
-  ctx.waitUntil(cache.put(key, cached.clone()))
-  return cached
+  return edgeCached(request, build, cache, origin, (promise) => ctx.waitUntil(promise))
 }
 
 export default {

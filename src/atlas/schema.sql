@@ -48,6 +48,9 @@ CREATE TABLE places (
   json TEXT NOT NULL
 );
 CREATE INDEX places_xy ON places (x, y);
+-- Cover area counts without changing the index order used by nearby/place queries.
+-- Non-null category is always >= ''; only the counts query uses that predicate.
+CREATE INDEX places_area_counts ON places (x, y, category) WHERE category >= '';
 CREATE INDEX places_category ON places (category);
 CREATE INDEX places_layer ON places (layer);
 CREATE INDEX places_vehicle ON places (vehicle);

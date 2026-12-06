@@ -489,7 +489,7 @@ export class Atlas extends Context.Service<Atlas, {
           return parsePlaces(rows).filter((p, i, all) => all.findIndex((q) => q.name === p.name) === i).slice(0, 12)
         })
         const [counts, highlightPlaces, areaStr] = yield* Effect.all([
-          sql<{ category: string; n: number }>`SELECT category, COUNT(*) AS n FROM places WHERE ${inBox} GROUP BY category ORDER BY n DESC`,
+          sql<{ category: string; n: number }>`SELECT category, COUNT(*) AS n FROM places WHERE category >= '' AND ${inBox} GROUP BY category ORDER BY n DESC`,
           fetchHighlights,
           nearestNonEmptyArea(x, y)
         ], { concurrency: 3 })
