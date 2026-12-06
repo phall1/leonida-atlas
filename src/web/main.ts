@@ -1,13 +1,5 @@
 import "./style.css"
-import { Effect, Layer } from "effect"
-import { FetchHttpClient } from "effect/http"
-import { BrowserHost } from "effect/ui/html"
-import { App, AppLayers } from "./App.ts"
-import { ClientLayer } from "./Client.ts"
 
-BrowserHost.mount(App, {}, document.getElementById("app")!).pipe(
-  Layer.provide(Layer.mergeAll(AppLayers, ClientLayer)),
-  Layer.provide(FetchHttpClient.layer),
-  Layer.launch,
-  Effect.runFork
-)
+// The page already shows the island (the inline shell). Let the browser paint
+// it before the app and MapLibre (preloaded in parallel) take the main thread.
+requestAnimationFrame(() => setTimeout(() => void import("./boot.ts"), 0))

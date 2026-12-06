@@ -1,5 +1,53 @@
-@import "tailwindcss";
+@import "tailwindcss" source(".");
 
 html, body, #app { height: 100%; margin: 0; }
-body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; background: #0b1d2a; }
-.maplibregl-ctrl-attrib { font-size: 10px; }
+body {
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: #0a1822;
+  overscroll-behavior: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* The MapLibre rules this map uses (its full stylesheet is 70 KB, mostly control icons we don't show). */
+.maplibregl-map { overflow: hidden; position: relative; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
+.maplibregl-canvas { position: absolute; left: 0; top: 0; }
+.maplibregl-canvas-container.maplibregl-interactive { cursor: grab; user-select: none; -webkit-user-select: none; }
+.maplibregl-canvas-container.maplibregl-interactive:active { cursor: grabbing; }
+.maplibregl-canvas-container.maplibregl-touch-zoom-rotate,
+.maplibregl-canvas-container.maplibregl-touch-zoom-rotate .maplibregl-canvas { touch-action: pan-x pan-y; }
+.maplibregl-canvas-container.maplibregl-touch-drag-pan,
+.maplibregl-canvas-container.maplibregl-touch-drag-pan .maplibregl-canvas { touch-action: pinch-zoom; }
+.maplibregl-canvas-container.maplibregl-touch-zoom-rotate.maplibregl-touch-drag-pan,
+.maplibregl-canvas-container.maplibregl-touch-zoom-rotate.maplibregl-touch-drag-pan .maplibregl-canvas { touch-action: none; }
+.maplibregl-boxzoom { position: absolute; top: 0; left: 0; width: 0; height: 0; background: #fff; border: 2px dotted #202020; opacity: .3; }
+
+/* Hover / tap tooltip. */
+.atlas-tip {
+  position: absolute; left: 0; top: 0; z-index: 3; pointer-events: none;
+  display: flex; flex-direction: column; gap: 1px; max-width: 240px;
+  padding: 6px 10px 6px 11px; border-radius: 8px;
+  background: rgba(6, 12, 16, .94); border: 1px solid rgba(255, 255, 255, .08);
+  box-shadow: inset 3px 0 0 var(--tip-color, #e2e8f0), 0 8px 24px rgba(0, 0, 0, .45);
+  font-size: 12px; line-height: 1.3; color: #f1f5f9; white-space: nowrap;
+  opacity: 0; transition: opacity .1s ease; will-change: transform;
+}
+.atlas-tip.on { opacity: 1; }
+.atlas-tip b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.atlas-tip span { font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+
+/* Zoom buttons: desktop only (phones pinch). */
+.atlas-zoom { position: absolute; right: 12px; top: 60px; z-index: 2; display: none; flex-direction: column; border-radius: 10px; overflow: hidden; border: 1px solid rgba(255, 255, 255, .08); background: rgba(8, 15, 20, .92); }
+.atlas-zoom button { width: 36px; height: 34px; font-size: 18px; line-height: 1; color: #cbd5e1; background: none; border: 0; cursor: pointer; }
+.atlas-zoom button + button { border-top: 1px solid rgba(255, 255, 255, .06); }
+.atlas-zoom button:hover { color: #fff; background: rgba(255, 255, 255, .06); }
+@media (min-width: 640px) { .atlas-zoom { display: flex; } }
+
+/* Chips and blips in the panel. */
+.blip { display: inline-block; flex: none; width: 18px; height: 18px; background-size: contain; background-repeat: no-repeat; }
+.chip-row { scrollbar-width: none; }
+.chip-row::-webkit-scrollbar { display: none; }
+@keyframes hint-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.hint-in { animation: hint-in .35s ease both; }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.rise { animation: rise .18s ease-out both; }
+@media (prefers-reduced-motion: reduce) { .hint-in, .rise, .atlas-tip, #shell { animation: none; transition: none; } }

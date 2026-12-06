@@ -102,7 +102,7 @@ export const Scene3D = Html.component({
     Lifecycle: ($, { lifecycle }) => (lifecycle._tag === "FailedScene" ? $.evolve({ error: lifecycle.reason }) : $.model)
   },
   view: (h, model) =>
-    h.div.class("absolute inset-0 z-[4] bg-[#0b1d2a]").children(
+    h.div.class("absolute inset-0 z-[4] bg-[#0a1822]").children(
       EffectThreeUi.view({
         scene: scene({
           camera: model.camera,
@@ -117,7 +117,7 @@ export const Scene3D = Html.component({
       h.div.class("pointer-events-none absolute bottom-24 right-3 rounded-lg bg-slate-950/70 px-3 py-2 text-xs text-slate-300 sm:bottom-3").children(
         model.error ? `3D view failed: ${model.error}` : model.loaded ? "Drag to orbit · right-drag to pan · scroll to zoom · height ×2" : "Loading 3D…"
       ),
-      h.button.class("absolute right-3 top-3 rounded-lg bg-slate-900/90 px-3 py-2 text-xs text-slate-200 ring-1 ring-white/10 hover:bg-slate-800")
+      h.button.class("absolute right-14 top-3 h-9 rounded-[10px] bg-slate-900/90 px-3 py-2 text-xs text-slate-200 ring-1 ring-white/10 hover:bg-slate-800")
         .attr("type", "button")
         .on("click", Scene3DMessage.ResetCamera())
         .children("Reset view")

@@ -1,0 +1,27 @@
+{
+  "version": "1761be7e2c0b",
+  "minzoom": 9,
+  "maxzoom": 16,
+  "tiles": 1360,
+  "bytes": 9315456,
+  "places": 30093,
+  "labels": 81,
+  "colors": {
+    "collectibles": "#f5b942",
+    "stunts": "#ff7a45",
+    "robberies": "#ef4444",
+    "crime": "#b91c1c",
+    "shops": "#38bdf8",
+    "food": "#fb923c",
+    "vehicle-services": "#22d3ee",
+    "vehicles": "#a3e635",
+    "transit": "#818cf8",
+    "activities": "#34d399",
+    "racing": "#facc15",
+    "encounters": "#e879f9",
+    "mysteries": "#c084fc",
+    "amenities": "#94a3b8",
+    "landmarks": "#f472b6",
+    "wildlife": "#84cc16"
+  }
+}

@@ -17,13 +17,14 @@
     "data:fetch": "bun scripts/fetch-sources.ts",
     "data:build": "bun scripts/build-data.ts",
     "basemap:build": "bun scripts/build-basemap.ts --no-pmtiles",
+    "tiles": "bun scripts/build-tiles.ts --force && bun scripts/build-shell.ts",
     "deploy": "bun run data:sql && bun run assets && alchemy deploy --stage prod --profile ${ALCHEMY_PROFILE:-phux} --yes && curl -fsS -o /dev/null --max-time 60 https://gta.phall.io/api/health && echo 'store warm'",
     "plan": "bun run data:sql && bun run assets && alchemy plan --stage prod --profile ${ALCHEMY_PROFILE:-phux}",
     "prepare": "effect-tsgo patch --typescript --oxlint",
     "serve": "bun run db:local && bun src/local.ts",
     "data:sql": "bun scripts/emit-sql.ts",
     "db:local": "bun scripts/local-db.ts",
-    "assets": "mkdir -p public/data && cp data/roads.json public/data/roads.json && bun scripts/build-scene3d.ts && bun scripts/emit-downloads.ts && echo \"{\\\"id\\\":\\\"$(date +%s)\\\"}\" > public/data/build.json",
+    "assets": "mkdir -p public/data && cp data/roads.json public/data/roads.json && bun scripts/build-scene3d.ts && bun scripts/emit-downloads.ts && bun scripts/build-tiles.ts && bun scripts/build-shell.ts && echo \"{\\\"id\\\":\\\"$(date +%s)\\\"}\" > public/data/build.json",
     "data:schema": "bun scripts/emit-schema.ts"
   },
   "dependencies": {
