@@ -34,6 +34,7 @@ import { CuratedFile } from "../src/domain/Curated.ts"
 import { type AtlasGta, type RobberyProfile, buildKnowledge, chapterMention, parseRobberyProfiles } from "./build/knowledge.ts"
 import { applyReviewedFacts, EvidenceFile } from "./build/reviewed-facts.ts"
 import { parseGangCompletion, parseModelLabels } from "./build/hash-database.ts"
+import { coverageMarkdown } from "./coverage.ts"
 
 const root = new URL("../", import.meta.url).pathname
 
@@ -489,6 +490,7 @@ const program = Effect.gen(function*() {
     offsets.push(targets.length)
   }
   yield* fs.writeFileString(path.join(root, "data", "roads.json"), JSON.stringify({ unit: "dm", xy, offsets, targets }))
+  yield* fs.writeFileString(path.join(root, "docs", "data-coverage.md"), coverageMarkdown(valid))
   const byLayer = Object.fromEntries(valid.layers.map((l) => [l.id, valid.categories.filter((c) => c.layer === l.id).reduce((n, c) => n + c.count, 0)]))
   yield* Console.log(
     `atlas.json: ${valid.entities.length} entities, ${valid.places.length} places, ${valid.categories.length} categories, ${valid.regions.length} regions, ${valid.vehicles.length} vehicles, ${valid.weapons.length} weapons, ${valid.species.length} species`
