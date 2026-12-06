@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -59,3 +60,16 @@ jobs:
           curl -fsS --retry 5 --retry-delay 5 --max-time 60 https://gta.phall.io/api/health
           curl -fsS https://gta.phall.io/llms.txt | head -1
           curl -fsS 'https://gta.phall.io/api/v1/entities?type=chapter&limit=1' > /dev/null
+
+  agent-readiness:
+    name: Verify live agent discovery and content negotiation
+    needs: [check, deploy]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.check.result == 'success' && needs.deploy.result != 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun scripts/check-agent-readiness.ts
