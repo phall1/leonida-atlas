@@ -1,5 +1,5 @@
 import { Context, Effect, Layer } from "effect"
-import { SqlClient, SqlError } from "effect/sql"
+import { SqlClient, SqlError, Statement } from "effect/sql"
 import type { Category, Layer as AtlasLayer, Place, Region, Source, Species, Vehicle, Weapon } from "../domain/Atlas.ts"
 import {
   AVERAGE_SPEED,
@@ -40,7 +40,7 @@ import { makePlanner } from "./Planner.ts"
 import { enrichCampaign } from "./PlannerCampaign.ts"
 import { makeTour } from "./PlannerTour.ts"
 import { type RoadGraphData, Roads, simplify } from "./Roads.ts"
-import { INTENTS, matchToken, queryTokens, stem, tokenize } from "./Text.ts"
+import { containedNames, ftsAnd, ftsOr, INTENTS, matchToken, plain, queryTokens, searchPlan, stem, tokenize } from "./Text.ts"
 
 /** Road geometry for routing. The Worker reads it from static assets, Bun from `data/`. */
 export class RoadGraph extends Context.Service<RoadGraph, Effect.Effect<Roads, AtlasUnavailable>>()("leonida/atlas/RoadGraph") {
@@ -207,30 +207,55 @@ export class Atlas extends Context.Service<Atlas, {
         return parsePlaces(rows).map((p) => toHit(l, p, { x, y }))
       }, sqlUnavailable)
 
+      const areaBoost = (locations: ReadonlyArray<{ readonly name: string }>) => {
+        return sql.join(" ", false)(locations.map((region, index) =>
+          sql`+ CASE WHEN p.area LIKE ${`%${region.name}%`} THEN ${index === 0 ? 6 : 3} ELSE 0 END`))
+      }
       const search = Effect.fn("Atlas.search")(function*(params: SearchParams) {
         const l = yield* lookup
-        const tokens = queryTokens(params.q).filter((t) => /^[a-z0-9]+$/.test(t))
-        const categories = matchCategories(l, params.q)
-        const regionMatches = tokens.length > 0 ? l.regions.filter((r) => tokens.every((t) => matchToken(tokenize(r.name).map(stem), stem(t)) > 0)).slice(0, 5) : []
-        if (tokens.length === 0) return { query: params.q, total: 0, hits: [], categories, regions: regionMatches }
-        const boosted = categories.slice(0, 2).map((c) => c.id)
-        const near = params.near
-        const run = (match: string) =>
+        const plan = searchPlan(params.q)
+        const locations = containedNames(params.q, l.regions).slice(0, 3)
+        const locationWords = new Set(locations.flatMap((region) => plain(region.name).split(" ")))
+        const groups = plan.groups.filter((group) => group.some((token) => !locationWords.has(token)))
+        const matched = matchCategories(l, plan.text)
+        const hinted = plan.categories.flatMap((id) => {
+          const category = l.categoryById.get(id)
+          return category ? [category] : []
+        })
+        const categories = [...hinted, ...matched.filter((category) => !hinted.some((hint) => hint.id === category.id))].slice(0, 6)
+        const boosted = (hinted.length ? hinted : matched.slice(0, 2)).map((category) => category.id)
+        const regions = locations.length ? locations : l.regions.filter((region) =>
+          plan.groups.length > 0 && plan.groups.every(([token]) => matchToken(tokenize(region.name).map(stem), stem(token!)) > 0)).slice(0, 5)
+        const primary = locations[0]
+        const near = params.near ?? (primary ? { x: primary.position.x, y: primary.position.y } : undefined)
+        if (groups.length === 0 && boosted.length === 0 && locations.length === 0) return { query: params.q, total: 0, hits: [], categories, regions }
+        const limit = params.limit ?? 25
+        const categorySql = boosted.length > 0 ? sql`+ CASE WHEN p.category IN ${sql.in(boosted)} THEN ${hinted.length ? 16 : 6} ELSE 0 END` : sql``
+        const distancePenalty = near ? sql`- (${sql.literal(distanceSql(num(near.x), num(near.y), "p."))}) / 4.0e8` : sql``
+        const rank = sql`${categorySql} ${areaBoost(locations)} ${distancePenalty}`
+        const filters = sql`${params.layer ? sql`AND p.layer = ${params.layer}` : sql``} ${params.category ? sql`AND p.category = ${params.category}` : sql``}`
+        const runFts = (match: string) =>
           sql<{ json: string; score: number }>`
-            SELECT p.json AS json, (-bm25(places_fts, 0, 10, 4, 3, 1)
-              ${boosted.length > 0 ? sql`+ CASE WHEN p.category IN ${sql.in(boosted)} THEN 6 ELSE 0 END` : sql``}
-              ${near ? sql`- (${sql.literal(distanceSql(num(near.x), num(near.y), "p."))}) / 4.0e8` : sql``}
-            ) AS score
+            SELECT p.json AS json, (-bm25(places_fts, 0, 10, 4, 3, 1) ${rank}) AS score
             FROM places_fts JOIN places p ON p.id = places_fts.id
             WHERE places_fts MATCH ${match}
-            ${params.layer ? sql`AND p.layer = ${params.layer}` : sql``}
-            ${params.category ? sql`AND p.category = ${params.category}` : sql``}
-            ORDER BY score DESC
-            LIMIT ${params.limit ?? 25}`
-        let rows = yield* run(tokens.map((t) => `"${t}"*`).join(" "))
-        if (rows.length === 0 && tokens.length > 1) rows = yield* run(tokens.map((t) => `"${t}"*`).join(" OR "))
-        const hits = rows.map((r) => toHit(l, JSON.parse(r.json) as Place, near, r.score))
-        return { query: params.q, total: hits.length, hits, categories, regions: regionMatches }
+            ${filters}
+            ORDER BY score DESC, p.id
+            LIMIT ${limit}`
+        const runPlaces = (where: Statement.Fragment) =>
+          sql<{ json: string; score: number }>`
+            SELECT p.json AS json, (0 ${rank}) AS score
+            FROM places p
+            WHERE ${where}
+            ${filters}
+            ORDER BY score DESC, p.id
+            LIMIT ${limit}`
+        let rows = groups.length ? yield* runFts(ftsAnd(groups)) : []
+        if (!rows.length && boosted.length) rows = yield* runPlaces(sql`p.category IN ${sql.in(boosted)}`)
+        if (!rows.length && groups.length > 1) rows = yield* runFts(ftsOr(groups))
+        if (!groups.length && locations.length) rows = yield* runPlaces(sql.or(locations.map((region) => sql`p.area LIKE ${`%${region.name}%`}`)))
+        const hits = rows.map((r) => toHit(l, JSON.parse(r.json) as Place, params.near, r.score))
+        return { query: params.q, total: hits.length, hits, categories, regions }
       }, sqlUnavailable)
 
       const vehicleHit = (l: Lookup, vehicle: Vehicle, near: { readonly x: number; readonly y: number } | undefined, spawnLimit: number) =>

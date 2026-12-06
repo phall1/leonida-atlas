@@ -22,7 +22,6 @@ export const queryTokens = (text: string) => {
 /** Naive English stemming so "stores" finds "store" and "jumps" finds "jump". */
 export const stem = (t: string) => (t.length > 4 && t.endsWith("ies") ? `${t.slice(0, -3)}y` : t.length > 3 && t.endsWith("s") && !t.endsWith("ss") ? t.slice(0, -1) : t)
 
-
 export const matchToken = (words: ReadonlyArray<string>, token: string) => {
   let best = 0
   for (const w of words) {
@@ -32,6 +31,9 @@ export const matchToken = (words: ReadonlyArray<string>, token: string) => {
   }
   return best
 }
+
+/** Letters and digits only, so a search token can never break the FTS query. */
+export const plain = (text: string) => tokenize(text).join(" ")
 
 /** Intent words → categories and layers, so "I want a car" is answerable without a model. */
 export const INTENTS: ReadonlyArray<{ readonly words: ReadonlyArray<string>; readonly title: string; readonly why: string; readonly categories?: ReadonlyArray<string>; readonly layers?: ReadonlyArray<string>; readonly vehicles?: boolean }> = [
@@ -66,3 +68,159 @@ export const INTENTS: ReadonlyArray<{ readonly words: ReadonlyArray<string>; rea
   { words: ["home", "safehouse", "sleep", "save", "house", "property", "garage"], title: "Head home", why: "Safehouses and garages.", categories: ["landmark-safehouses", "garages", "purchasable-garages"] }
 ]
 
+
+/** Player phrases rewritten into words the index actually contains. */
+const PHRASES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bcop cars?\b/i, "law enforcement"],
+  [/\bshoes\b/i, "footwear"],
+  [/\bpay\s*'?n\s*'?\s*spray\b/i, "pay spray"],
+  [/\bpay\s+and\s+spray\b/i, "pay spray"],
+  [/\bpns\b/i, "pay spray"],
+  [/\blose\s+the\s+(cops|police)\b/i, "pay spray"],
+  [/\bwanted\s+levels?\b/i, "pay spray"],
+  [/\bammu[\s-]*nation\b/i, "gun store"],
+  [/\bammunation\b/i, "gun store"],
+  [/\bammo[\s-]*nation\b/i, "gun store"],
+  [/\bcash\s+machines?\b/i, "atm"],
+  [/\bcash\s+points?\b|\bcashpoints?\b/i, "atm"],
+  [/\bmotor\s*bikes?\b/i, "motorcycle"],
+  [/\bpush\s*bikes?\b/i, "bicycle"],
+  [/\bhyper\s*cars?\b/i, "hyper"],
+  [/\bsuper\s*cars?\b/i, "super"],
+  [/\bsafe\s*houses?\b/i, "safehouse"],
+  [/\bnight\s*clubs?\b/i, "nightclub"],
+  [/\bjewell?ery\b/i, "jewelry"],
+  [/\bjewell?ers?\b/i, "jewelry"],
+  [/\bstunt\s+jumps?\b/i, "stunt jump"],
+  [/\bbase\s+jumps?\b/i, "base jump"],
+  [/\bmini\s*golf\b/i, "minigolf"],
+  [/\bfood\s+trucks?\b/i, "food truck"],
+  [/\b(?:ev|electric)\s+chargers?\b/i, "charger"],
+  [/\bcharging\s+stations?\b/i, "charger"],
+  [/\b(?:gas|petrol)\s+stations?\b/i, "gas station"],
+  [/\bmod\s+shops?\b/i, "mod shop"],
+  [/\blos\s+santos\s+customs\b/i, "mod shop"],
+  [/\blsc\b/i, "mod shop"],
+  [/\bcar\s+washes?\b/i, "car wash"],
+  [/\bgun\s+(?:shops?|stores?)\b/i, "gun store"],
+  [/\btrain\s+stations?\b/i, "train station"],
+  [/\bbus\s+stops?\b/i, "bus stop"],
+  [/\bshooting\s+ranges?\b/i, "shooting range"],
+  [/\bfast\s+food\b/i, "fast food"],
+  [/\bconvenience\s+stores?\b/i, "convenience"],
+  [/\bcorner\s+shops?\b/i, "convenience"],
+  [/\bpawn\s+shops?\b/i, "pawn"],
+  [/\bliquor\s+stores?\b/i, "liquor"],
+  [/\bhair\s*cuts?\b/i, "barber"],
+  [/\btattoo\s+(?:parlours?|parlors?|shops?)\b/i, "tattoo"],
+  [/\bjet\s*skis?\b/i, "jetski"],
+  [/\boff[\s-]*road\b/i, "offroad"],
+  [/\bquad\s*bikes?\b/i, "quad"],
+  [/\bpolice\s+stations?\b/i, "policestation"],
+  [/\bcop\s+shops?\b/i, "policestation"],
+  [/\bsports?\s+cars?\b/i, "sports car"],
+  [/\bmuscle\s+cars?\b/i, "muscle"],
+  [/\bpickup\s+trucks?\b/i, "pickup"]
+]
+
+export const rewritePhrases = (text: string) => PHRASES.reduce((out, [pattern, to]) => out.replace(pattern, to), text)
+
+/** Ranking words that are not place names. They must not be required FTS terms. */
+const MODIFIERS = new Set(["fastest", "quickest", "nearest", "closest", "biggest", "cheapest", "best"])
+
+/** OR-alternatives for a query token. Never extra AND terms. */
+const SYNONYMS: Readonly<Record<string, ReadonlyArray<string>>> = {
+  bike: ["motorcycle", "motorbike"],
+  motorbike: ["motorcycle"],
+  motorcycle: ["motorbike"],
+  ammo: ["gun"],
+  ammu: ["gun"],
+  gun: ["ammo"],
+  heli: ["helicopter"],
+  chopper: ["helicopter"],
+  jetski: ["seashark", "boat"],
+  hyper: ["hypercar"],
+  super: ["supercar"],
+  gasstation: ["gas"],
+  policestation: ["police"],
+  nightclub: ["club"],
+  safehouse: ["safehouses"],
+  carwash: ["wash"],
+  modshop: ["mod"],
+  fastfood: ["food"],
+  trainstation: ["train"],
+  busstop: ["bus"],
+  offroad: ["off"],
+  stuntjump: ["stunt"],
+  basejump: ["base"]
+}
+
+// Ambiguous index words: prefer the category players mean over incidental name matches.
+const CATEGORY_HINTS = new Map<string, ReadonlyArray<string>>([
+  ["bank", ["big-banks", "banks"]], ["fleeca", ["big-banks", "banks"]],
+  ["bike", ["spawn-motorcycle"]], ["motorcycle", ["spawn-motorcycle"]],
+  ["tattoo", ["tattoos"]], ["gun", ["gun-stores"]],
+  ["clothes", ["casual-street", "formal", "sportswear", "souvenir-swimwear"]],
+  ["policestation", ["landmark-police-stations"]], ["police", ["landmark-police-stations"]],
+  ["boat", ["spawn-boat"]], ["offroad", ["spawn-off-road"]], ["nightclub", ["clubs"]]
+])
+
+const unique = (tokens: ReadonlyArray<string>) => [...new Set(tokens)]
+
+export interface SearchPlan {
+  readonly text: string
+  readonly groups: ReadonlyArray<ReadonlyArray<string>>
+  readonly categories: ReadonlyArray<string>
+  readonly modifiers: ReadonlyArray<string>
+}
+
+/** What a player query should match, before any I/O. */
+export const searchPlan = (text: string): SearchPlan => {
+  const rewritten = rewritePhrases(text)
+  const tokens = queryTokens(rewritten)
+  const modifiers = tokens.filter((t) => MODIFIERS.has(t))
+  const subject = tokens.filter((t) => !MODIFIERS.has(t))
+  return {
+    text: rewritten,
+    groups: subject.map((token) => unique([token, ...(Object.hasOwn(SYNONYMS, token) ? SYNONYMS[token]! : [])])),
+    categories: unique(subject.flatMap((token) => CATEGORY_HINTS.get(token) ?? CATEGORY_HINTS.get(stem(token)) ?? [])),
+    modifiers
+  }
+}
+
+const KIND_RANK: Readonly<Record<string, number>> = {
+  neighborhood: 0,
+  district: 1,
+  island: 2,
+  nature: 3,
+  city: 4,
+  county: 5,
+  state: 6
+}
+
+const nameInside = (hay: string, name: string) => {
+  const needle = plain(name)
+  return needle.length >= 3 && hay.includes(` ${needle} `)
+}
+
+/** Region names that appear as phrases in the query. Longest wins; a shorter name inside a longer hit is dropped. */
+export const containedNames = <T extends { readonly name: string; readonly kind: string }>(text: string, items: ReadonlyArray<T>): ReadonlyArray<T> => {
+  const hay = ` ${plain(text)} `
+  const hits = items.filter((item) => nameInside(hay, item.name))
+  const kept = hits.filter((item) => !hits.some((other) => other !== item && plain(other.name).includes(plain(item.name)) && other.name.length > item.name.length))
+  return kept.sort((a, b) => (KIND_RANK[a.kind] ?? 9) - (KIND_RANK[b.kind] ?? 9) || b.name.length - a.name.length)
+}
+
+/** Forms that survive FTS5's porter stemmer. Prefix queries are not stemmed, so the stem must be a prefix of the indexed token. */
+const ftsForms = (token: string) => [token, stem(token)]
+
+const quoted = (token: string) => `"${token}"*`
+
+const groupClause = (group: ReadonlyArray<string>) => {
+  const parts = unique(group.flatMap(ftsForms)).map(quoted)
+  return parts.length === 1 ? parts[0]! : `(${parts.join(" OR ")})`
+}
+
+export const ftsAnd = (groups: ReadonlyArray<ReadonlyArray<string>>) => groups.map(groupClause).join(" AND ")
+
+export const ftsOr = (groups: ReadonlyArray<ReadonlyArray<string>>) => unique(groups.flat().flatMap(ftsForms)).map(quoted).join(" OR ")
