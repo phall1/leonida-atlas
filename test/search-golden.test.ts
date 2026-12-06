@@ -17,6 +17,20 @@ const accepts = (hit: PlaceHit, spec: GoldenQuery) => {
 }
 
 describe("search relevance", () => {
+  test("area searches include ancestors beyond the two-level display label", async () => {
+    const result = await runAtlas(Atlas.use((atlas) => atlas.search({
+      q: "Vice Beach", category: "landmark-residential", near: { x: 1439.09, y: 1662.26 }, limit: 1
+    })))
+    expect(result.hits[0]?.place.id).toBe("gtadb:L102")
+    expect(result.hits[0]?.place.area.slice(2)).toContain("Vice Beach")
+  })
+
+  test("a named region does not fabricate the player's distance", async () => {
+    const result = await runAtlas(Atlas.use((atlas) => atlas.search({ q: "bank in vice city" })))
+    expect(result.hits.length).toBeGreaterThan(0)
+    expect(result.hits.every((hit) => hit.distance === undefined)).toBe(true)
+  })
+
   test("100+ player queries rank a relevant place in the top hits", async () => {
     expect(QUERIES.length).toBeGreaterThanOrEqual(100)
     const failures: Array<string> = []

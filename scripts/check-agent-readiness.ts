@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
 import type * as Discovery from "../src/server/Discovery.ts"
 
 const site = "https://gta.phall.io"
@@ -6,6 +7,7 @@ const entity = "/vehicles/thrax"
 const skill = "/.well-known/agent-skills/leonida-atlas/SKILL.md"
 const card = "/.well-known/mcp/server-card.json"
 const agent = "/.well-known/agent-card.json"
+const skillIndex = "/.well-known/agent-skills/index.json"
 const maxBytes = 2 * 1024 * 1024
 
 type Check = (body: string, headers: Headers) => void
@@ -50,9 +52,7 @@ const probes: readonly Probe[] = [
       assert.ok(doc.entries.some((entry) => entry.url === `${site}${path}`), `missing catalog link ${path}`)
     }
   })],
-  ["/.well-known/agent-skills/index.json", "application/json", json<Awaited<ReturnType<typeof Discovery.agentSkills>>>((doc) => {
-    assert.match(doc.skills.find((entry) => entry.url === skill)?.digest ?? "", /^sha256:[0-9a-f]{64}$/)
-  })],
+  [skillIndex, "application/json", includes(skill)],
   [skill, "text/markdown", includes("name: leonida-atlas", "/api/entities", "unknown")],
   ["/.well-known/search?q=thrax", "text/markdown", includes("# Search results", `${site}${entity}`)],
   [entity, "text/html", negotiated(includes(`<link rel="canonical" href="${site}${entity}">`, "<h1>", "Thrax"))],
@@ -82,6 +82,7 @@ async function readBounded(response: Response) {
 export async function checkAgentReadiness(send: (request: Request) => Promise<Response> = fetch) {
   const deadline = AbortSignal.timeout(60_000)
   const failures: string[] = []
+  let advertisedDigest: string | undefined
   for (const [path, mime, check] of probes) {
     try {
       deadline.throwIfAborted()
@@ -93,7 +94,16 @@ export async function checkAgentReadiness(send: (request: Request) => Promise<Re
       try {
         assert.equal(response.status, 200)
         assert.equal(response.headers.get("content-type")?.split(";")[0]?.trim(), mime)
-        check(await readBounded(response), response.headers)
+        const body = await readBounded(response)
+        check(body, response.headers)
+        if (path === skillIndex) {
+          const index = JSON.parse(body) as Awaited<ReturnType<typeof Discovery.agentSkills>>
+          advertisedDigest = index.skills.find((entry) => entry.url === skill)?.digest
+          assert.match(advertisedDigest ?? "", /^sha256:[0-9a-f]{64}$/)
+        }
+        if (path === skill) {
+          assert.equal(`sha256:${createHash("sha256").update(body).digest("hex")}`, advertisedDigest, "skill digest mismatch")
+        }
       } finally {
         if (!response.bodyUsed) await response.body?.cancel()
       }

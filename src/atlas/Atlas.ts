@@ -207,16 +207,16 @@ export class Atlas extends Context.Service<Atlas, {
         return parsePlaces(rows).map((p) => toHit(l, p, { x, y }))
       }, sqlUnavailable)
 
-      const areaBoost = (locations: ReadonlyArray<{ readonly name: string }>) => {
-        return sql.join(" ", false)(locations.map((region, index) =>
-          sql`+ CASE WHEN p.area LIKE ${`%${region.name}%`} THEN ${index === 0 ? 6 : 3} ELSE 0 END`))
-      }
+      // The display column only holds the first two levels. Search the complete area hierarchy.
+      const inRegion = (region: Region) => sql`EXISTS (SELECT 1 FROM json_each(p.json, '$.area') WHERE value = ${region.name})`
+      const areaBoost = (locations: ReadonlyArray<Region>) => sql.join(" ", false)(locations.map((region, index) =>
+        sql`+ CASE WHEN ${inRegion(region)} THEN ${index === 0 ? 6 : 3} ELSE 0 END`))
       const search = Effect.fn("Atlas.search")(function*(params: SearchParams) {
         const l = yield* lookup
         const plan = searchPlan(params.q)
         const locations = containedNames(params.q, l.regions).slice(0, 3)
         const locationWords = new Set(locations.flatMap((region) => plain(region.name).split(" ")))
-        const groups = plan.groups.filter((group) => group.some((token) => !locationWords.has(token)))
+        const groups = plan.groups.filter(([subject]) => !locationWords.has(subject!))
         const matched = matchCategories(l, plan.text)
         const hinted = plan.categories.flatMap((id) => {
           const category = l.categoryById.get(id)
@@ -226,9 +226,7 @@ export class Atlas extends Context.Service<Atlas, {
         const boosted = (hinted.length ? hinted : matched.slice(0, 2)).map((category) => category.id)
         const regions = locations.length ? locations : l.regions.filter((region) =>
           plan.groups.length > 0 && plan.groups.every(([token]) => matchToken(tokenize(region.name).map(stem), stem(token!)) > 0)).slice(0, 5)
-        const primary = locations[0]
-        const near = params.near ?? (primary ? { x: primary.position.x, y: primary.position.y } : undefined)
-        if (groups.length === 0 && boosted.length === 0 && locations.length === 0) return { query: params.q, total: 0, hits: [], categories, regions }
+        const near = params.near ?? locations[0]?.position
         const limit = params.limit ?? 25
         const categorySql = boosted.length > 0 ? sql`+ CASE WHEN p.category IN ${sql.in(boosted)} THEN ${hinted.length ? 16 : 6} ELSE 0 END` : sql``
         const distancePenalty = near ? sql`- (${sql.literal(distanceSql(num(near.x), num(near.y), "p."))}) / 4.0e8` : sql``
@@ -250,10 +248,17 @@ export class Atlas extends Context.Service<Atlas, {
             ${filters}
             ORDER BY score DESC, p.id
             LIMIT ${limit}`
-        let rows = groups.length ? yield* runFts(ftsAnd(groups)) : []
-        if (!rows.length && boosted.length) rows = yield* runPlaces(sql`p.category IN ${sql.in(boosted)}`)
-        if (!rows.length && groups.length > 1) rows = yield* runFts(ftsOr(groups))
-        if (!groups.length && locations.length) rows = yield* runPlaces(sql.or(locations.map((region) => sql`p.area LIKE ${`%${region.name}%`}`)))
+        const candidates = Effect.gen(function*() {
+          if (!groups.length) return locations.length ? yield* runPlaces(sql.or(locations.map(inRegion))) : []
+          const exact = yield* runFts(ftsAnd(groups))
+          if (exact.length) return exact
+          if (boosted.length) {
+            const byCategory = yield* runPlaces(sql`p.category IN ${sql.in(boosted)}`)
+            if (byCategory.length) return byCategory
+          }
+          return groups.length > 1 ? yield* runFts(ftsOr(groups)) : []
+        })
+        const rows = yield* candidates
         const hits = rows.map((r) => toHit(l, JSON.parse(r.json) as Place, params.near, r.score))
         return { query: params.q, total: hits.length, hits, categories, regions }
       }, sqlUnavailable)
