@@ -31,6 +31,7 @@ import {
 import { cacheDir, sources } from "./sources.ts"
 import { PipelineError } from "./build/errors.ts"
 import { CuratedFile } from "../src/domain/Curated.ts"
+import { type AtlasGta, type RobberyProfile, buildKnowledge, chapterMention, parseRobberyProfiles } from "./build/knowledge.ts"
 
 const root = new URL("../", import.meta.url).pathname
 
@@ -391,23 +392,74 @@ const program = Effect.gen(function*() {
     }
   }
 
+  // Robbery profiles and chapter notes onto places ------------------------------
+  const bundleFile = src("gtavimap", "app.js")
+  const profiles = (yield* fs.exists(bundleFile)) ? parseRobberyProfiles(yield* fs.readFileString(bundleFile)) : new Map<string, RobberyProfile>()
+  for (const place of places.values()) {
+    const attributes: Record<string, AttributeValue> = { ...place.attributes }
+    const profile = profiles.get(place.id.replace(/^gtavimap:/, ""))
+    if (profile?.security) attributes.securityLevel = profile.security
+    if (profile?.totalPayout) {
+      attributes.payoutMin = profile.totalPayout[0]
+      attributes.payoutMax = profile.totalPayout[1]
+    }
+    for (const key of ["cashRegisters", "cashDrawers", "safes", "vaults", "depositBoxes"] as const) {
+      if (profile?.[key] !== undefined) attributes[key] = profile[key]
+    }
+    if (profile?.valuables && profile.valuables.length > 0) attributes.valuables = profile.valuables.map((v) => en[v.labelKey] ?? v.labelKey).join(" · ")
+    const chapter = chapterMention(place.description) ?? chapterMention(place.hint)
+    if (chapter) attributes.availableFromChapter = chapter.chapter
+    if (Object.keys(attributes).length !== Object.keys(place.attributes).length) places.set(place.id, { ...place, attributes })
+  }
+
   // Assemble, count and validate ----------------------------------------------
   for (const place of places.values()) {
     const category = categories.get(place.category)!
     categories.set(category.id, { ...category, count: category.count + 1 })
   }
   const usedLayers = new Set([...categories.values()].map((c) => c.layer))
+  const ag = (name: string) => readJson<{ rows: ReadonlyArray<never> }>(src("atlasgta", `${name}.json`)).pipe(Effect.map((f) => f.rows))
+  const atlasGta: AtlasGta = {
+    vehicles: yield* ag("vehicles"),
+    missions: yield* ag("missions"),
+    properties: yield* ag("properties"),
+    characters: yield* ag("characters"),
+    collectibles: yield* ag("collectibles"),
+    weapons: yield* ag("weapons")
+  }
+  const agIndex = yield* readJson<{ files: ReadonlyArray<{ last_verified?: string }> }>(src("atlasgta", "index.json"))
+  const allSources = Object.values(sources).map((s) => ({
+    ...s,
+    retrievedAt: s.id === "atlasgta" ? agIndex.files.map((f) => f.last_verified ?? "").sort().at(-1) || retrievedAt : retrievedAt
+  }))
+  const sortedPlaces = [...places.values()].sort((a, b) => a.id.localeCompare(b.id))
+  const sortedCategories = [...categories.values()].sort((a, b) => a.layer.localeCompare(b.layer) || b.count - a.count)
+  const sortedVehicles = [...vehicles.values()].sort((a, b) => a.name.localeCompare(b.name))
+  const sortedSpecies = species.sort((a, b) => a.name.localeCompare(b.name))
+  const entities = buildKnowledge({
+    sources: allSources,
+    categories: sortedCategories,
+    regions,
+    places: sortedPlaces,
+    vehicles: sortedVehicles,
+    weapons,
+    species: sortedSpecies,
+    profiles,
+    labels: en,
+    atlasGta
+  })
   const atlas = {
     version: "1",
     builtAt: new Date().toISOString(),
-    sources: Object.values(sources).map((s) => ({ ...s, retrievedAt })),
+    sources: allSources,
     layers: layers.filter((l) => usedLayers.has(l.id)),
-    categories: [...categories.values()].sort((a, b) => a.layer.localeCompare(b.layer) || b.count - a.count),
+    categories: sortedCategories,
     regions,
-    places: [...places.values()].sort((a, b) => a.id.localeCompare(b.id)),
-    vehicles: [...vehicles.values()].sort((a, b) => a.name.localeCompare(b.name)),
+    places: sortedPlaces,
+    vehicles: sortedVehicles,
     weapons,
-    species: species.sort((a, b) => a.name.localeCompare(b.name))
+    species: sortedSpecies,
+    entities
   }
   const valid = yield* Schema.decodeEffect(AtlasData)(atlas).pipe(Effect.mapError((e) => new PipelineError({ message: e.message })))
 
@@ -427,7 +479,7 @@ const program = Effect.gen(function*() {
   yield* fs.writeFileString(path.join(root, "data", "roads.json"), JSON.stringify({ unit: "dm", xy, offsets, targets }))
   const byLayer = Object.fromEntries(valid.layers.map((l) => [l.id, valid.categories.filter((c) => c.layer === l.id).reduce((n, c) => n + c.count, 0)]))
   yield* Console.log(
-    `atlas.json: ${valid.places.length} places, ${valid.categories.length} categories, ${valid.regions.length} regions, ${valid.vehicles.length} vehicles, ${valid.weapons.length} weapons, ${valid.species.length} species`
+    `atlas.json: ${valid.entities.length} entities, ${valid.places.length} places, ${valid.categories.length} categories, ${valid.regions.length} regions, ${valid.vehicles.length} vehicles, ${valid.weapons.length} weapons, ${valid.species.length} species`
   )
   yield* Console.log(byLayer)
 })

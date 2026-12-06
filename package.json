@@ -23,7 +23,7 @@
     "serve": "bun run db:local && bun src/local.ts",
     "data:sql": "bun scripts/emit-sql.ts",
     "db:local": "bun scripts/local-db.ts",
-    "assets": "mkdir -p public/data && cp data/roads.json public/data/roads.json && bun scripts/build-scene3d.ts",
+    "assets": "mkdir -p public/data && cp data/roads.json public/data/roads.json && bun scripts/build-scene3d.ts && bun scripts/emit-downloads.ts",
     "data:schema": "bun scripts/emit-schema.ts"
   },
   "dependencies": {

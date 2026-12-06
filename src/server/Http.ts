@@ -1,9 +1,10 @@
 import { Effect, Layer } from "effect"
 import { McpProtocol, McpServer } from "effect/ai"
-import { HttpRouter, HttpServerResponse } from "effect/http"
 import { HttpApiBuilder, HttpApiScalar } from "effect/http-api"
 import { LeonidaApi } from "../api/Api.ts"
 import { Atlas } from "../atlas/Atlas.ts"
+import { NAME, TAGLINE, VERSION } from "./Discovery.ts"
+import { Site } from "./Site.ts"
 import { AtlasToolkit, AtlasToolkitLayer } from "./Tools.ts"
 
 const near = (q: { readonly x?: number | undefined; readonly y?: number | undefined }) =>
@@ -39,40 +40,16 @@ const AtlasHandlers = HttpApiBuilder.group(
       area: ({ query }) => atlas.area(defined(query)),
       regions: ({ query }) => atlas.regions(query.q),
       route: ({ query }) => atlas.route({ from: { x: query.fromX, y: query.fromY }, to: { x: query.toX, y: query.toY } }),
+      types: () => atlas.types,
+      entities: ({ query }) =>
+        atlas.entities(defined({
+          ...query,
+          strictChapter: query.strictChapter === undefined ? undefined : query.strictChapter === "true"
+        })),
+      entity: ({ params }) => atlas.entity(params.id),
       layerFeatures: ({ params }) =>
         atlas.layerFeatures(params.layer).pipe(Effect.map((features) => ({ type: "FeatureCollection" as const, features })))
     })
-  })
-)
-
-const llms = (origin: string) => `# Leonida Atlas
-
-> Every known place in GTA VI's state of Leonida — collectibles, stunts, robberies, shops, vehicle spawns, wildlife habitats, landmarks — as a read-only HTTP API and MCP server.
-
-Coordinates are game-world metres: x grows east, y grows north. Vice City downtown is near (1400, 2800).
-
-## MCP
-- Endpoint: ${origin}/mcp (Streamable HTTP; protocols 2026-07-28, 2025-11-25, 2025-06-18, 2025-03-26)
-- Tools: suggest, search_places, nearby, get_place, find_vehicles, find_weapons, find_wildlife, describe_area, find_regions, plan_route, overview, list_categories
-
-## HTTP API
-- OpenAPI: ${origin}/api/openapi.json
-- Reference: ${origin}/api/docs
-- Goal → options: ${origin}/api/suggest?goal=fast+car&x=1400&y=2800
-- Search: ${origin}/api/search?q=gun+store
-- Place: ${origin}/api/places/{id}
-- Route: ${origin}/api/route?fromX=1400&fromY=2800&toX=-6500&toY=3967
-
-## Data
-Sources and licences: ${origin}/api/overview
-`
-
-const Extras = HttpRouter.use((router) =>
-  Effect.gen(function*() {
-    const text = (body: string, contentType: string) =>
-      HttpServerResponse.text(body, { contentType, headers: { "cache-control": "public, max-age=300" } })
-    yield* router.add("GET", "/llms.txt", (request) => Effect.succeed(text(llms(new URL(request.url, "http://localhost").origin), "text/plain; charset=utf-8")))
-    yield* router.add("GET", "/api/health", Effect.succeed(HttpServerResponse.jsonUnsafe({ status: "ok" })))
   })
 )
 
@@ -84,20 +61,20 @@ const Extras = HttpRouter.use((router) =>
  */
 const Mcp = McpServer.layerHttp({
   name: "leonida-atlas",
-  version: "1.0.0",
-  description: "Every known place in GTA VI's Leonida, searchable by goal, name, area or position.",
+  version: VERSION,
+  description: `${NAME}: ${TAGLINE}`,
   instructions:
-    "Coordinates are game-world metres (x east, y north). Start open requests with `suggest`; use `search_places` for names, `get_place` for detail and `plan_route` to get there.",
+    "Read-only GTA VI data. For facts about vehicles, robberies, missions, chapters, properties and characters: call `list_entity_types` to see what is known, then `find_entities` (filter/sort; read `coverage`) and `get_entity` (relations and citations). Every fact has a status and source; `unknown` means no source has it, so report it as unknown and never guess. Cite each record's `url`. For places: `suggest`, `search_places`, `get_place`, `nearby`, `plan_route`. Coordinates are game-world metres (x east, y north).",
   path: "/mcp",
   protocols: [McpProtocol.v2026_07_28, McpProtocol.v2025_11_25, McpProtocol.v2025_06_18, McpProtocol.v2025_03_26],
   allowSubscriptions: false,
   registrations: McpServer.toolkit(AtlasToolkit).pipe(Layer.provide(AtlasToolkitLayer))
 })
 
-/** Every route: the HTTP API, its docs, the MCP server and llms.txt. Needs `Atlas`. */
+/** Every route: the HTTP API, its docs, the MCP server, and the pages and discovery documents. Needs `Atlas`. */
 export const Routes = Layer.mergeAll(
   HttpApiBuilder.layer(LeonidaApi, { openapiPath: "/api/openapi.json" }).pipe(Layer.provide(AtlasHandlers)),
   HttpApiScalar.layer(LeonidaApi, { path: "/api/docs" }),
   Mcp,
-  Extras
+  Site
 )

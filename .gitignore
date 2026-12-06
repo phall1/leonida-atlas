@@ -7,3 +7,4 @@ public/data
 .cache
 data/atlas.sql
 data/atlas.db
+public/downloads

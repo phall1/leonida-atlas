@@ -90,3 +90,23 @@ CREATE TABLE species (
   grp TEXT NOT NULL,
   json TEXT NOT NULL
 );
+
+-- The knowledge layer: one row per entity (vehicle, robbery, mission...), the
+-- full record as JSON, and a plain search text. `entity_links` holds every
+-- relation so reverse lookups ("what points at this?") are one query.
+CREATE TABLE entities (
+  id TEXT PRIMARY KEY,
+  type TEXT NOT NULL,
+  name TEXT NOT NULL,
+  chapter INTEGER,
+  search TEXT NOT NULL,
+  json TEXT NOT NULL
+);
+CREATE INDEX entities_type ON entities (type);
+
+CREATE TABLE entity_links (
+  src TEXT NOT NULL,
+  rel TEXT NOT NULL,
+  dst TEXT NOT NULL
+);
+CREATE INDEX entity_links_dst ON entity_links (dst);

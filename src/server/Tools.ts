@@ -26,6 +26,7 @@ import {
   WeaponResult
 } from "../domain/Queries.ts"
 import { Atlas } from "../atlas/Atlas.ts"
+import { EntityDetail, EntityNotFound, EntityPage, EntityQuery, TypesResult } from "../domain/Knowledge.ts"
 
 /** Every tool only reads the atlas. */
 const annotate = <T extends Tool.Any>(tool: T, title: string): T =>
@@ -171,7 +172,46 @@ export const ListCatalog = annotate(
   "List layers and categories"
 )
 
+export const ListTypes = annotate(
+  Tool.make("list_entity_types", {
+    description:
+      "The knowledge layer's entity types (vehicle, robbery, mission, chapter, property, character, weapon, reward, collectible, business, species, region, equipment, mechanic), the facts each can carry, and how many records actually know each fact. Call this first to see what can be answered and what is unknown.",
+    parameters: Tool.EmptyParams,
+    success: TypesResult,
+    failure: AtlasUnavailable,
+    failureMode: "return"
+  }),
+  "List entity types and data coverage"
+)
+
+export const FindEntities = annotate(
+  Tool.make("find_entities", {
+    description:
+      "Filter, sort and page entities with provenance. Every fact has a status (confirmed, community-reported, estimated, speculative, unknown) and a source; unknown facts are null, never guessed. `coverage` tells you how many matches know the sort/filter key. Examples: {type:'vehicle', where:'mapGroups=Hyper', chapter:3}; {type:'property', sort:'vehicleCapacity'}; {type:'robbery', sort:'payoutMax'}; {type:'mission', chapter:3, strictChapter:true, sort:'order', order:'asc'}; {completedMission:'mission:credit-check', type:'robbery'}.",
+    parameters: EntityQuery,
+    success: EntityPage,
+    failure: AtlasUnavailable,
+    failureMode: "return"
+  }),
+  "Find entities"
+)
+
+export const GetEntity = annotate(
+  Tool.make("get_entity", {
+    description:
+      "One entity by id (e.g. 'vehicle:thrax', 'chapter:3', 'mission:the-cartel-heist', 'robbery:native_big_bank_4e0ef11d') or canonical URL, with all facts (unknown ones listed), relations resolved to names and URLs, reverse relations and citations. Cite the entity's `url`.",
+    parameters: Schema.Struct({ id: Schema.String }),
+    success: EntityDetail,
+    failure: Schema.Union([EntityNotFound, AtlasUnavailable]),
+    failureMode: "return"
+  }),
+  "Entity detail"
+)
+
 export const AtlasToolkit = Toolkit.make(
+  ListTypes,
+  FindEntities,
+  GetEntity,
   Suggest,
   Search,
   Nearby,
@@ -201,7 +241,10 @@ export const AtlasToolkitLayer = AtlasToolkit.toLayer(
       find_regions: ({ q }) => atlas.regions(q),
       plan_route: atlas.route,
       overview: () => atlas.overview,
-      list_categories: () => atlas.catalog
+      list_categories: () => atlas.catalog,
+      list_entity_types: () => atlas.types,
+      find_entities: atlas.entities,
+      get_entity: ({ id }) => atlas.entity(id)
     })
   })
 )

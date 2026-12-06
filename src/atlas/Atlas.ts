@@ -28,6 +28,8 @@ import {
   type WeaponResult
 } from "../domain/Queries.ts"
 import { bearing, compassPoint, distance2d, toLngLat } from "../domain/World.ts"
+import type { EntityDetail, EntityNotFound, EntityPage, EntityQuery, EntityType, TypesResult } from "../domain/Knowledge.ts"
+import { makeEntityOps } from "./Entities.ts"
 import { type RoadGraphData, Roads, simplify } from "./Roads.ts"
 import { INTENTS, matchToken, queryTokens, stem, tokenize } from "./Text.ts"
 
@@ -94,6 +96,13 @@ export class Atlas extends Context.Service<Atlas, {
   readonly regions: (q?: string) => Effect.Effect<ReadonlyArray<Region>, AtlasUnavailable>
   readonly route: (params: RouteParams) => Effect.Effect<Route, NoRoute | AtlasUnavailable>
   readonly layerFeatures: (layer: string) => Effect.Effect<ReadonlyArray<GeoFeature>, AtlasUnavailable>
+  /** The knowledge layer. */
+  readonly types: Effect.Effect<TypesResult, AtlasUnavailable>
+  readonly entities: (params: EntityQuery) => Effect.Effect<EntityPage, AtlasUnavailable>
+  readonly entity: (id: string) => Effect.Effect<EntityDetail, EntityNotFound | AtlasUnavailable>
+  readonly entityIndex: (type?: EntityType) => Effect.Effect<ReadonlyArray<{ readonly id: string; readonly name: string; readonly type: string }>, AtlasUnavailable>
+  /** Every place id and name, for sitemaps; or one category's places, for its index page. */
+  readonly placeIndex: (category?: string) => Effect.Effect<ReadonlyArray<{ readonly id: string; readonly name: string; readonly category: string }>, AtlasUnavailable>
 }>()("leonida/atlas/Atlas") {
   static readonly layer = Layer.effect(
     Atlas,
@@ -131,6 +140,8 @@ export class Atlas extends Context.Service<Atlas, {
         }).pipe(Effect.mapError(unavailable)),
         "5 minutes"
       )
+
+      const knowledge = yield* makeEntityOps(lookup)
 
       const toHit = (l: Lookup, place: Place, from?: { readonly x: number; readonly y: number }, score?: number): PlaceHit => {
         const category = l.categoryById.get(place.category)
@@ -445,7 +456,16 @@ export class Atlas extends Context.Service<Atlas, {
             return l.regions.filter((r) => tokens.every((t) => matchToken(tokenize(r.name).map(stem), t) > 0))
           })),
         route,
-        layerFeatures
+        layerFeatures,
+        types: knowledge.types,
+        entities: knowledge.query,
+        entity: knowledge.detail,
+        entityIndex: knowledge.index,
+        placeIndex: (category) =>
+          (category
+            ? sql<{ id: string; name: string; category: string }>`SELECT id, name, category FROM places WHERE category = ${category} ORDER BY name`
+            : sql<{ id: string; name: string; category: string }>`SELECT id, name, category FROM places ORDER BY id`
+          ).pipe(Effect.mapError(unavailable))
       })
     })
   )

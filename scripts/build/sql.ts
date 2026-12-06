@@ -9,12 +9,26 @@ const q = (value: string | number | null | undefined): string => {
   return `'${value.replace(/'/g, "''")}'`
 }
 
+/** Durable Object SQLite rejects statements over 100 KB, so rows are batched by size as well as count. */
+const MAX_STATEMENT = 90_000
+
 const inserts = (table: string, columns: ReadonlyArray<string>, rows: ReadonlyArray<ReadonlyArray<string | number | null | undefined>>) => {
   const out: Array<string> = []
-  for (let i = 0; i < rows.length; i += 40) {
-    const chunk = rows.slice(i, i + 40).map((row) => `(${row.map(q).join(",")})`)
-    out.push(`INSERT INTO ${table} (${columns.join(",")}) VALUES\n${chunk.join(",\n")};`)
+  const head = `INSERT INTO ${table} (${columns.join(",")}) VALUES\n`
+  let chunk: Array<string> = []
+  let size = head.length
+  for (const row of rows) {
+    const tuple = `(${row.map(q).join(",")})`
+    if (tuple.length + head.length > MAX_STATEMENT) throw new Error(`A ${table} row is over ${MAX_STATEMENT} bytes`)
+    if (chunk.length > 0 && (chunk.length >= 40 || size + tuple.length + 2 > MAX_STATEMENT)) {
+      out.push(`${head}${chunk.join(",\n")};`)
+      chunk = []
+      size = head.length
+    }
+    chunk.push(tuple)
+    size += tuple.length + 2
   }
+  if (chunk.length > 0) out.push(`${head}${chunk.join(",\n")};`)
   return out
 }
 
@@ -29,7 +43,7 @@ export const atlasToSql = (atlas: AtlasData, schema: string, version: string): s
   const categories = new Map(atlas.categories.map((c) => [c.id, c]))
   const layers = new Map(atlas.layers.map((l) => [l.id, l]))
   const vehicles = new Map(atlas.vehicles.map((v) => [v.id, v]))
-  const tables = ["meta", "sources", "layers", "categories", "regions", "places", "places_fts", "vehicles", "weapons", "species"]
+  const tables = ["meta", "sources", "layers", "categories", "regions", "places", "places_fts", "vehicles", "weapons", "species", "entities", "entity_links"]
   const statements: Array<string> = [
     ...tables.map((t) => `DROP TABLE IF EXISTS ${t};`),
     ...schema.replace(/--[^\n]*\n/g, "\n").split(";").map((s) => s.trim()).filter(Boolean).map((s) => `${s};`),
@@ -83,11 +97,25 @@ export const atlasToSql = (atlas: AtlasData, schema: string, version: string): s
     ),
     ...inserts("weapons", ["id", "name", "class", "json"], atlas.weapons.map((w) => [w.id, w.name, w.weaponClass, JSON.stringify(w)])),
     ...inserts("species", ["id", "name", "grp", "json"], atlas.species.map((s) => [s.id, s.name, s.group, JSON.stringify(s)])),
+    ...inserts(
+      "entities",
+      ["id", "type", "name", "chapter", "search", "json"],
+      atlas.entities.map((e) => [
+        e.id,
+        e.type,
+        e.name,
+        e.chapter,
+        [e.name, e.summary, ...(e.area ?? []), ...e.facts.filter((f) => f.value !== null).map((f) => String(f.value))].join(" ").toLowerCase(),
+        JSON.stringify(e)
+      ])
+    ),
+    ...inserts("entity_links", ["src", "rel", "dst"], atlas.entities.flatMap((e) => e.relations.map((r) => [e.id, r.rel, r.target]))),
     ...inserts("meta", ["key", "value"], [
       ["builtAt", atlas.builtAt],
       ["vehicles", String(atlas.vehicles.length)],
       ["weapons", String(atlas.weapons.length)],
       ["species", String(atlas.species.length)],
+      ["entities", String(atlas.entities.length)],
       ["version", version]
     ])
   ]

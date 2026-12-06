@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { Entity } from "./Knowledge.ts"
 import { Position } from "./World.ts"
 
 /** Where a fact came from, under which terms. Every record cites at least one. */
@@ -140,6 +141,8 @@ export const AtlasData = Schema.Struct({
   places: Schema.Array(Place),
   vehicles: Schema.Array(Vehicle),
   weapons: Schema.Array(Weapon),
-  species: Schema.Array(Species)
+  species: Schema.Array(Species),
+  /** The knowledge layer: vehicles, robberies, missions, characters... as entities with facts and relations. */
+  entities: Schema.Array(Entity)
 })
 export type AtlasData = typeof AtlasData.Type

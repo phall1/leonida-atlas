@@ -105,9 +105,12 @@ describe("HTTP and MCP", () => {
       })).then((r) => r.json() as Promise<{ result: { tools?: Array<{ name: string }>; content?: Array<{ text: string }>; isError?: boolean } }>)
     const list = await call(1, "tools/list", {})
     expect(list.result.tools?.map((t) => t.name).sort()).toEqual([
-      "describe_area", "find_regions", "find_vehicles", "find_weapons", "find_wildlife", "get_place",
-      "list_categories", "nearby", "overview", "plan_route", "search_places", "suggest"
+      "describe_area", "find_entities", "find_regions", "find_vehicles", "find_weapons", "find_wildlife", "get_entity", "get_place",
+      "list_categories", "list_entity_types", "nearby", "overview", "plan_route", "search_places", "suggest"
     ])
+    const found = await call(3, "tools/call", { name: "find_entities", arguments: { type: "vehicle", where: "mapGroups=Hyper", limit: 5 } }, "find_entities")
+    expect(found.result.isError ?? false).toBe(false)
+    expect(found.result.content?.[0]?.text).toContain("Thrax")
     const result = await call(2, "tools/call", { name: "find_vehicles", arguments: { q: "infernus", limit: 1 } }, "find_vehicles")
     expect(result.result.isError ?? false).toBe(false)
     expect(result.result.content?.[0]?.text).toContain("Infernus")
@@ -115,3 +118,96 @@ describe("HTTP and MCP", () => {
   })
 })
 
+
+describe("Knowledge layer", () => {
+  test("unknown facts are null with status unknown, never guessed", async () => {
+    const page = await run(Atlas.use((a) => a.entities({ type: "vehicle", where: "mapGroups=Hyper", sort: "topSpeed" })))
+    expect(page.items.length).toBeGreaterThan(0)
+    for (const e of page.items) {
+      const top = e.facts.find((f) => f.key === "topSpeed")!
+      expect(top.status === "unknown" ? top.value : "known").toBe(top.status === "unknown" ? null : "known")
+    }
+    expect(page.coverage.find((c) => c.key === "topSpeed")).toBeDefined()
+  })
+
+  test("a chapter filter keeps unknown chapters flagged and drops later ones", async () => {
+    const page = await run(Atlas.use((a) => a.entities({ type: "mission", chapter: 2, strictChapter: true, limit: 100 })))
+    expect(page.total).toBeGreaterThan(10)
+    expect(page.items.every((e) => e.chapter !== null && e.chapter <= 2)).toBe(true)
+    const after = await run(Atlas.use((a) => a.entities({ completedMission: "mission:credit-check", type: "vehicle", where: "mapGroups=Hyper" })))
+    expect(after.items.every((e) => e.chapter === null || e.chapter <= 3)).toBe(true)
+  })
+
+  test("sorting puts known values first, largest first", async () => {
+    const page = await run(Atlas.use((a) => a.entities({ type: "property", sort: "vehicleCapacity", limit: 3 })))
+    const values = page.items.map((e) => e.facts.find((f) => f.key === "vehicleCapacity")!.value as number)
+    expect(values.every((v) => typeof v === "number")).toBe(true)
+    expect([...values].sort((a, b) => b - a)).toEqual(values)
+  })
+
+  test("an entity resolves its relations and cites its sources", async () => {
+    const detail = await run(Atlas.use((a) => a.entity("https://gta.phall.io/chapters/3")))
+    expect(detail.entity.id).toBe("chapter:3")
+    expect(detail.related.some((r) => r.type === "mission")).toBe(true)
+    expect(detail.citations.some((c) => c.id === "atlasgta")).toBe(true)
+    const missing = await run(Atlas.use((a) => a.entity("vehicle:nope")).pipe(Effect.flip))
+    expect(missing._tag).toBe("EntityNotFound")
+  })
+})
+
+describe("Pages and discovery", () => {
+  const app = () => HttpRouter.toWebHandler(Routes.pipe(Layer.provide(AtlasLive()), Layer.provide(HttpServer.layerServices)))
+  const get = async (path: string, accept = "*/*") => {
+    const { handler, dispose } = app()
+    const response = await handler(new Request(`http://atlas.test${path}`, { headers: { accept } }))
+    const body = await response.text()
+    await dispose()
+    return { status: response.status, type: response.headers.get("content-type") ?? "", body }
+  }
+
+  test("entity pages are HTML by default and Markdown on request", async () => {
+    const html = await get("/vehicles/thrax")
+    expect(html.status).toBe(200)
+    expect(html.type).toContain("text/html")
+    expect(html.body).toContain("<link rel=\"canonical\" href=\"https://gta.phall.io/vehicles/thrax\">")
+    const md = await get("/vehicles/thrax", "text/markdown")
+    expect(md.type).toContain("text/markdown")
+    expect(md.body).toContain("## Unknown")
+    expect((await get("/chapters/3.md")).body).toContain("# Chapter 3")
+  })
+
+  test("discovery documents are served with the right types", async () => {
+    expect((await get("/robots.txt")).body).toContain("Content-Signal:")
+    expect((await get("/llms.txt")).body).toContain("/api/entities")
+    expect((await get("/llms-full.txt")).body).toContain("## Missions in story order")
+    expect(JSON.parse((await get("/openapi.json")).body).openapi).toBe("3.1.0")
+    expect((await get("/.well-known/api-catalog")).type).toContain("application/linkset+json")
+    expect(JSON.parse((await get("/.well-known/mcp/server-card.json")).body).tools.length).toBeGreaterThan(10)
+    expect((await get("/sitemaps/entities.xml")).body).toContain("https://gta.phall.io/robberies/")
+  })
+
+  test("the skill digest matches the served file", async () => {
+    const index = JSON.parse((await get("/.well-known/agent-skills/index.json")).body) as { skills: Array<{ url: string; digest: string }> }
+    const skill = await get(index.skills[0]!.url)
+    const digest = new Bun.CryptoHasher("sha256").update(skill.body).digest("hex")
+    expect(index.skills[0]!.digest).toBe(`sha256:${digest}`)
+  })
+
+  test("unknown paths are a structured 404", async () => {
+    const missing = await get("/no/such/page")
+    expect(missing.status).toBe(404)
+    expect(JSON.parse(missing.body)._tag).toBe("NotFound")
+  })
+
+  test("A2A message/send answers with matching records", async () => {
+    const { handler, dispose } = app()
+    const response = await handler(new Request("http://atlas.test/a2a", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "message/send", params: { message: { role: "user", messageId: "m1", parts: [{ kind: "text", text: "Zorrusso" }] } } })
+    }))
+    const body = (await response.json()) as { result: { parts: Array<{ text?: string }> } }
+    expect(body.result.parts[0]?.text).toContain("https://gta.phall.io/vehicles/zorrusso")
+    await dispose()
+  })
+})

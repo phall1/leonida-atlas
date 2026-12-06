@@ -23,7 +23,9 @@ export default Alchemy.Stack(
       main: "src/worker.ts",
       compatibility: { date: "2026-12-01" },
       env: { ATLAS: Cloudflare.DurableObject("AtlasStore") },
-      assets: { runWorkerFirst: ["/api/*", "/mcp", "/mcp/*", "/llms.txt"] },
+      // The Worker sees every request: it adds discovery headers, negotiates Markdown,
+      // and sends anything that is not a static file to the store's pages (real 404s, no SPA fallback).
+      assets: { runWorkerFirst: true, notFoundHandling: "none" },
       observability: { enabled: true }
     }).pipe(RemovalPolicy.retain(isProd))
 

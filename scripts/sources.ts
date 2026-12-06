@@ -46,6 +46,16 @@ export const sources = {
     description: "Weapon names, manufacturers and classes; clothing and shoe store locations.",
     retrievedAt: ""
   },
+  atlasgta: {
+    id: "atlasgta",
+    name: "GTA Atlas data feed",
+    url: "https://atlasgta.com/data/index.json",
+    license: "CC BY-SA 4.0",
+    attribution: "GTA Atlas (https://atlasgta.com), CC BY-SA 4.0",
+    description:
+      "Community reference rows, each with its own sources and confidence: story missions with chapter and order, garages with price and capacity, vehicle ratings, seats and acquisition, characters, collectible sets and weapon acquisition. Facts derived from it are shared under CC BY-SA 4.0.",
+    retrievedAt: ""
+  },
   community: {
     id: "community",
     name: "Leonida Atlas contributors",

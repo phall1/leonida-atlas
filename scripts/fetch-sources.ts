@@ -19,6 +19,7 @@ const GTADB_RAW = "https://raw.githubusercontent.com/rolux/gtadb.org/main"
 const GTAVIMAP = "https://jeanropke.github.io/GTAVIMap"
 const DURTYFREE_VI = "https://raw.githubusercontent.com/DurtyFree/gta-vi-data-dumps/main"
 const GTA6HELP = "https://raw.githubusercontent.com/clientswebynite-blip/gta6-leonida-data/main/data"
+const ATLASGTA = "https://atlasgta.com/data"
 
 interface Target {
   readonly url: string
@@ -62,6 +63,8 @@ const gtavimapTargets = Effect.gen(function*() {
     { url: `${GTAVIMAP}/data/datasets.json`, file: "gtavimap/datasets.json" },
     { url: `${GTAVIMAP}/locales/en.json`, file: "gtavimap/en.json" },
     { url: `${GTAVIMAP}/data/gtavi/regions.json`, file: "gtavimap/regions.json" },
+    // The app bundle carries GTAVIMap's robbery profiles (security, take value, valuables).
+    ...(entry ? [{ url: `${GTAVIMAP}/${entry}`, file: "gtavimap/app.js" }] : []),
     ...manifest.datasets
       .filter((d) => d.id !== "gtavi")
       .map((d) => ({ url: `${GTAVIMAP}/${d.path}`, file: `gtavimap/${d.path.split("/").pop()}` })),
@@ -84,7 +87,11 @@ const staticTargets: ReadonlyArray<Target> = [
     file: `durtyfree-vi/${name}.json`
   })),
   { url: `${GTA6HELP}/weapons.json`, file: "gta6help/weapons.json" },
-  { url: `${GTA6HELP}/stores.json`, file: "gta6help/stores.json" }
+  { url: `${GTA6HELP}/stores.json`, file: "gta6help/stores.json" },
+  ...["index", "missions", "properties", "vehicles", "characters", "collectibles", "weapons"].map((name) => ({
+    url: `${ATLASGTA}/${name}.json`,
+    file: `atlasgta/${name}.json`
+  }))
 ]
 
 const program = Effect.gen(function*() {

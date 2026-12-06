@@ -4,12 +4,125 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
-    <title>Leonida Atlas · GTA VI map, API and MCP server</title>
-    <meta name="description" content="Every known place in GTA VI's Leonida on one interactive map: collectibles, stunts, robberies, shops, vehicle spawns, wildlife. With an open API and MCP server." />
+    <title>Leonida Atlas · GTA VI map, data API and MCP server</title>
+    <meta name="description" content="Open GTA VI data for people and AI agents: every known place in Leonida plus vehicles, robbery targets, missions, chapters, properties and characters, each fact with its source and verification status. Interactive map, HTTP API, MCP server and plain pages." />
+    <link rel="canonical" href="https://gta.phall.io/" />
     <link rel="alternate" type="text/plain" href="/llms.txt" title="llms.txt" />
+    <link rel="alternate" type="text/markdown" href="/index.md" title="Markdown" />
+    <link rel="service-desc" type="application/openapi+json" href="/openapi.json" />
+    <link rel="service-doc" href="/api/docs" />
+    <link rel="api-catalog" href="/.well-known/api-catalog" />
+    <link rel="ai-catalog" href="/.well-known/ai-catalog.json" />
+    <link rel="sitemap" type="application/xml" href="/sitemap.xml" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "Dataset",
+        "name": "Leonida Atlas",
+        "url": "https://gta.phall.io/",
+        "description": "Open GTA VI data: places in Leonida plus vehicles, robbery targets, missions, chapters, properties and characters, each fact with its source and verification status.",
+        "license": "https://gta.phall.io/api/overview",
+        "isAccessibleForFree": true,
+        "distribution": [
+          { "@type": "DataDownload", "encodingFormat": "application/json", "contentUrl": "https://gta.phall.io/downloads/" },
+          { "@type": "DataDownload", "encodingFormat": "application/openapi+json", "contentUrl": "https://gta.phall.io/openapi.json" }
+        ]
+      }
+    </script>
+    <style>
+      #about { max-width: 52rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; font: 16px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; color: #d6e0e6; }
+      #about h1 { font-size: 1.9rem; color: #fff; margin: 0 0 .25rem; }
+      #about h2 { font-size: 1.1rem; color: #fff; margin-top: 1.8rem; }
+      #about a { color: #7dd3fc; }
+      #about code, #about pre { font: .85rem/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+      #about pre { background: #0d151c; border: 1px solid #ffffff1a; border-radius: .6rem; padding: .8rem; overflow-x: auto; }
+      #about li { margin: .25rem 0; }
+      #about .muted { color: #8ba0ad; }
+      /* Once the map app mounts it covers this server-rendered summary; without JS the summary is the page. */
+      #app:not(:empty) { position: fixed; inset: 0; z-index: 1; }
+      #about input { font: inherit; padding: .3rem .5rem; border-radius: .4rem; border: 1px solid #ffffff33; background: #0d151c; color: #fff; }
+    </style>
   </head>
   <body>
+    <main id="about">
+      <h1>Leonida Atlas</h1>
+      <p class="muted">Open GTA VI data for people and AI agents. Every known place in Leonida on an interactive map, plus a knowledge layer of vehicles, robbery targets, missions, chapters, properties, characters, weapons and rewards. Each fact carries its source, a verification status (confirmed, community-reported, estimated, speculative) and a date; facts no source records are marked <code>unknown</code>, never guessed. Everything is a public, read-only GET: no key, no cookies, no JavaScript needed.</p>
+
+      <h2>For agents</h2>
+      <ul>
+        <li><a href="/llms.txt">/llms.txt</a>: what is here and how to ask. <a href="/llms-full.txt">/llms-full.txt</a>: the full reference inline (chapters, missions, hypercars, trucks, garages, robbery targets), with citations.</li>
+        <li>HTTP API: <a href="/openapi.json">/openapi.json</a> (OpenAPI 3.1), <a href="/api/docs">/api/docs</a>. Stable path: <code>/api/v1/…</code>.</li>
+        <li>MCP server: <code>https://gta.phall.io/mcp</code> (Streamable HTTP, no auth). <a href="/.well-known/mcp/server-card.json">Server card</a>.</li>
+        <li><a href="/types">Data types and coverage</a>: what each type records, and how many records know each fact.</li>
+        <li>Discovery: <a href="/.well-known/api-catalog">API catalog</a>, <a href="/.well-known/ai-catalog.json">ai-catalog</a>, <a href="/.well-known/agent-card.json">A2A card</a>, <a href="/.well-known/agent-skills/index.json">agent skills</a>, <a href="/sitemap.xml">sitemap</a>, <a href="/robots.txt">robots.txt</a>.</li>
+        <li><a href="/downloads/">Bulk downloads</a>: the whole dataset as JSON, NDJSON and GeoJSON with checksums.</li>
+      </ul>
+
+      <h2>Browse (canonical pages to cite)</h2>
+      <p><a href="/vehicles">Vehicles</a> · <a href="/robberies">Robbery targets</a> · <a href="/missions">Missions</a> · <a href="/chapters">Chapters</a> · <a href="/properties">Properties</a> · <a href="/characters">Characters</a> · <a href="/weapons">Weapons</a> · <a href="/rewards">Rewards</a> · <a href="/collectibles">Collectible sets</a> · <a href="/businesses">Criminal operations</a> · <a href="/wildlife">Wildlife</a> · <a href="/regions">Regions</a> · <a href="/categories">Place categories</a></p>
+
+      <h2>Try it</h2>
+<pre>curl 'https://gta.phall.io/api/entities?type=vehicle&amp;where=mapGroups=Hyper&amp;chapter=3'
+curl 'https://gta.phall.io/api/entities?type=robbery&amp;sort=payoutMax&amp;limit=5'
+curl 'https://gta.phall.io/api/entities/chapter:3'
+curl -H 'Accept: text/markdown' https://gta.phall.io/vehicles/thrax
+claude mcp add --transport http leonida-atlas https://gta.phall.io/mcp</pre>
+
+      <form action="/api/entities" method="get" toolname="search_atlas" tooldescription="Search GTA VI entities (vehicles, robbery targets, missions, properties, characters) in Leonida Atlas; returns JSON with sources and verification status.">
+        <label>Search the data: <input name="q" placeholder="Zorrusso, big bank, garage…" toolparamdescription="Words to match, e.g. a vehicle, place or mission name" /></label>
+        <input type="submit" value="Search" />
+      </form>
+
+      <p class="muted">Sources: GTAVIMap, gtadb.org (CC BY 4.0), GTA Atlas (CC BY-SA 4.0), gta6help (CC BY 4.0), DurtyFree's game-file dumps; see <a href="/api/overview">/api/overview</a>. Code: <a href="https://github.com/phall1/leonida-atlas">github.com/phall1/leonida-atlas</a> (MIT). A fan project, not affiliated with Rockstar Games or Take-Two Interactive.</p>
+    </main>
     <div id="app"></div>
     <script type="module" src="/src/web/main.ts"></script>
+    <script type="module">
+      // WebMCP: expose the atlas's read-only queries to in-browser agents.
+      const context = document.modelContext ?? navigator.modelContext
+      const getJson = async (path) => {
+        const response = await fetch(path)
+        return { content: [{ type: "text", text: await response.text() }] }
+      }
+      const tools = [
+        {
+          name: "find_entities",
+          description: "Filter and sort GTA VI entities (vehicle, robbery, mission, chapter, property, character, weapon, reward) with provenance. Unknown facts are null with status unknown.",
+          inputSchema: {
+            type: "object",
+            properties: {
+              type: { type: "string", description: "Entity type, e.g. vehicle, robbery, mission, property" },
+              q: { type: "string", description: "Words to match" },
+              chapter: { type: "integer", description: "Only what is available by this story chapter" },
+              where: { type: "string", description: "Exact fact filter key=value, e.g. mapGroups=Hyper" },
+              sort: { type: "string", description: "Fact key to sort by, e.g. payoutMax" }
+            }
+          },
+          execute: (input) => getJson(`/api/entities?${new URLSearchParams(Object.entries(input ?? {}).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)]))}`)
+        },
+        {
+          name: "get_entity",
+          description: "One GTA VI entity by id (e.g. vehicle:thrax, chapter:3) with facts, relations and citations.",
+          inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+          execute: ({ id }) => getJson(`/api/entities/${encodeURIComponent(id)}`)
+        },
+        {
+          name: "search_places",
+          description: "Full-text search over every mapped place in Leonida.",
+          inputSchema: { type: "object", properties: { q: { type: "string" } }, required: ["q"] },
+          execute: ({ q }) => getJson(`/api/search?q=${encodeURIComponent(q)}&limit=20`)
+        }
+      ]
+      if (context && typeof context.registerTool === "function") {
+        const controller = new AbortController()
+        for (const tool of tools) {
+          try {
+            await context.registerTool(tool, { signal: controller.signal })
+          } catch (error) {
+            console.warn("WebMCP registerTool failed", tool.name, error)
+          }
+        }
+      }
+    </script>
   </body>
 </html>
