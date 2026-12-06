@@ -6,41 +6,42 @@ Counts are of Atlas entity records, not a claim about the complete in-game roste
 Unknown means the selected fact has no supported value. Secondary claims are
 counted separately and do not change filtering or sorting.
 
-Snapshot: **2,009 entities**.
+Snapshot: **2,016 entities**.
 
-## Vehicles (440)
+## Vehicles (441)
 
 | Field | Confirmed | Community-reported | Estimated | Speculative | Unknown | Corroborated | Disputed |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `make` | 230 | 10 | 0 | 0 | 200 | 0 | 16 |
-| `displayName` | 294 | 0 | 0 | 0 | 146 | 0 | 0 |
-| `displayMake` | 289 | 0 | 0 | 0 | 151 | 0 | 0 |
-| `vehicleClass` | 440 | 0 | 0 | 0 | 0 | 0 | 0 |
-| `mapGroups` | 395 | 0 | 0 | 0 | 45 | 0 | 0 |
-| `type` | 440 | 0 | 0 | 0 | 0 | 0 | 0 |
-| `year` | 327 | 0 | 0 | 0 | 113 | 0 | 0 |
-| `swankness` | 327 | 0 | 0 | 0 | 113 | 0 | 0 |
-| `spawnCount` | 440 | 0 | 0 | 0 | 0 | 0 | 0 |
-| `storyDependent` | 395 | 0 | 0 | 0 | 45 | 0 | 0 |
-| `topSpeed` | 0 | 0 | 0 | 0 | 440 | 0 | 0 |
-| `speedRating` | 15 | 53 | 0 | 0 | 372 | 0 | 0 |
-| `accelerationRating` | 15 | 53 | 0 | 0 | 372 | 0 | 0 |
-| `brakingRating` | 0 | 0 | 0 | 0 | 440 | 0 | 0 |
-| `tractionRating` | 15 | 50 | 0 | 0 | 375 | 0 | 0 |
-| `asphaltHandlingRating` | 0 | 3 | 0 | 0 | 437 | 0 | 0 |
-| `offRoadHandlingRating` | 15 | 53 | 0 | 0 | 372 | 0 | 0 |
-| `strengthRating` | 15 | 53 | 0 | 0 | 372 | 0 | 0 |
-| `seats` | 104 | 71 | 0 | 0 | 265 | 1 | 0 |
-| `cargoCapacity` | 0 | 0 | 0 | 0 | 440 | 0 | 0 |
-| `storable` | 0 | 0 | 0 | 0 | 440 | 0 | 0 |
-| `registrable` | 0 | 3 | 0 | 0 | 437 | 0 | 0 |
-| `price` | 0 | 0 | 0 | 0 | 440 | 0 | 0 |
-| `listedStoryPrice` | 0 | 3 | 0 | 0 | 437 | 0 | 0 |
-| `registerCost` | 11 | 45 | 0 | 0 | 384 | 0 | 0 |
-| `sellValue` | 12 | 48 | 0 | 0 | 380 | 0 | 0 |
-| `howToObtain` | 349 | 47 | 0 | 0 | 44 | 0 | 0 |
-| `missionUse` | 0 | 3 | 0 | 0 | 437 | 0 | 0 |
-| `availableFromChapter` | 0 | 3 | 0 | 0 | 437 | 0 | 0 |
+| `make` | 230 | 11 | 0 | 0 | 200 | 0 | 16 |
+| `displayName` | 294 | 0 | 0 | 0 | 147 | 0 | 0 |
+| `displayMake` | 289 | 0 | 0 | 0 | 152 | 0 | 0 |
+| `vehicleClass` | 440 | 0 | 0 | 0 | 1 | 0 | 0 |
+| `mapGroups` | 395 | 0 | 0 | 0 | 46 | 0 | 0 |
+| `type` | 440 | 0 | 0 | 0 | 1 | 0 | 0 |
+| `year` | 327 | 0 | 0 | 0 | 114 | 0 | 0 |
+| `swankness` | 327 | 0 | 0 | 0 | 114 | 0 | 0 |
+| `spawnCount` | 440 | 0 | 0 | 0 | 1 | 0 | 0 |
+| `storyDependent` | 395 | 0 | 0 | 0 | 46 | 0 | 0 |
+| `topSpeed` | 0 | 0 | 0 | 0 | 441 | 0 | 0 |
+| `speedRating` | 15 | 53 | 0 | 0 | 373 | 0 | 0 |
+| `accelerationRating` | 15 | 53 | 0 | 0 | 373 | 0 | 0 |
+| `brakingRating` | 0 | 0 | 0 | 0 | 441 | 0 | 0 |
+| `tractionRating` | 15 | 50 | 0 | 0 | 376 | 0 | 0 |
+| `asphaltHandlingRating` | 0 | 3 | 0 | 0 | 438 | 0 | 0 |
+| `offRoadHandlingRating` | 15 | 53 | 0 | 0 | 373 | 0 | 0 |
+| `strengthRating` | 15 | 53 | 0 | 0 | 373 | 0 | 0 |
+| `seats` | 104 | 71 | 0 | 0 | 266 | 1 | 0 |
+| `cargoCapacity` | 0 | 0 | 0 | 0 | 441 | 0 | 0 |
+| `storable` | 0 | 0 | 0 | 0 | 441 | 0 | 0 |
+| `registrable` | 0 | 4 | 0 | 0 | 437 | 0 | 0 |
+| `price` | 0 | 0 | 0 | 0 | 441 | 0 | 0 |
+| `listedStoryPrice` | 0 | 3 | 0 | 0 | 438 | 0 | 0 |
+| `registerCost` | 11 | 45 | 0 | 0 | 385 | 0 | 0 |
+| `registrationRequirement` | 0 | 1 | 0 | 0 | 440 | 0 | 0 |
+| `sellValue` | 12 | 48 | 0 | 0 | 381 | 0 | 0 |
+| `howToObtain` | 349 | 48 | 0 | 0 | 44 | 0 | 0 |
+| `missionUse` | 0 | 4 | 0 | 0 | 437 | 0 | 0 |
+| `availableFromChapter` | 0 | 3 | 0 | 0 | 438 | 0 | 0 |
 
 ## Weapons (174)
 
@@ -50,15 +51,15 @@ Snapshot: **2,009 entities**.
 | `weaponClass` | 1 | 173 | 0 | 0 | 0 | 0 | 0 |
 | `slot` | 1 | 154 | 0 | 0 | 19 | 0 | 0 |
 | `unique` | 1 | 173 | 0 | 0 | 0 | 0 | 0 |
-| `price` | 45 | 0 | 0 | 0 | 129 | 0 | 0 |
-| `howToObtain` | 47 | 0 | 0 | 0 | 127 | 0 | 0 |
+| `price` | 58 | 1 | 0 | 0 | 115 | 0 | 0 |
+| `howToObtain` | 126 | 2 | 0 | 0 | 46 | 0 | 0 |
 | `damage` | 0 | 0 | 0 | 0 | 174 | 0 | 0 |
-| `damageRating` | 48 | 0 | 0 | 0 | 126 | 0 | 0 |
-| `accuracyRating` | 48 | 0 | 0 | 0 | 126 | 0 | 0 |
-| `rangeRating` | 48 | 0 | 0 | 0 | 126 | 0 | 0 |
-| `handlingRating` | 48 | 0 | 0 | 0 | 126 | 0 | 0 |
-| `overallRating` | 48 | 0 | 0 | 0 | 126 | 0 | 0 |
-| `magazineSize` | 50 | 0 | 0 | 0 | 124 | 0 | 0 |
+| `damageRating` | 127 | 2 | 0 | 0 | 45 | 0 | 0 |
+| `accuracyRating` | 127 | 2 | 0 | 0 | 45 | 0 | 0 |
+| `rangeRating` | 127 | 2 | 0 | 0 | 45 | 0 | 0 |
+| `handlingRating` | 127 | 2 | 0 | 0 | 45 | 0 | 0 |
+| `overallRating` | 127 | 2 | 0 | 0 | 45 | 0 | 0 |
+| `magazineSize` | 126 | 2 | 0 | 0 | 46 | 0 | 0 |
 | `availableFromChapter` | 0 | 0 | 0 | 0 | 174 | 0 | 0 |
 
 ## Wildlife (243)
@@ -98,7 +99,7 @@ Snapshot: **2,009 entities**.
 | `prerequisites` | 0 | 62 | 0 | 0 | 701 | 0 | 0 |
 | `crewSize` | 0 | 0 | 0 | 0 | 763 | 0 | 0 |
 | `countsForCompletion` | 18 | 0 | 0 | 0 | 745 | 0 | 0 |
-| `availableFromChapter` | 0 | 62 | 0 | 0 | 701 | 0 | 0 |
+| `availableFromChapter` | 0 | 62 | 0 | 0 | 701 | 0 | 8 |
 
 ## Properties (30)
 
@@ -113,13 +114,15 @@ Snapshot: **2,009 entities**.
 | `unlockRequirement` | 0 | 23 | 0 | 0 | 7 | 0 | 0 |
 | `availableFromChapter` | 0 | 19 | 0 | 0 | 11 | 0 | 0 |
 
-## Criminal operations (12)
+## Criminal operations (15)
 
 | Field | Confirmed | Community-reported | Estimated | Speculative | Unknown | Corroborated | Disputed |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `sites` | 12 | 0 | 0 | 0 | 0 | 0 | 0 |
-| `kind` | 0 | 0 | 12 | 0 | 0 | 0 | 0 |
-| `availableFromChapter` | 0 | 0 | 0 | 0 | 12 | 0 | 0 |
+| `sites` | 12 | 0 | 0 | 0 | 3 | 0 | 0 |
+| `kind` | 0 | 3 | 12 | 0 | 0 | 0 | 0 |
+| `acceptedGoods` | 0 | 3 | 0 | 0 | 12 | 0 | 0 |
+| `prerequisites` | 0 | 2 | 0 | 0 | 13 | 0 | 0 |
+| `availableFromChapter` | 0 | 3 | 0 | 0 | 12 | 0 | 0 |
 
 ## Collectible sets (62)
 
@@ -139,28 +142,28 @@ Snapshot: **2,009 entities**.
 | `title` | 0 | 5 | 0 | 0 | 0 | 0 | 0 |
 | `missionCount` | 0 | 5 | 0 | 0 | 0 | 0 | 0 |
 
-## Missions (93)
+## Missions (95)
 
 | Field | Confirmed | Community-reported | Estimated | Speculative | Unknown | Corroborated | Disputed |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `chapter` | 0 | 93 | 0 | 0 | 0 | 0 | 2 |
-| `order` | 0 | 88 | 0 | 0 | 5 | 0 | 0 |
-| `giver` | 0 | 15 | 0 | 0 | 78 | 0 | 0 |
-| `prerequisites` | 0 | 16 | 0 | 0 | 77 | 0 | 0 |
-| `rewards` | 0 | 15 | 0 | 0 | 78 | 0 | 0 |
-| `cashReward` | 0 | 6 | 0 | 0 | 87 | 0 | 0 |
-| `crew` | 0 | 1 | 0 | 0 | 92 | 0 | 0 |
-| `requiredEquipment` | 0 | 2 | 0 | 0 | 91 | 0 | 0 |
-| `recommendedLoadout` | 0 | 0 | 0 | 0 | 93 | 0 | 0 |
-| `objectives` | 0 | 5 | 0 | 0 | 88 | 0 | 0 |
+| `chapter` | 0 | 95 | 0 | 0 | 0 | 0 | 2 |
+| `order` | 0 | 88 | 0 | 0 | 7 | 0 | 0 |
+| `giver` | 0 | 18 | 0 | 0 | 77 | 0 | 0 |
+| `prerequisites` | 0 | 19 | 0 | 0 | 76 | 0 | 0 |
+| `rewards` | 0 | 18 | 0 | 0 | 77 | 0 | 0 |
+| `cashReward` | 0 | 8 | 0 | 0 | 87 | 0 | 0 |
+| `crew` | 0 | 1 | 0 | 0 | 94 | 0 | 0 |
+| `requiredEquipment` | 0 | 3 | 0 | 0 | 92 | 0 | 0 |
+| `recommendedLoadout` | 0 | 0 | 0 | 0 | 95 | 0 | 0 |
+| `objectives` | 0 | 5 | 0 | 0 | 90 | 0 | 0 |
 
-## Equipment (3)
+## Equipment (4)
 
 | Field | Confirmed | Community-reported | Estimated | Speculative | Unknown | Corroborated | Disputed |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `price` | 0 | 0 | 0 | 0 | 3 | 0 | 0 |
-| `howToObtain` | 0 | 3 | 0 | 0 | 0 | 0 | 0 |
-| `availableFromChapter` | 0 | 3 | 0 | 0 | 0 | 0 | 0 |
+| `price` | 0 | 0 | 0 | 0 | 4 | 0 | 0 |
+| `howToObtain` | 0 | 4 | 0 | 0 | 0 | 0 | 0 |
+| `availableFromChapter` | 0 | 4 | 0 | 0 | 0 | 0 | 0 |
 
 ## Rewards (40)
 
@@ -195,5 +198,13 @@ Snapshot: **2,009 entities**.
 | [vehicle:spritz](https://gta.phall.io/vehicles/spritz) | `make` | "Benefac" (durtyfree-vi, confirmed) | "Benefactor" (atlasgta, community-reported) |
 | [vehicle:xls](https://gta.phall.io/vehicles/xls) | `make` | "Benefac" (durtyfree-vi, confirmed) | "Benefactor" (atlasgta, confirmed) |
 | [vehicle:zion2](https://gta.phall.io/vehicles/zion2) | `make` | "Ubermach" (durtyfree-vi, confirmed) | "Übermacht" (atlasgta, community-reported) |
+| [robbery:native_big_bank_4e0ef11d](https://gta.phall.io/robberies/native_big_bank_4e0ef11d) | `availableFromChapter` | 4 (powerpyx-vi, community-reported) | 5 (powerpyx-vi, community-reported) |
+| [robbery:native_shop_region_f881c000_1484222391](https://gta.phall.io/robberies/native_shop_region_f881c000_1484222391) | `availableFromChapter` | 4 (powerpyx-vi, community-reported) | 5 (powerpyx-vi, community-reported) |
+| [robbery:native_shop_region_f881c000_2419885052](https://gta.phall.io/robberies/native_shop_region_f881c000_2419885052) | `availableFromChapter` | 4 (powerpyx-vi, community-reported) | 5 (powerpyx-vi, community-reported) |
+| [robbery:native_shop_region_f8821000_964542593](https://gta.phall.io/robberies/native_shop_region_f8821000_964542593) | `availableFromChapter` | 4 (powerpyx-vi, community-reported) | 5 (powerpyx-vi, community-reported) |
+| [robbery:native_shop_region_f8867000_1389742617](https://gta.phall.io/robberies/native_shop_region_f8867000_1389742617) | `availableFromChapter` | 4 (powerpyx-vi, community-reported) | 5 (powerpyx-vi, community-reported) |
+| [robbery:native_shop_region_f8867000_3181814133](https://gta.phall.io/robberies/native_shop_region_f8867000_3181814133) | `availableFromChapter` | 4 (powerpyx-vi, community-reported) | 5 (powerpyx-vi, community-reported) |
+| [robbery:native_shop_region_f886d000_3089200151](https://gta.phall.io/robberies/native_shop_region_f886d000_3089200151) | `availableFromChapter` | 4 (powerpyx-vi, community-reported) | 5 (powerpyx-vi, community-reported) |
+| [robbery:native_shop_region_f8877000_3833125770](https://gta.phall.io/robberies/native_shop_region_f8877000_3833125770) | `availableFromChapter` | 4 (powerpyx-vi, community-reported) | 5 (powerpyx-vi, community-reported) |
 | [mission:delivery-day](https://gta.phall.io/missions/delivery-day) | `chapter` | 4 (powerpyx-vi, community-reported) | 3 (gtabase-vi, community-reported) |
 | [mission:mansion-thrax](https://gta.phall.io/missions/mansion-thrax) | `chapter` | 4 (powerpyx-vi, community-reported) | 3 (gtabase-vi, community-reported) |

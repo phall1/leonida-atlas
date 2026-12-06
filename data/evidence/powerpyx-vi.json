@@ -144,7 +144,7 @@
     "newEntity": {"name": "Mansion Thrax", "summary": "Chapter 4 side mission to deliver a Truffade Thrax to Randy."},
     "reference": "https://www.powerpyx.com/gta-6-mansion-thrax-steal-the-truffade-thrax-walkthrough/",
     "facts": {"chapter": 4, "giver": "Randy", "prerequisites": ["Finish Randy's Wish List and the Dale Mamba job."], "cashReward": 31510, "rewards": ["$31,510"]},
-    "links": [{"rel": "given-by", "target": "character:randy"}, {"rel": "involves-vehicle", "target": "vehicle:thrax"}]
+    "links": [{"rel": "requires-mission", "target": "mission:randys-wish-list"}, {"rel": "requires-mission", "target": "mission:dale-mamba"}, {"rel": "given-by", "target": "character:randy"}, {"rel": "involves-vehicle", "target": "vehicle:thrax"}]
   },
   {
     "ids": ["vehicle:thrax"],
@@ -157,7 +157,54 @@
     "newEntity": {"name": "Delivery Day", "summary": "Chapter 4 side mission in Randy's vehicle questline."},
     "reference": "https://www.powerpyx.com/gta-6-delivery-day-meet-randy-walkthrough/",
     "facts": {"chapter": 4, "giver": "Randy", "prerequisites": ["Finish Randy's Wish List, Dale Mamba and Mansion Thrax."], "cashReward": 25000, "rewards": ["$25,000", "Supply & Demand achievement"]},
-    "links": [{"rel": "requires-mission", "target": "mission:mansion-thrax"}, {"rel": "given-by", "target": "character:randy"}]
+    "links": [{"rel": "requires-mission", "target": "mission:randys-wish-list"}, {"rel": "requires-mission", "target": "mission:dale-mamba"}, {"rel": "requires-mission", "target": "mission:mansion-thrax"}, {"rel": "given-by", "target": "character:randy"}]
+  },
+  {
+    "ids": ["mission:steal-the-zorruso-for-randy"],
+    "reference": "https://www.powerpyx.com/gta-6-clonin-keys-makin-gs-steal-the-zorrusso-for-randy-walkthrough/",
+    "facts": {
+      "giver": "Randy", "prerequisites": ["Finish Crosstown Traffic."], "cashReward": 21250,
+      "rewards": ["$21,250 base payout", "$10,000 good-condition bonus", "Key Cloner", "Access to Randy's high-end vehicle sales and Wish List"],
+      "requiredEquipment": ["Key Cloner supplied for the mission"]
+    },
+    "links": [{"rel": "requires-mission", "target": "mission:crosstown-traffic"}, {"rel": "given-by", "target": "character:randy"}, {"rel": "rewards", "target": "equipment:key-cloner"}, {"rel": "unlocks", "target": "mission:randys-wish-list"}]
+  },
+  {
+    "ids": ["equipment:key-cloner"],
+    "newEntity": {"name": "Key Cloner", "summary": "A phone tool Randy supplies for high-security vehicles in story mode."},
+    "reference": "https://www.powerpyx.com/gta-6-clonin-keys-makin-gs-steal-the-zorrusso-for-randy-walkthrough/",
+    "facts": {"availableFromChapter": 3, "howToObtain": ["Randy supplies the installer during Clonin’ Keys, Makin’ Gs."]},
+    "links": [{"rel": "acquired-in", "target": "mission:steal-the-zorruso-for-randy"}]
+  },
+  {
+    "ids": ["vehicle:zorrusso"],
+    "reference": "https://www.powerpyx.com/gta-6-clonin-keys-makin-gs-steal-the-zorrusso-for-randy-walkthrough/",
+    "facts": {"missionUse": "Clonin’ Keys, Makin’ Gs (Chapter 3) uses the Key Cloner on a Zorrusso at Hathaway Apartments in Ocean Beach, then requires delivery to Randy."}
+  },
+  {
+    "ids": ["mission:randys-wish-list"],
+    "newEntity": {"name": "Randy's Wish List", "summary": "Vehicle deliveries for Randy, starting in Chapter 3."},
+    "reference": "https://www.powerpyx.com/gta-6-randys-wish-list-car-locations-walkthrough/",
+    "facts": {"chapter": 3, "giver": "Randy", "prerequisites": ["Finish Clonin’ Keys, Makin’ Gs."], "rewards": ["Payout depends on model and delivered condition."]},
+    "links": [{"rel": "requires-mission", "target": "mission:steal-the-zorruso-for-randy"}, {"rel": "given-by", "target": "character:randy"}]
+  },
+  {
+    "ids": ["mission:dale-mamba"],
+    "newEntity": {"name": "Dale Mamba", "summary": "Chapter 4 vehicle delivery for Randy at Leaf Links."},
+    "reference": "https://www.powerpyx.com/gta-6-dale-mamba-steal-the-declasse-mamba-gt-walkthrough/",
+    "note": "Partial progress in Randy's Wish List suffices; the walkthrough reports about five deliveries.",
+    "facts": {
+      "chapter": 4, "giver": "Randy", "prerequisites": ["Reach Chapter 4 and deliver about five vehicles for Randy's Wish List."],
+      "cashReward": 12110, "rewards": ["$12,110 plus a vehicle-condition bonus", "Registration and sale of cars with advanced trackers"]
+    },
+    "links": [{"rel": "given-by", "target": "character:randy"}, {"rel": "involves-vehicle", "target": "vehicle:mambagt"}]
+  },
+  {
+    "ids": ["vehicle:thrax"],
+    "reference": "https://www.powerpyx.com/gta-6-dale-mamba-steal-the-declasse-mamba-gt-walkthrough/",
+    "note": "This applies to the standard Thrax's advanced tracker. It does not establish the registration gate for Andrew Node's tracker-free standout.",
+    "facts": {"registrationRequirement": "To register a car with an advanced tracker, finish Dale Mamba in Chapter 4."},
+    "links": [{"rel": "registration-unlocked-by", "target": "mission:dale-mamba"}]
   },
   {
     "ids": ["mission:collect-the-tempesta"],
@@ -256,6 +303,12 @@
     "facts": {"payoutMin": 135000, "payoutMax": 205000}
   },
   {
+    "ids": ["robbery:native_big_bank_4e0ef11d", "robbery:native_shop_region_f881c000_1484222391", "robbery:native_shop_region_f881c000_2419885052", "robbery:native_shop_region_f8821000_964542593", "robbery:native_shop_region_f8867000_1389742617", "robbery:native_shop_region_f8867000_3181814133", "robbery:native_shop_region_f886d000_3089200151", "robbery:native_shop_region_f8877000_3833125770"],
+    "reference": "https://www.powerpyx.com/gta-6-all-fence-locations-how-to-fence-stolen-goods/",
+    "note": "The general fence guide says Chapter 5. The dedicated vault guide names a late Chapter 4 mission, so Atlas keeps Chapter 4 as the primary claim.",
+    "facts": {"availableFromChapter": 5}
+  },
+  {
     "ids": ["robbery:native_shop_region_f8872000_2088140204", "robbery:native_shop_region_f8872000_937034551", "robbery:native_shop_region_f8877000_2687973142", "robbery:native_shop_region_f8877000_2893751156", "robbery:native_shop_region_f8886000_21665638", "robbery:native_shop_region_f888a000_1347739603", "robbery:native_shop_region_f888a000_2260965971"],
     "reference": "https://www.powerpyx.com/gta-6-all-payday-loans-jobs-locations/",
     "facts": {"availableFromChapter": 3, "prerequisites": ["Finish Credit Check."], "lootEquipment": ["Dye Pack Jammer for marked bills"]},
@@ -272,5 +325,26 @@
     "reference": "https://www.powerpyx.com/gta-6-all-smash-n-grabs-locations/",
     "facts": {"availableFromChapter": 3, "prerequisites": ["Finish Yasmani's Jewelry Jobs."]},
     "links": [{"rel": "requires-mission", "target": "mission:yasmanis-jewelry-jobs"}]
+  },
+  {
+    "ids": ["business:moses-vehicle-fence"],
+    "newEntity": {"name": "Moses's vehicle fence", "summary": "Port Gellhorn contact who buys untracked cars."},
+    "reference": "https://www.powerpyx.com/gta-6-all-fence-locations-how-to-fence-stolen-goods/",
+    "facts": {"kind": "Vehicle fence", "availableFromChapter": 2, "acceptedGoods": ["Cars with no tracker"], "prerequisites": ["Finish Moses."]},
+    "links": [{"rel": "operated-by", "target": "character:moses-watkins"}, {"rel": "requires-mission", "target": "mission:moses"}, {"rel": "located-at", "target": "place:gtavimap:native_activity_location_505c423a"}]
+  },
+  {
+    "ids": ["business:randy-vehicle-fence"],
+    "newEntity": {"name": "Randy's vehicle fence", "summary": "Balsero contact who buys selected high-end vehicles."},
+    "reference": "https://www.powerpyx.com/gta-6-all-fence-locations-how-to-fence-stolen-goods/",
+    "facts": {"kind": "Vehicle fence", "availableFromChapter": 3, "acceptedGoods": ["Selected cars with advanced trackers"], "prerequisites": ["Finish Clonin’ Keys, Makin’ Gs."]},
+    "links": [{"rel": "operated-by", "target": "character:randy"}, {"rel": "requires-mission", "target": "mission:steal-the-zorruso-for-randy"}, {"rel": "located-at", "target": "place:gtavimap:native_activity_location_253458f6"}]
+  },
+  {
+    "ids": ["business:yasmani-fence"],
+    "newEntity": {"name": "Yasmani's fence", "summary": "Little Cuba contact who buys stolen goods and marked bills."},
+    "reference": "https://www.powerpyx.com/gta-6-all-fence-locations-how-to-fence-stolen-goods/",
+    "facts": {"kind": "Loot fence", "availableFromChapter": 3, "acceptedGoods": ["Narcotics (medium relative price)", "Jewelry (high relative price)", "Marked bills (high relative price)"]},
+    "links": [{"rel": "operated-by", "target": "character:yasmani"}, {"rel": "located-at", "target": "place:gtavimap:native_activity_location_c267bc7c"}]
   }
 ]

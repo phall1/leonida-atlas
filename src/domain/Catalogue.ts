@@ -64,12 +64,13 @@ export const TYPES: ReadonlyArray<TypeSpec> = [
       a("price", "Purchase price", "Price to buy it in story mode.", "$"),
       a("listedStoryPrice", "Listed story-mode price", "Published story-mode price when the source does not specify the transaction.", "$"),
       a("registerCost", "Registration cost", "Cost to register it to a garage.", "$"),
+      a("registrationRequirement", "Registration requirement", "Sourced conditions to register the vehicle after obtaining it."),
       a("sellValue", "Sell value", "What a dealer pays for it.", "$"),
       a("howToObtain", "How to obtain", "Sourced acquisition methods and locations; a spawn does not guarantee ownership."),
       a("missionUse", "Mission use", "How the model is used or obtained in a named mission, separate from free-roam ownership."),
       chapterAttr
     ],
-    relations: ["spawns-at", "offered-by", "valuable-in", "available-from"]
+    relations: ["spawns-at", "offered-by", "valuable-in", "available-from", "variant-of", "has-variant", "registration-unlocked-by"]
   },
   {
     type: "weapon",
@@ -169,9 +170,15 @@ export const TYPES: ReadonlyArray<TypeSpec> = [
     name: "Criminal operation",
     plural: "Criminal operations",
     path: "businesses",
-    description: "Gangs and illegal operations (labs, compounds) with their mapped sites.",
-    attributes: [a("sites", "Sites", "Number of mapped sites."), a("kind", "Kind", "Gang, lab or compound."), chapterAttr],
-    relations: ["located-at", "has-target"]
+    description: "Gangs, illegal operations and businesses that buy stolen goods.",
+    attributes: [
+      a("sites", "Sites", "Number of mapped sites."),
+      a("kind", "Kind", "Gang, lab, compound or fence."),
+      a("acceptedGoods", "Accepted goods", "Types of loot or vehicles the business buys and any reported relative prices."),
+      a("prerequisites", "Prerequisites", "Conditions that unlock the service."),
+      chapterAttr
+    ],
+    relations: ["located-at", "has-target", "operated-by", "requires-mission", "available-from"]
   },
   {
     type: "collectible",

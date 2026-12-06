@@ -458,7 +458,7 @@ const program = Effect.gen(function*() {
     const reviewed = yield* Schema.decodeUnknownEffect(EvidenceFile)(yield* readJson<unknown>(path.join(root, file))).pipe(
       Effect.mapError((e) => new PipelineError({ message: `${file}: ${e.message}` }))
     )
-    entities = applyReviewedFacts(entities, reviewed, sources[id])
+    entities = applyReviewedFacts(entities, reviewed, sources[id], places)
   }
   const atlas = {
     version: "1",

@@ -1,8 +1,21 @@
 [
   {
+    "ids": ["vehicle:andrew-nodes-thrax"],
+    "newEntity": {"name": "Andrew Node's Thrax", "summary": "The blue standout Thrax in Andrew Node's garage on Starfish Island."},
+    "reference": "https://gta6help.com/vehicles/thrax/",
+    "note": "GTA6Help reports this for the standout. Its guide describes the garage route without a chapter lock; GTAVIMap's marker says Chapter 3.",
+    "facts": {
+      "make": "Truffade",
+      "registerCost": 70000,
+      "registrable": true,
+      "howToObtain": ["Follow the No Flusher graffiti trail to open Andrew Node's garage on Starfish Island."]
+    },
+    "links": [{"rel": "variant-of", "target": "vehicle:thrax"}, {"rel": "spawns-at", "target": "place:gtavimap:native_vehicle_andrew_node_thrax"}]
+  },
+  {
     "ids": ["vehicle:thrax"],
     "reference": "https://gta6help.com/vehicles/thrax/",
-    "note": "GTA6Help reports this registration fee for Andrew Node's Thrax, after the No Flusher path. The GTABase story-mode listing is a separately described amount.",
-    "facts": {"registerCost": 70000}
+    "facts": {},
+    "links": [{"rel": "has-variant", "target": "vehicle:andrew-nodes-thrax"}]
   }
 ]

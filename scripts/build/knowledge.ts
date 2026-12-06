@@ -129,6 +129,7 @@ export interface AtlasGta {
   }>
   readonly weapons: ReadonlyArray<AgRow & {
     readonly acquisition?: ReadonlyArray<AgAcquisition>
+    readonly manufacturer?: string | null
     readonly price?: number | null
     readonly stats?: Record<string, number | string | null>
   }>
@@ -215,28 +216,46 @@ const acquisitionDetails = (entries: ReadonlyArray<AgAcquisition> | undefined) =
     detail?.trim() && !PLACEHOLDER.test(detail) ? [`${method}: ${detail.trim()}`] : []))]
 
 /** Accept name matches only when both catalogues identify a single record by that name. */
-const exactCatalogueMatches = <R extends { readonly name: string }>(
+const exactCatalogueMatches = <T, R extends T>(
   rows: ReadonlyArray<R>,
-  catalogue: ReadonlyArray<{ readonly name: string }>,
-  key: (name: string) => string
+  catalogue: ReadonlyArray<T>,
+  key: (row: T) => string
 ) => {
-  const unique = <T extends { readonly name: string }>(items: ReadonlyArray<T>) => {
-    const names = new Map<string, T | null>()
+  const unique = <I extends T>(items: ReadonlyArray<I>) => {
+    const names = new Map<string, I | null>()
     for (const item of items) {
-      const normalized = key(item.name)
+      const normalized = key(item)
       if (normalized) names.set(normalized, names.has(normalized) ? null : item)
     }
     return names
   }
   const sourceNames = unique(rows)
   const catalogueNames = unique(catalogue)
-  return (name: string) => {
-    const normalized = key(name)
+  return (row: T) => {
+    const normalized = key(row)
     return catalogueNames.get(normalized) ? sourceNames.get(normalized) ?? undefined : undefined
   }
 }
 
 const orderedName = (name: string) => name.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").replace(/[^a-z0-9]/g, "")
+const vehicleMatchKey = (row: { readonly name: string }) => nameKey(row.name)
+const weaponMatchKey = (row: { readonly name: string }) => orderedName(row.name)
+
+const brandAbbreviations: Readonly<Record<string, string>> = {
+  armureriedebelgique: "adb",
+  bohemiazbranindustries: "bzi",
+  fairviewfirearms: "fairview",
+  haunersindustries: "hauners"
+}
+
+const brandedWeapon = ({ name, manufacturer }: { readonly name: string; readonly manufacturer?: string | null }) => {
+  if (!manufacturer) return ""
+  const maker = orderedName(manufacturer)
+  const brand = brandAbbreviations[maker] ?? maker
+  const display = orderedName(name)
+  const prefix = [maker, brand].find((value) => display.startsWith(value))
+  return `${brand}:${prefix ? display.slice(prefix.length) : display}`
+}
 
 const fromAtlasGta = (row: AgRow | undefined, value: FactValue | undefined, note?: string): FactIn | undefined =>
   row && usable(value) ? { value, status: agStatus(row), source: "atlasgta", ...(note ? { note } : {}) } : undefined
@@ -525,7 +544,7 @@ export const buildKnowledge = (input: KnowledgeInput): ReadonlyArray<Entity> => 
   }
 
   // Vehicles -----------------------------------------------------------------------
-  const agVehicle = exactCatalogueMatches(input.atlasGta.vehicles, input.vehicles, nameKey)
+  const agVehicle = exactCatalogueMatches(input.atlasGta.vehicles, input.vehicles, vehicleMatchKey)
   const spawnsByVehicle = new Map<string, Array<Place>>()
   for (const place of input.places) {
     const v = vehicleOf(place)
@@ -545,7 +564,7 @@ export const buildKnowledge = (input: KnowledgeInput): ReadonlyArray<Entity> => 
   }
   for (const v of input.vehicles) {
     const spawns = spawnsByVehicle.get(v.id) ?? []
-    const ag = agVehicle(v.name)
+    const ag = agVehicle(v)
     const fromAg = (value: FactValue | undefined, note?: string) => fromAtlasGta(ag, value, note)
     const df: Exclude<Verification, "unknown"> = "confirmed"
     const dfSource = v.sources.includes("durtyfree-vi") ? "durtyfree-vi" : "gtavimap"
@@ -627,10 +646,11 @@ export const buildKnowledge = (input: KnowledgeInput): ReadonlyArray<Entity> => 
   }
 
   // Weapons -------------------------------------------------------------------------
-  const agWeapon = exactCatalogueMatches(input.atlasGta.weapons, input.weapons, orderedName)
+  const agWeapon = exactCatalogueMatches(input.atlasGta.weapons, input.weapons, weaponMatchKey)
+  const agBrandedWeapon = exactCatalogueMatches(input.atlasGta.weapons, input.weapons, brandedWeapon)
   const gunStores = categoryById.get("gun-stores")
   for (const w of input.weapons) {
-    const ag = agWeapon(w.name)
+    const ag = agBrandedWeapon(w) ?? agWeapon(w)
     const purchase = (ag?.acquisition ?? []).find((x) => x.method === "purchase")
     const ws: Exclude<Verification, "unknown"> = w.confidence === "confirmed" ? "confirmed" : "community-reported"
     put({

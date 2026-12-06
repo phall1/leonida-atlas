@@ -1,6 +1,6 @@
 import { Schema } from "effect"
-import type { Source } from "../../src/domain/Atlas.ts"
-import { entityUrl, parseEntityId, TYPES, typeSpec } from "../../src/domain/Catalogue.ts"
+import type { Place, Source } from "../../src/domain/Atlas.ts"
+import { entityUrl, parseEntityId, placeUrl, TYPES, typeSpec } from "../../src/domain/Catalogue.ts"
 import { type Entity, type Fact, type Relation, FactValue } from "../../src/domain/Knowledge.ts"
 
 export const EvidenceFile = Schema.Array(Schema.Struct({
@@ -50,7 +50,7 @@ const applyFact = (fact: Fact, row: Evidence, source: string): Fact => {
   return { ...fact, alternatives: [...alternatives, claim] }
 }
 
-const addLink = (entity: Entity, target: Entity, rel: string, source: string, note: string): Entity => {
+const addLink = (entity: Entity, target: Pick<Entity, "id" | "name" | "url">, rel: string, source: string, note: string): Entity => {
   if (entity.relations.some((link) => link.rel === rel && link.target === target.id)) return entity
   const link: Relation = { rel, target: target.id, targetName: target.name, targetUrl: target.url, status: "community-reported", source, note }
   return { ...entity, relations: [...entity.relations, link], sources: [...new Set([...entity.sources, source])].sort() }
@@ -87,7 +87,7 @@ const linkChapter = (entities: Map<string, Entity>, id: string, row: Evidence, s
 }
 
 /** Enrich only specifically reviewed record IDs; never infer eligibility from a map category. */
-export const applyReviewedFacts = (knowledge: ReadonlyArray<Entity>, evidence: typeof EvidenceFile.Type, source: Source): ReadonlyArray<Entity> => {
+export const applyReviewedFacts = (knowledge: ReadonlyArray<Entity>, evidence: typeof EvidenceFile.Type, source: Source, places: ReadonlyMap<string, Place>): ReadonlyArray<Entity> => {
   const entities = new Map(knowledge.map((entity) => [entity.id, entity]))
   const expectedOrigin = new URL(source.url).origin
   for (const row of evidence) {
@@ -98,7 +98,8 @@ export const applyReviewedFacts = (knowledge: ReadonlyArray<Entity>, evidence: t
     for (const id of row.ids) {
       linkChapter(entities, id, row, source.id)
       for (const link of row.links ?? []) {
-        const target = entities.get(link.target)
+        const place = link.target.startsWith("place:") ? places.get(link.target.slice("place:".length)) : undefined
+        const target = place ? { id: link.target, name: place.name, url: placeUrl(place.id) } : entities.get(link.target)
         if (!target) throw new Error(`Reviewed relation from ${id} targets missing entity ${link.target}`)
         entities.set(id, addLink(entities.get(id)!, target, link.rel, source.id, noteFor(row)))
       }
