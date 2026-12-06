@@ -55,7 +55,7 @@ function render() {
     circle.setAttribute("r", "9")
     circle.setAttribute("tabindex", "0")
     circle.setAttribute("role", "button")
-    circle.setAttribute("aria-label", star.name)
+    circle.setAttribute("aria-label", `${star.name} (${star.id})`)
     circle.addEventListener("click", () => void select(star))
     circle.addEventListener("keydown", (event) => {
       if (event.key === "Enter" || event.key === " ") { event.preventDefault(); void select(star) }
@@ -65,6 +65,7 @@ function render() {
   list.replaceChildren(...chart.stars.map((star, i) => {
     const button = node("button", `${String(i + 1).padStart(2, "0")}  ${star.name} ↗`)
     button.type = "button"
+    button.setAttribute("aria-label", `${star.name} (${star.id})`)
     button.addEventListener("click", () => { void select(star); detail.scrollIntoView({ behavior: "smooth", block: "nearest" }) })
     return button
   }))
