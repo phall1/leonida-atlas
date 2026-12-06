@@ -21,6 +21,20 @@ export class Suggest extends UiHttpApi.CommandService<Suggest>()("atlas/Suggest"
 export class GetPlace extends UiHttpApi.CommandService<GetPlace>()("atlas/GetPlace", { ...target, endpoint: "place", mode: "switch" }) {}
 export class PlanRoute extends UiHttpApi.CommandService<PlanRoute>()("atlas/PlanRoute", { ...target, endpoint: "route", mode: "switch" }) {}
 
-export const ClientLayer = Layer.mergeAll(LoadCatalog.layer, Search.layer, Suggest.layer, GetPlace.layer, PlanRoute.layer).pipe(
+export class Nearby extends UiHttpApi.CommandService<Nearby>()("atlas/Nearby", { ...target, endpoint: "nearby", mode: "switch" }) {}
+/** The knowledge layer: entities matching the search, and one entity in full (several at once for a place card). */
+export class FindEntities extends UiHttpApi.CommandService<FindEntities>()("atlas/FindEntities", { ...target, endpoint: "entities", mode: "switch" }) {}
+export class GetEntity extends UiHttpApi.CommandService<GetEntity>()("atlas/GetEntity", { ...target, endpoint: "entity", mode: "concurrent" }) {}
+
+export const ClientLayer = Layer.mergeAll(
+  LoadCatalog.layer,
+  Search.layer,
+  Suggest.layer,
+  GetPlace.layer,
+  PlanRoute.layer,
+  Nearby.layer,
+  FindEntities.layer,
+  GetEntity.layer
+).pipe(
   Layer.provideMerge(AtlasClient.layer)
 )
