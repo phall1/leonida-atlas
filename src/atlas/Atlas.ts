@@ -59,15 +59,49 @@ export class RoadGraph extends Context.Service<RoadGraph, Effect.Effect<Roads, A
     RoadGraph.fromLoader(() => Bun.file(file).json() as Promise<RoadGraphData>)
 }
 
+interface IndexedCategory {
+  readonly category: Category
+  readonly own: ReadonlyArray<string>
+  readonly specific: ReadonlyArray<string>
+  readonly general: ReadonlyArray<string>
+}
+
+interface IndexedRegion {
+  readonly region: Region
+  readonly words: ReadonlyArray<string>
+}
+
+interface IndexedVehicle {
+  readonly vehicle: Vehicle
+  readonly words: ReadonlyArray<string>
+}
+
+interface IndexedWeapon {
+  readonly weapon: Weapon
+  readonly classLower: string
+  readonly words: ReadonlyArray<string>
+}
+
+interface IndexedSpecies {
+  readonly species: Species
+  readonly nameWords: ReadonlyArray<string>
+  readonly words: ReadonlyArray<string>
+}
+
 interface Lookup {
   readonly meta: Record<string, string>
   readonly sources: ReadonlyArray<Source>
   readonly layers: ReadonlyArray<AtlasLayer>
   readonly categories: ReadonlyArray<Category>
   readonly categoryById: ReadonlyMap<string, Category>
+  readonly indexedCategories: ReadonlyArray<IndexedCategory>
   readonly regions: ReadonlyArray<Region>
-  /** Keywords shared by every category of a layer, which say little about one category. */
-  readonly layerWords: ReadonlyMap<string, ReadonlySet<string>>
+  readonly indexedRegions: ReadonlyArray<IndexedRegion>
+  readonly vehicles: ReadonlyArray<IndexedVehicle>
+  readonly vehicleById: ReadonlyMap<string, Vehicle>
+  readonly vehicleAreasById: ReadonlyMap<string, ReadonlyArray<{ readonly area: string; readonly count: number }>>
+  readonly weapons: ReadonlyArray<IndexedWeapon>
+  readonly species: ReadonlyArray<IndexedSpecies>
 }
 
 export interface GeoFeature {
@@ -124,13 +158,17 @@ export class Atlas extends Context.Service<Atlas, {
       // so a data import shows up without a redeploy.
       const lookup = yield* Effect.cachedWithTTL(
         Effect.gen(function*() {
-          const [meta, sources, layers, categories, regions] = yield* Effect.all([
+          const [meta, sources, layers, categories, regions, vehicles, vehicleAreas, weapons, species] = yield* Effect.all([
             sql<{ key: string; value: string }>`SELECT key, value FROM meta`,
             sql<{ json: string }>`SELECT json FROM sources`,
             sql<{ json: string }>`SELECT json FROM layers ORDER BY ord`,
             sql<{ json: string }>`SELECT json FROM categories ORDER BY layer, count DESC`,
-            sql<{ json: string }>`SELECT json FROM regions`
-          ], { concurrency: 5 })
+            sql<{ json: string }>`SELECT json FROM regions`,
+            sql<{ json: string }>`SELECT json FROM vehicles`,
+            sql<{ vehicle: string; area: string; n: number }>`SELECT vehicle, area, COUNT(*) AS n FROM places WHERE vehicle IS NOT NULL GROUP BY vehicle, area ORDER BY vehicle, n DESC, area DESC`,
+            sql<{ json: string }>`SELECT json FROM weapons ORDER BY class, name`,
+            sql<{ json: string }>`SELECT json FROM species ORDER BY name`
+          ], { concurrency: 9 })
           const parsedCategories = categories.map((r) => JSON.parse(r.json) as Category)
           const parsedLayers = layers.map((r) => JSON.parse(r.json) as AtlasLayer)
           const layerWords = new Map<string, ReadonlySet<string>>()
@@ -138,14 +176,57 @@ export class Atlas extends Context.Service<Atlas, {
             const lists = parsedCategories.filter((c) => c.layer === layer.id).map((c) => new Set(c.keywords))
             layerWords.set(layer.id, new Set(lists.length > 0 ? [...lists[0]!].filter((k) => lists.every((l) => l.has(k))) : []))
           }
+          const indexedCategories: Array<IndexedCategory> = parsedCategories.map((category) => {
+            const shared = layerWords.get(category.layer) ?? new Set<string>()
+            return {
+              category,
+              own: tokenize(`${category.name} ${category.id.replace(/-/g, " ")}`).map(stem),
+              specific: tokenize(category.keywords.filter((k) => !shared.has(k)).join(" ")).map(stem),
+              general: tokenize(`${[...shared].join(" ")} ${parsedLayers.find((x) => x.id === category.layer)?.name ?? ""}`).map(stem)
+            }
+          })
+          const parsedRegions = regions.map((r) => JSON.parse(r.json) as Region)
+          const parsedVehicles = vehicles.map((r) => JSON.parse(r.json) as Vehicle)
+          const vehicleAreasById = new Map<string, Array<{ readonly area: string; readonly count: number }>>()
+          for (const row of vehicleAreas) {
+            let list = vehicleAreasById.get(row.vehicle)
+            if (!list) {
+              list = []
+              vehicleAreasById.set(row.vehicle, list)
+            }
+            if (list.length < 6) list.push({ area: row.area || "Unknown area", count: Number(row.n) })
+          }
           return {
             meta: Object.fromEntries(meta.map((r) => [r.key, r.value])),
             sources: sources.map((r) => JSON.parse(r.json) as Source),
             layers: parsedLayers,
             categories: parsedCategories,
             categoryById: new Map(parsedCategories.map((c) => [c.id, c])),
-            regions: regions.map((r) => JSON.parse(r.json) as Region),
-            layerWords
+            indexedCategories,
+            regions: parsedRegions,
+            indexedRegions: parsedRegions.map((region) => ({ region, words: tokenize(region.name).map(stem) })),
+            vehicles: parsedVehicles.map((vehicle) => ({
+              vehicle,
+              words: tokenize(`${vehicle.name} ${vehicle.make ?? ""} ${vehicle.model} ${vehicle.vehicleClass} ${vehicle.type}`).map(stem)
+            })),
+            vehicleById: new Map(parsedVehicles.map((v) => [v.id, v])),
+            vehicleAreasById,
+            weapons: weapons.map((r) => {
+              const weapon = JSON.parse(r.json) as Weapon
+              return {
+                weapon,
+                classLower: weapon.weaponClass.toLowerCase(),
+                words: tokenize(`${weapon.name} ${weapon.manufacturer ?? ""} ${weapon.weaponClass} ${weapon.slot ?? ""}`).map(stem)
+              }
+            }),
+            species: species.map((r) => {
+              const sp = JSON.parse(r.json) as Species
+              return {
+                species: sp,
+                nameWords: tokenize(sp.name).map(stem),
+                words: tokenize(`${sp.name} ${sp.id.replace(/-/g, " ")} ${sp.group}`).map(stem)
+              }
+            })
           } satisfies Lookup
         }).pipe(Effect.mapError(unavailable)),
         "5 minutes"
@@ -170,12 +251,8 @@ export class Atlas extends Context.Service<Atlas, {
       const matchCategories = (l: Lookup, text: string, limit = 6): ReadonlyArray<Category> => {
         const tokens = queryTokens(text).map(stem)
         if (tokens.length === 0) return []
-        return l.categories
-          .map((category) => {
-            const shared = l.layerWords.get(category.layer) ?? new Set<string>()
-            const own = tokenize(`${category.name} ${category.id.replace(/-/g, " ")}`).map(stem)
-            const specific = tokenize(category.keywords.filter((k) => !shared.has(k)).join(" ")).map(stem)
-            const general = tokenize(`${[...shared].join(" ")} ${l.layers.find((x) => x.id === category.layer)?.name ?? ""}`).map(stem)
+        return l.indexedCategories
+          .map(({ category, own, specific, general }) => {
             const score = tokens.reduce((s, t) => s + Math.max(matchToken(own, t), matchToken(specific, t) * 0.8, matchToken(general, t) * 0.45), 0) / tokens.length
             return { category, score }
           })
@@ -224,8 +301,9 @@ export class Atlas extends Context.Service<Atlas, {
         })
         const categories = [...hinted, ...matched.filter((category) => !hinted.some((hint) => hint.id === category.id))].slice(0, 6)
         const boosted = (hinted.length ? hinted : matched.slice(0, 2)).map((category) => category.id)
-        const regions = locations.length ? locations : l.regions.filter((region) =>
-          plan.groups.length > 0 && plan.groups.every(([token]) => matchToken(tokenize(region.name).map(stem), stem(token!)) > 0)).slice(0, 5)
+        const subjects = plan.groups.map(([token]) => stem(token!))
+        const regions = locations.length ? locations : l.indexedRegions.filter((region) =>
+          subjects.length > 0 && subjects.every((token) => matchToken(region.words, token) > 0)).slice(0, 5).map((r) => r.region)
         const near = params.near ?? locations[0]?.position
         const limit = params.limit ?? 25
         const categorySql = boosted.length > 0 ? sql`+ CASE WHEN p.category IN ${sql.in(boosted)} THEN ${hinted.length ? 16 : 6} ELSE 0 END` : sql``
@@ -265,30 +343,35 @@ export class Atlas extends Context.Service<Atlas, {
 
       const vehicleHit = (l: Lookup, vehicle: Vehicle, near: { readonly x: number; readonly y: number } | undefined, spawnLimit: number) =>
         Effect.gen(function*() {
-          const spawns = near
-            ? yield* sql<{ json: string }>`SELECT json FROM places WHERE vehicle = ${vehicle.id} ORDER BY ${sql.literal(distanceSql(num(near.x), num(near.y)))} LIMIT ${spawnLimit}`
-            : yield* sql<{ json: string }>`SELECT json FROM places WHERE vehicle = ${vehicle.id} LIMIT ${spawnLimit}`
-          const areas = yield* sql<{ area: string; n: number }>`SELECT area, COUNT(*) AS n FROM places WHERE vehicle = ${vehicle.id} GROUP BY area ORDER BY n DESC LIMIT 6`
+          const spawns = !l.vehicleAreasById.has(vehicle.id)
+            ? []
+            : near
+              ? yield* sql<{ json: string }>`SELECT json FROM places WHERE vehicle = ${vehicle.id} ORDER BY ${sql.literal(distanceSql(num(near.x), num(near.y)))} LIMIT ${spawnLimit}`
+              : yield* sql<{ json: string }>`SELECT json FROM places WHERE vehicle = ${vehicle.id} LIMIT ${spawnLimit}`
           return {
             vehicle,
             spawns: parsePlaces(spawns).map((p) => toHit(l, p, near)),
-            areas: areas.map((a) => ({ area: a.area || "Unknown area", count: Number(a.n) }))
+            areas: l.vehicleAreasById.get(vehicle.id) ?? []
           } satisfies VehicleHit
         })
 
       const vehicles = Effect.fn("Atlas.vehicles")(function*(params: VehicleParams) {
         const l = yield* lookup
         const tokens = params.q ? queryTokens(params.q).map(stem) : []
-        const rows = yield* sql<{ json: string }>`
-          SELECT json FROM vehicles WHERE 1 = 1
-          ${params.onlySpawnable ? sql`AND spawn_count > 0` : sql``}
-          ${params.vehicleClass ? sql`AND (lower(class) LIKE ${`%${params.vehicleClass.toLowerCase()}%`} OR lower(type) LIKE ${`%${params.vehicleClass.toLowerCase()}%`})` : sql``}
-          ${params.minSwankness !== undefined ? sql`AND swankness >= ${params.minSwankness}` : sql``}`
-        const ranked = rows
-          .map((r) => JSON.parse(r.json) as Vehicle)
-          .map((v) => {
+        const classNeedle = params.vehicleClass ? `%${params.vehicleClass.toLowerCase()}%` : undefined
+        // Keep SQLite LIKE semantics (including '%' and '_') and SQL NULL handling.
+        const matchingIds = classNeedle === undefined && !params.onlySpawnable && params.minSwankness === undefined
+          ? undefined
+          : new Set((yield* sql<{ id: string }>`
+              SELECT id FROM vehicles WHERE 1 = 1
+              ${params.onlySpawnable ? sql`AND spawn_count > 0` : sql``}
+              ${classNeedle ? sql`AND (lower(class) LIKE ${classNeedle} OR lower(type) LIKE ${classNeedle})` : sql``}
+              ${params.minSwankness !== undefined ? sql`AND swankness >= ${params.minSwankness}` : sql``}
+            `).map((row) => row.id))
+        const ranked = l.vehicles
+          .filter((item) => matchingIds?.has(item.vehicle.id) ?? true)
+          .map(({ vehicle: v, words }) => {
             if (tokens.length === 0) return { v, score: (v.swankness ?? 0) + Math.min(v.spawnCount, 20) / 20 }
-            const words = tokenize(`${v.name} ${v.make ?? ""} ${v.model} ${v.vehicleClass} ${v.type}`).map(stem)
             return { v, score: tokens.reduce((s, t) => s + matchToken(words, t), 0) / tokens.length + (v.spawnCount > 0 ? 0.1 : 0) }
           })
           .filter((m) => tokens.length === 0 || m.score >= 0.5)
@@ -303,13 +386,13 @@ export class Atlas extends Context.Service<Atlas, {
       const weapons = Effect.fn("Atlas.weapons")(function*(params: WeaponParams) {
         const l = yield* lookup
         const tokens = params.q ? queryTokens(params.q).map(stem) : []
-        const rows = yield* sql<{ json: string }>`SELECT json FROM weapons ORDER BY class, name`
-        const list = rows.map((r) => JSON.parse(r.json) as Weapon).filter((w) => {
-          if (params.weaponClass && !w.weaponClass.toLowerCase().includes(params.weaponClass.toLowerCase())) return false
-          if (tokens.length === 0) return true
-          const words = tokenize(`${w.name} ${w.manufacturer ?? ""} ${w.weaponClass} ${w.slot ?? ""}`).map(stem)
-          return tokens.every((t) => matchToken(words, t) > 0)
-        })
+        const classNeedle = params.weaponClass?.toLowerCase()
+        const list = l.weapons
+          .filter((item) => {
+            if (classNeedle && !item.classLower.includes(classNeedle)) return false
+            return tokens.every((t) => matchToken(item.words, t) > 0)
+          })
+          .map((item) => item.weapon)
         const [stores, ranges] = yield* Effect.all([nearestInCategory(l, "gun-stores", params.near, 5), nearestInCategory(l, "shooting-ranges", params.near, 2)])
         return { weapons: list, whereToBuy: [...stores, ...ranges] }
       }, sqlUnavailable)
@@ -317,16 +400,14 @@ export class Atlas extends Context.Service<Atlas, {
       const wildlife = Effect.fn("Atlas.wildlife")(function*(params: SpeciesParams) {
         const l = yield* lookup
         const tokens = params.q ? queryTokens(params.q).map(stem) : []
-        const rows = yield* sql<{ json: string }>`SELECT json FROM species ORDER BY name`
-        const matches = rows.map((r) => JSON.parse(r.json) as Species).filter((s) => {
-          if (tokens.length === 0) return true
-          const words = tokenize(`${s.name} ${s.id.replace(/-/g, " ")} ${s.group}`).map(stem)
-          return tokens.every((t) => matchToken(words, t) > 0)
-        }).sort((a, b) => {
-          // Whole-word matches ("deer") before prefixes ("killdeer" never, "deerfly" later).
-          const exact = (s: Species) => tokens.every((t) => tokenize(s.name).map(stem).includes(t)) ? 0 : 1
-          return exact(a) - exact(b)
-        })
+        const matches = l.species
+          .filter((item) => tokens.every((t) => matchToken(item.words, t) > 0))
+          .sort((a, b) => {
+            // Whole-word matches ("deer") before prefixes ("killdeer" never, "deerfly" later).
+            const exact = (item: IndexedSpecies) => tokens.every((t) => item.nameWords.includes(t)) ? 0 : 1
+            return exact(a) - exact(b)
+          })
+          .map((item) => item.species)
         const near = params.near
         const species = yield* Effect.forEach(matches.slice(0, params.limit ?? 10), (s) =>
           (near
@@ -373,18 +454,48 @@ export class Atlas extends Context.Service<Atlas, {
         return { goal: params.goal, options, vehicles: picked }
       }, sqlUnavailable)
 
+      const nearestNonEmptyArea = (x: number, y: number) =>
+        Effect.gen(function*() {
+          const distance = sql.literal(distanceSql(x, y))
+          // A point inside the circle cannot be farther than a point outside its bounding box.
+          for (const r of [600, 2500]) {
+            const rows = yield* sql<{ area: string }>`
+              SELECT area FROM places
+              WHERE x BETWEEN ${x - r} AND ${x + r} AND y BETWEEN ${y - r} AND ${y + r} AND area != ''
+                AND ${distance} <= ${r * r}
+              ORDER BY ${distance}, rowid LIMIT 1`
+            if (rows.length > 0) return rows[0]!.area
+          }
+          const rows = yield* sql<{ area: string }>`SELECT area FROM places WHERE area != '' ORDER BY ${distance} LIMIT 1`
+          return rows[0]?.area ?? ""
+        })
+
       const area = Effect.fn("Atlas.area")(function*(params: AreaParams) {
         const l = yield* lookup
         const radius = Math.min(params.radius ?? 800, 10000)
         const x = num(params.x)
         const y = num(params.y)
         const inBox = sql`x BETWEEN ${x - radius} AND ${x + radius} AND y BETWEEN ${y - radius} AND ${y + radius} AND ${sql.literal(distanceSql(x, y))} <= ${radius * radius}`
-        const counts = yield* sql<{ category: string; n: number }>`SELECT category, COUNT(*) AS n FROM places WHERE ${inBox} GROUP BY category ORDER BY n DESC`
-        const highlights = yield* sql<{ json: string }>`SELECT json FROM places WHERE ${inBox} AND layer NOT IN ('vehicles', 'wildlife') AND name NOT LIKE 'Unnamed %' ORDER BY ${sql.literal(distanceSql(x, y))} LIMIT 40`
-        const nearestArea = yield* sql<{ area: string }>`SELECT area FROM places WHERE area != '' ORDER BY ${sql.literal(distanceSql(x, y))} LIMIT 1`
+        const fetchHighlights = Effect.gen(function*() {
+          // Probe a small inner ring first so large-radius queries (e.g. 5000m) avoid sorting thousands of places.
+          if (radius > 1000) {
+            const inner = 800
+            const innerBox = sql`x BETWEEN ${x - inner} AND ${x + inner} AND y BETWEEN ${y - inner} AND ${y + inner} AND ${sql.literal(distanceSql(x, y))} <= ${inner * inner}`
+            const close = yield* sql<{ json: string }>`SELECT json FROM places WHERE ${innerBox} AND layer NOT IN ('vehicles', 'wildlife') AND name NOT LIKE 'Unnamed %' ORDER BY ${sql.literal(distanceSql(x, y))} LIMIT 40`
+            const unique = parsePlaces(close).filter((p, i, all) => all.findIndex((q) => q.name === p.name) === i)
+            if (unique.length >= 12) return unique.slice(0, 12)
+          }
+          const rows = yield* sql<{ json: string }>`SELECT json FROM places WHERE ${inBox} AND layer NOT IN ('vehicles', 'wildlife') AND name NOT LIKE 'Unnamed %' ORDER BY ${sql.literal(distanceSql(x, y))} LIMIT 40`
+          return parsePlaces(rows).filter((p, i, all) => all.findIndex((q) => q.name === p.name) === i).slice(0, 12)
+        })
+        const [counts, highlightPlaces, areaStr] = yield* Effect.all([
+          sql<{ category: string; n: number }>`SELECT category, COUNT(*) AS n FROM places WHERE ${inBox} GROUP BY category ORDER BY n DESC`,
+          fetchHighlights,
+          nearestNonEmptyArea(x, y)
+        ], { concurrency: 3 })
         const from = { x, y }
         return {
-          area: (nearestArea[0]?.area ?? "").split(", ").filter(Boolean),
+          area: areaStr.split(", ").filter(Boolean),
           nearestRegions: l.regions
             .map((region) => ({ region, distance: Math.round(distance2d(from, region.position)) }))
             .sort((a, b) => a.distance - b.distance)
@@ -393,7 +504,7 @@ export class Atlas extends Context.Service<Atlas, {
             const category = l.categoryById.get(c.category)
             return { category: c.category, name: category?.name ?? c.category, layer: category?.layer ?? "", count: Number(c.n) }
           }),
-          highlights: parsePlaces(highlights).filter((p, i, all) => all.findIndex((q) => q.name === p.name) === i).slice(0, 12).map((p) => toHit(l, p, from))
+          highlights: highlightPlaces.map((p) => toHit(l, p, from))
         }
       }, sqlUnavailable)
 
@@ -411,11 +522,11 @@ export class Atlas extends Context.Service<Atlas, {
       const place = Effect.fn("Atlas.place")(function*(id: string) {
         const found = yield* findPlace(id)
         const p = found.hit.place
-        const vehicleRows = p.vehicle ? yield* sql<{ json: string }>`SELECT json FROM vehicles WHERE id = ${p.vehicle}`.pipe(Effect.mapError(unavailable)) : []
+        const linkedVehicle = p.vehicle ? (yield* lookup).vehicleById.get(p.vehicle) : undefined
         const near = (yield* nearby({ x: p.position.x, y: p.position.y, radius: 600, limit: 40 })).filter((h) => !h.place.name.startsWith("Unnamed "))
         return {
           ...found,
-          ...(vehicleRows[0] ? { vehicle: JSON.parse(vehicleRows[0].json) as Vehicle } : {}),
+          ...(linkedVehicle ? { vehicle: linkedVehicle } : {}),
           nearby: near.filter((h) => h.place.id !== id).slice(0, 8)
         } satisfies PlaceDetail
       })
@@ -471,6 +582,12 @@ export class Atlas extends Context.Service<Atlas, {
         }))
       }, sqlUnavailable)
 
+      const placeIndex = Effect.fn("Atlas.placeIndex")(function*(category?: string) {
+        return yield* (category
+          ? sql<{ id: string; name: string; category: string }>`SELECT id, name, category FROM places WHERE category = ${category} ORDER BY name`
+          : sql<{ id: string; name: string; category: string }>`SELECT id, name, category FROM places ORDER BY id`)
+      }, sqlUnavailable)
+
       return Atlas.of({
         overview: lookup.pipe(Effect.map((l) => ({
             name: "Leonida Atlas",
@@ -499,7 +616,7 @@ export class Atlas extends Context.Service<Atlas, {
           lookup.pipe(Effect.map((l) => {
             if (!q) return l.regions
             const tokens = queryTokens(q).map(stem)
-            return l.regions.filter((r) => tokens.every((t) => matchToken(tokenize(r.name).map(stem), t) > 0))
+            return l.indexedRegions.filter((r) => tokens.every((t) => matchToken(r.words, t) > 0)).map((r) => r.region)
           })),
         route,
         plan: (params) => plan(params).pipe(Effect.map(enrichCampaign)),
@@ -509,11 +626,7 @@ export class Atlas extends Context.Service<Atlas, {
         entities: knowledge.query,
         entity: knowledge.detail,
         entityIndex: knowledge.index,
-        placeIndex: (category) =>
-          (category
-            ? sql<{ id: string; name: string; category: string }>`SELECT id, name, category FROM places WHERE category = ${category} ORDER BY name`
-            : sql<{ id: string; name: string; category: string }>`SELECT id, name, category FROM places ORDER BY id`
-          ).pipe(Effect.mapError(unavailable))
+        placeIndex
       })
     })
   )

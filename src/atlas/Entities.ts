@@ -29,16 +29,7 @@ const unavailable = (error: SqlError.SqlError) => new AtlasUnavailable({ reason:
 const compare = (a: Fact["value"], b: Fact["value"]) =>
   typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b))
 
-const factOf = (entity: Entity, key: string) => entity.facts.find((f) => f.key === key)
 const isKnown = (f: Fact | undefined) => f !== undefined && f.status !== "unknown" && f.value !== null
-
-const matchesWhere = (entity: Entity, where: { readonly key: string; readonly value: string }) => {
-  const fact = factOf(entity, where.key)
-  if (!isKnown(fact)) return false
-  const want = where.value.toLowerCase()
-  const value = fact!.value
-  return Array.isArray(value) ? value.some((v) => v.toLowerCase() === want) : String(value).toLowerCase() === want
-}
 
 export const summarise = (e: Entity): RelatedEntity => ({
   id: e.id,
@@ -56,20 +47,87 @@ export interface EntityLookup {
   readonly categoryById: ReadonlyMap<string, Category>
 }
 
+interface IndexedEntity {
+  readonly entity: Entity
+  readonly nameLower: string
+  readonly search: string
+  readonly factMap: ReadonlyMap<string, Fact>
+  readonly summary: RelatedEntity
+}
+
+interface EntityCache {
+  readonly all: ReadonlyArray<IndexedEntity>
+  readonly byId: ReadonlyMap<string, IndexedEntity>
+  readonly byType: ReadonlyMap<string, ReadonlyArray<IndexedEntity>>
+  readonly backlinksByDst: ReadonlyMap<string, ReadonlyArray<{ readonly rel: string; readonly from: RelatedEntity }>>
+  readonly indexAll: ReadonlyArray<{ readonly id: string; readonly name: string; readonly type: string }>
+  readonly indexByType: ReadonlyMap<string, ReadonlyArray<{ readonly id: string; readonly name: string; readonly type: string }>>
+  readonly types: TypesResult
+}
+
 export const makeEntityOps = Effect.fn("makeEntityOps")(function*(lookup: Effect.Effect<EntityLookup, AtlasUnavailable>) {
   const sql = yield* SqlClient.SqlClient
-  const parse = (rows: ReadonlyArray<{ json: string }>) => rows.map((r) => JSON.parse(r.json) as Entity)
 
-  const loadByIds = (ids: ReadonlyArray<string>) =>
-    ids.length === 0 ? Effect.succeed([] as Array<Entity>) : sql<{ json: string }>`SELECT json FROM entities WHERE id IN ${sql.in(ids)}`.pipe(Effect.map(parse))
-
-  // Type statistics read every entity, so they are computed once per isolate and refreshed with the data.
-  const types = yield* Effect.cachedWithTTL(
+  // The entire knowledge layer (~2,000 entities) is cached in isolate memory and refreshed every 5 minutes,
+  // avoiding repeated JSON parsing and SQLite scans on every query.
+  const store = yield* Effect.cachedWithTTL(
     Effect.gen(function*() {
-      const rows = yield* sql<{ type: string; json: string }>`SELECT type, json FROM entities`
-      const byType = new Map<string, Array<Entity>>()
-      for (const row of rows) byType.set(row.type, [...(byType.get(row.type) ?? []), JSON.parse(row.json) as Entity])
-      return {
+      const [rows, linkRows] = yield* Effect.all([
+        sql<{ search: string; json: string }>`SELECT search, json FROM entities ORDER BY type, name`,
+        sql<{ src: string; rel: string; dst: string }>`SELECT src, rel, dst FROM entity_links ORDER BY rowid`
+      ], { concurrency: 2 })
+
+      const all: Array<IndexedEntity> = []
+      const byId = new Map<string, IndexedEntity>()
+      const byType = new Map<string, Array<IndexedEntity>>()
+      const indexAll: Array<{ readonly id: string; readonly name: string; readonly type: string }> = []
+      const indexByType = new Map<string, Array<{ readonly id: string; readonly name: string; readonly type: string }>>()
+
+      for (const row of rows) {
+        const entity = JSON.parse(row.json) as Entity
+        // Preserve the first matching fact, as Array.find did.
+        const factMap = new Map([...entity.facts].reverse().map((fact) => [fact.key, fact]))
+        const indexed: IndexedEntity = {
+          entity,
+          nameLower: entity.name.toLowerCase(),
+          search: row.search,
+          factMap,
+          summary: summarise(entity)
+        }
+        all.push(indexed)
+        byId.set(entity.id, indexed)
+
+        let typeList = byType.get(entity.type)
+        if (!typeList) {
+          typeList = []
+          byType.set(entity.type, typeList)
+        }
+        typeList.push(indexed)
+
+        const idxEntry = { id: entity.id, name: entity.name, type: entity.type }
+        indexAll.push(idxEntry)
+        let idxList = indexByType.get(entity.type)
+        if (!idxList) {
+          idxList = []
+          indexByType.set(entity.type, idxList)
+        }
+        idxList.push(idxEntry)
+
+      }
+
+      const backlinksByDst = new Map<string, Array<{ readonly rel: string; readonly from: RelatedEntity }>>()
+      for (const link of linkRows) {
+        const from = byId.get(link.src)?.summary
+        if (!from) continue
+        let list = backlinksByDst.get(link.dst)
+        if (!list) {
+          list = []
+          backlinksByDst.set(link.dst, list)
+        }
+        if (list.length < 200) list.push({ rel: link.rel, from })
+      }
+
+      const types: TypesResult = {
         types: TYPES.map((spec) => {
           const list = byType.get(spec.type) ?? []
           return {
@@ -79,7 +137,7 @@ export const makeEntityOps = Effect.fn("makeEntityOps")(function*(lookup: Effect
             count: list.length,
             url: `${SITE}/${spec.path}`,
             attributes: spec.attributes.map((attr) => {
-              const known = list.filter((e) => isKnown(factOf(e, attr.key))).length
+              const known = list.filter((e) => isKnown(e.factMap.get(attr.key))).length
               return { key: attr.key, label: attr.label, ...(attr.unit ? { unit: attr.unit } : {}), description: attr.description, known, unknown: list.length - known }
             }),
             relations: spec.relations,
@@ -87,50 +145,91 @@ export const makeEntityOps = Effect.fn("makeEntityOps")(function*(lookup: Effect
           }
         }),
         statuses: STATUS_MEANINGS.map((s) => ({ status: s.status, meaning: s.meaning }))
-      } satisfies TypesResult
+      }
+
+      return {
+        all,
+        byId,
+        byType,
+        backlinksByDst,
+        indexAll,
+        indexByType,
+        types
+      } satisfies EntityCache
     }).pipe(Effect.mapError(unavailable)),
     "5 minutes"
   )
 
+  const types = store.pipe(Effect.map((s) => s.types))
+
   const missionChapter = (ref: string) =>
     Effect.gen(function*() {
-      const id = ref.startsWith("mission:") ? ref : undefined
-      const rows = id
-        ? yield* sql<{ chapter: number | null }>`SELECT chapter FROM entities WHERE id = ${id}`
+      const rows = ref.startsWith("mission:")
+        ? yield* sql<{ chapter: number | null }>`SELECT chapter FROM entities WHERE id = ${ref}`
         : yield* sql<{ chapter: number | null }>`SELECT chapter FROM entities WHERE type = 'mission' AND lower(name) = ${ref.toLowerCase()}`
       return rows[0]?.chapter ?? undefined
     })
 
   const query = Effect.fn("Atlas.entities")(function*(params: EntityQuery) {
+    const s = yield* store
     const tokens = params.q ? queryTokens(params.q).map(stem).filter((t) => t.length > 1) : []
     const missionCh = params.completedMission ? yield* missionChapter(params.completedMission) : undefined
     const chapter = missionCh ?? params.chapter
-    const select = (combine: "and" | "or") => sql<{ json: string; search: string }>`
-      SELECT json, search FROM entities WHERE 1 = 1
-      ${params.type ? sql`AND type = ${params.type}` : sql``}
-      ${chapter !== undefined ? (params.strictChapter ? sql`AND chapter IS NOT NULL AND chapter <= ${chapter}` : sql`AND (chapter IS NULL OR chapter <= ${chapter})`) : sql``}
-      ${params.inChapter !== undefined ? sql`AND chapter = ${params.inChapter}` : sql``}
-      ${tokens.length > 0 ? sql`AND ${sql[combine](tokens.map((t) => sql`search LIKE ${`%${t}%`}`))}` : sql``}
-      ORDER BY type, name`
+
+    const base = params.type ? (s.byType.get(params.type) ?? []) : s.all
+    const chapterFiltered = base.filter((item) => {
+      const ch = item.entity.chapter
+      if (chapter !== undefined) {
+        if (params.strictChapter ? (ch === null || ch > chapter) : (ch !== null && ch > chapter)) return false
+      }
+      if (params.inChapter !== undefined && ch !== params.inChapter) return false
+      return true
+    })
+
     // Every word first; if nothing has them all, any word, best matches first.
-    let rows = yield* select("and")
-    if (rows.length === 0 && tokens.length > 1) {
-      const hits = (search: string) => tokens.filter((t) => search.includes(t)).length
-      rows = [...(yield* select("or"))].sort((a, b) => hits(b.search) - hits(a.search))
+    let matched: Array<IndexedEntity>
+    if (tokens.length === 0) {
+      matched = chapterFiltered
+    } else {
+      matched = chapterFiltered.filter((item) => tokens.every((t) => item.search.includes(t)))
+      if (matched.length === 0 && tokens.length > 1) {
+        const scored: Array<{ readonly item: IndexedEntity; readonly hits: number }> = []
+        for (const item of chapterFiltered) {
+          let hits = 0
+          for (const t of tokens) if (item.search.includes(t)) hits++
+          if (hits > 0) scored.push({ item, hits })
+        }
+        scored.sort((a, b) => b.hits - a.hits)
+        matched = scored.map((x) => x.item)
+      }
     }
-    const where = params.where?.includes("=") ? { key: params.where.slice(0, params.where.indexOf("=")).trim(), value: params.where.slice(params.where.indexOf("=") + 1).trim() } : undefined
-    let list = parse(rows)
-    if (params.status) list = list.filter((e) => e.facts.some((f) => f.status === params.status) || e.relations.some((r) => r.status === params.status))
-    if (params.has) list = list.filter((e) => isKnown(factOf(e, params.has!)))
-    if (where) list = list.filter((e) => matchesWhere(e, where))
+
+    const where = params.where?.includes("=") ? { key: params.where.slice(0, params.where.indexOf("=")).trim(), value: params.where.slice(params.where.indexOf("=") + 1).trim().toLowerCase() } : undefined
+    let list = matched
+    if (params.status) {
+      list = list.filter((item) => item.entity.facts.some((f) => f.status === params.status) || item.entity.relations.some((r) => r.status === params.status))
+    }
+    if (params.has) {
+      const hasKey = params.has
+      list = list.filter((item) => isKnown(item.factMap.get(hasKey)))
+    }
+    if (where) {
+      list = list.filter((item) => {
+        const fact = item.factMap.get(where.key)
+        if (!isKnown(fact)) return false
+        const val = fact!.value
+        return Array.isArray(val) ? val.some((v) => v.toLowerCase() === where.value) : String(val).toLowerCase() === where.value
+      })
+    }
     if (tokens.length > 0 && !params.sort) {
       // Name matches before matches deeper in the record (stable, so OR ranking survives).
-      const inName = (e: Entity) => tokens.some((t) => e.name.toLowerCase().includes(t)) ? 0 : 1
+      const inName = (item: IndexedEntity) => tokens.some((t) => item.nameLower.includes(t)) ? 0 : 1
       list = [...list].sort((a, b) => inName(a) - inName(b))
     }
+
     const coverageKeys = [...new Set([params.sort, params.has, where?.key, chapter !== undefined ? "availableFromChapter" : undefined].filter((k): k is string => !!k))]
     const coverage: Array<Coverage> = coverageKeys.map((key) => {
-      const known = key === "availableFromChapter" ? list.filter((e) => e.chapter !== null).length : list.filter((e) => isKnown(factOf(e, key))).length
+      const known = key === "availableFromChapter" ? list.filter((item) => item.entity.chapter !== null).length : list.filter((item) => isKnown(item.factMap.get(key))).length
       const unknown = list.length - known
       return {
         key,
@@ -154,10 +253,11 @@ export const makeEntityOps = Effect.fn("makeEntityOps")(function*(lookup: Effect
       })
     }
     if (params.sort) {
+      const sortKey = params.sort
       const dir = params.order === "asc" ? 1 : -1
       list = [...list].sort((a, b) => {
-        const fa = factOf(a, params.sort!)
-        const fb = factOf(b, params.sort!)
+        const fa = a.factMap.get(sortKey)
+        const fb = b.factMap.get(sortKey)
         if (!isKnown(fa) || !isKnown(fb)) return Number(!isKnown(fa)) - Number(!isKnown(fb))
         return dir * compare(fa!.value, fb!.value)
       })
@@ -166,7 +266,7 @@ export const makeEntityOps = Effect.fn("makeEntityOps")(function*(lookup: Effect
     const limit = params.limit ?? 20
     const keep = params.fields ? new Set(params.fields.split(",").map((f) => f.trim()).filter(Boolean)) : undefined
     const slim = (e: Entity): Entity => keep ? { ...e, facts: e.facts.filter((f) => keep.has(f.key)), relations: [] } : e
-    const items = list.slice(offset, offset + limit).map(slim)
+    const items = list.slice(offset, offset + limit).map((item) => slim(item.entity))
     return {
       total: list.length,
       offset,
@@ -177,18 +277,24 @@ export const makeEntityOps = Effect.fn("makeEntityOps")(function*(lookup: Effect
     } satisfies EntityPage
   }, Effect.mapError((e) => (SqlError.isSqlError(e) ? unavailable(e) : e)))
 
-  const resolve = (l: EntityLookup, targets: ReadonlyArray<string>) =>
+  const resolve = (s: EntityCache, l: EntityLookup, targets: ReadonlyArray<string>) =>
     Effect.gen(function*() {
-      const entityIds = targets.filter((t) => !t.startsWith("place:") && !t.startsWith("category:"))
+      // Entity ids are ASCII slugs. SQLite returned IN lookups in primary-key order.
+      const entitySummaries = [...targets]
+        .sort()
+        .filter((t) => !t.startsWith("place:") && !t.startsWith("category:"))
+        .flatMap((t) => {
+          const found = s.byId.get(t)
+          return found ? [found.summary] : []
+        })
       const placeIds = targets.filter((t) => t.startsWith("place:")).map((t) => t.slice(6))
-      const entities = yield* loadByIds(entityIds)
       const places = placeIds.length === 0 ? [] : (yield* sql<{ json: string }>`SELECT json FROM places WHERE id IN ${sql.in(placeIds)}`).map((r) => JSON.parse(r.json) as Place)
       const categories = targets.filter((t) => t.startsWith("category:")).flatMap((t) => {
         const c = l.categoryById.get(t.slice(9))
         return c ? [{ id: t, type: "category", name: c.name, url: `${SITE}/categories/${c.id}`, summary: c.description, verification: "confirmed" as const }] : []
       })
       return [
-        ...entities.map(summarise),
+        ...entitySummaries,
         ...places.map((p): RelatedEntity => ({
           id: `place:${p.id}`,
           type: "place",
@@ -212,10 +318,9 @@ export const makeEntityOps = Effect.fn("makeEntityOps")(function*(lookup: Effect
   }
 
   const detail = Effect.fn("Atlas.entity")(function*(rawId: string) {
-    const l = yield* lookup
+    const [s, l] = yield* Effect.all([store, lookup])
     const id = normaliseId(rawId)
-    const rows = yield* sql<{ json: string }>`SELECT json FROM entities WHERE id = ${id}`.pipe(Effect.mapError(unavailable))
-    const found = rows[0]
+    const found = s.byId.get(id)
     if (!found) {
       const parsed = parseEntityId(id)
       return yield* new EntityNotFound({
@@ -225,29 +330,21 @@ export const makeEntityOps = Effect.fn("makeEntityOps")(function*(lookup: Effect
           : `Ids look like 'vehicle:thrax' or 'robbery:native_big_bank_4e0ef11d'. Search with /api/entities?q=... ; types: ${TYPES.map((t) => t.type).join(", ")}.`
       })
     }
-    const entity = JSON.parse(found.json) as Entity
-    const related = yield* resolve(l, [...new Set(entity.relations.map((r) => r.target))]).pipe(Effect.mapError(unavailable))
-    const backlinks = yield* sql<{ src: string; rel: string }>`SELECT src, rel FROM entity_links WHERE dst = ${id} LIMIT 200`.pipe(Effect.mapError(unavailable))
-    const sources = yield* loadByIds([...new Set(backlinks.map((b) => b.src))]).pipe(Effect.mapError(unavailable))
-    const byId = new Map(sources.map((e) => [e.id, summarise(e)]))
+    const entity = found.entity
+    const related = yield* resolve(s, l, [...new Set(entity.relations.map((r) => r.target))]).pipe(Effect.mapError(unavailable))
+    const referencedBy = s.backlinksByDst.get(id) ?? []
     return {
       entity,
       related,
-      referencedBy: backlinks.flatMap((b) => {
-        const from = byId.get(b.src)
-        return from ? [{ rel: b.rel, from }] : []
-      }),
+      referencedBy,
       unknown: entity.facts.filter((f) => f.status === "unknown").map((f) => f.key),
-      citations: l.sources.filter((s) => entity.sources.includes(s.id)).map((s) => ({ id: s.id, name: s.name, url: s.url, license: s.license, retrievedAt: s.retrievedAt }))
+      citations: l.sources.filter((src) => entity.sources.includes(src.id)).map((src) => ({ id: src.id, name: src.name, url: src.url, license: src.license, retrievedAt: src.retrievedAt }))
     } satisfies EntityDetail
   })
 
   /** Every entity id and type, for sitemaps and index pages. */
   const index = (type?: EntityType) =>
-    (type
-      ? sql<{ id: string; name: string; type: string }>`SELECT id, name, type FROM entities WHERE type = ${type} ORDER BY name`
-      : sql<{ id: string; name: string; type: string }>`SELECT id, name, type FROM entities ORDER BY type, name`
-    ).pipe(Effect.mapError(unavailable))
+    store.pipe(Effect.map((s) => (type ? (s.indexByType.get(type) ?? []) : s.indexAll)))
 
   return { types, query, detail, index }
 })

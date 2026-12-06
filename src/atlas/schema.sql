@@ -102,7 +102,7 @@ CREATE TABLE entities (
   search TEXT NOT NULL,
   json TEXT NOT NULL
 );
-CREATE INDEX entities_type ON entities (type);
+CREATE INDEX entities_type ON entities (type, name);
 
 CREATE TABLE entity_links (
   src TEXT NOT NULL,

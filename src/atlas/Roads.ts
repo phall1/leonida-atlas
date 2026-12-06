@@ -63,6 +63,13 @@ export interface RouteResult {
 export class Roads {
   private readonly x: Float64Array
   private readonly y: Float64Array
+  private readonly g: Float64Array
+  private readonly prev: Int32Array
+  private readonly seenGen: Uint32Array
+  private readonly closedGen: Uint32Array
+  private gen = 0
+  private readonly offsets: Int32Array
+  private readonly targets: Int32Array
   private readonly grid = new Map<string, Array<number>>()
   private static readonly CELL = 250
 
@@ -70,6 +77,10 @@ export class Roads {
     const n = graph.xy.length / 2
     this.x = new Float64Array(n)
     this.y = new Float64Array(n)
+    this.g = new Float64Array(n)
+    this.prev = new Int32Array(n)
+    this.seenGen = new Uint32Array(n)
+    this.closedGen = new Uint32Array(n)
     for (let i = 0; i < n; i++) {
       this.x[i] = graph.xy[2 * i]! / 10
       this.y[i] = graph.xy[2 * i + 1]! / 10
@@ -77,6 +88,26 @@ export class Roads {
       const cell = this.grid.get(key)
       if (cell) cell.push(i)
       else this.grid.set(key, [i])
+    }
+    // Store both directions in one flat adjacency table, outgoing edges first.
+    const counts = new Int32Array(n)
+    for (const v of graph.targets) counts[v]!++
+    this.offsets = new Int32Array(n + 1)
+    for (let u = 0; u < n; u++) this.offsets[u + 1] = this.offsets[u]! + graph.offsets[u + 1]! - graph.offsets[u]! + counts[u]!
+    this.targets = new Int32Array(2 * graph.targets.length)
+    const cursor = new Int32Array(this.offsets)
+    for (let u = 0; u < n; u++) {
+      for (let e = graph.offsets[u]!; e < graph.offsets[u + 1]!; e++) {
+        this.targets[cursor[u]!] = graph.targets[e]!
+        cursor[u]!++
+      }
+    }
+    for (let u = 0; u < n; u++) {
+      for (let e = graph.offsets[u]!; e < graph.offsets[u + 1]!; e++) {
+        const v = graph.targets[e]!
+        this.targets[cursor[v]!] = u
+        cursor[v]!++
+      }
     }
   }
 
@@ -118,50 +149,53 @@ export class Roads {
     const start = this.nearestNode(from.x, from.y)
     const goal = this.nearestNode(to.x, to.y)
     if (!start || !goal) return undefined
-    const n = this.x.length
-    const g = new Float64Array(n).fill(Infinity)
-    const prev = new Int32Array(n).fill(-1)
-    const closed = new Uint8Array(n)
-    const gx = this.x[goal.node]!
-    const gy = this.y[goal.node]!
+    if (this.gen === 0xffffffff) {
+      this.seenGen.fill(0)
+      this.closedGen.fill(0)
+      this.gen = 0
+    }
+    const gen = ++this.gen
+    const g = this.g
+    const prev = this.prev
+    const seenGen = this.seenGen
+    const closedGen = this.closedGen
+    const x = this.x
+    const y = this.y
+    const offsets = this.offsets
+    const targets = this.targets
+    const gx = x[goal.node]!
+    const gy = y[goal.node]!
     const heap = new MinHeap()
     g[start.node] = 0
-    heap.push(start.node, Math.hypot(this.x[start.node]! - gx, this.y[start.node]! - gy))
+    prev[start.node] = -1
+    seenGen[start.node] = gen
+    heap.push(start.node, Math.hypot(x[start.node]! - gx, y[start.node]! - gy))
     // The graph is directed; follow both directions since edges are listed once per pair.
-    const reverse = this.reverse()
     while (heap.size > 0) {
       const u = heap.pop()
       if (u === goal.node) break
-      if (closed[u]) continue
-      closed[u] = 1
-      const relax = (v: number) => {
-        if (closed[v]) return
-        const cost = g[u]! + Math.hypot(this.x[u]! - this.x[v]!, this.y[u]! - this.y[v]!)
-        if (cost < g[v]!) {
+      if (closedGen[u] === gen) continue
+      closedGen[u] = gen
+      const ux = x[u]!
+      const uy = y[u]!
+      const gu = g[u]!
+      for (let e: number = offsets[u]!; e < offsets[u + 1]!; e++) {
+        const v = targets[e]!
+        if (closedGen[v] === gen) continue
+        const cost = gu + Math.hypot(ux - x[v]!, uy - y[v]!)
+        if (seenGen[v] !== gen || cost < g[v]!) {
+          seenGen[v] = gen
           g[v] = cost
           prev[v] = u
-          heap.push(v, cost + Math.hypot(this.x[v]! - gx, this.y[v]! - gy))
+          heap.push(v, cost + Math.hypot(x[v]! - gx, y[v]! - gy))
         }
       }
-      for (let e = this.graph.offsets[u]!; e < this.graph.offsets[u + 1]!; e++) relax(this.graph.targets[e]!)
-      for (const v of reverse[u] ?? []) relax(v)
     }
-    if (!Number.isFinite(g[goal.node]!)) return undefined
+    if (seenGen[goal.node] !== gen) return undefined
     const path: Array<readonly [number, number]> = []
-    for (let v = goal.node; v !== -1; v = prev[v]!) path.push([this.x[v]!, this.y[v]!])
+    for (let v = goal.node; v !== -1; v = prev[v]!) path.push([x[v]!, y[v]!])
     path.reverse()
     return { distance: g[goal.node]! + start.distance + goal.distance, path, offRoad: Math.max(start.distance, goal.distance) }
-  }
-
-  private reverseCache: ReadonlyArray<ReadonlyArray<number>> | undefined
-  private reverse(): ReadonlyArray<ReadonlyArray<number>> {
-    if (this.reverseCache) return this.reverseCache
-    const lists: Array<Array<number>> = Array.from({ length: this.x.length }, () => [])
-    for (let u = 0; u < this.x.length; u++) {
-      for (let e = this.graph.offsets[u]!; e < this.graph.offsets[u + 1]!; e++) lists[this.graph.targets[e]!]!.push(u)
-    }
-    this.reverseCache = lists
-    return lists
   }
 }
 

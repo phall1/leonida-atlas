@@ -32,6 +32,7 @@ const entitySearchText = (e: Entity) =>
 
 /** Durable Object SQLite rejects statements over 100 KB, so rows are batched by size as well as count. */
 const MAX_STATEMENT = 90_000
+const MAX_ROWS_PER_INSERT = 250
 
 const inserts = (table: string, columns: ReadonlyArray<string>, rows: ReadonlyArray<ReadonlyArray<string | number | null | undefined>>) => {
   const out: Array<string> = []
@@ -40,14 +41,15 @@ const inserts = (table: string, columns: ReadonlyArray<string>, rows: ReadonlyAr
   let size = head.length
   for (const row of rows) {
     const tuple = `(${row.map(q).join(",")})`
-    if (tuple.length + head.length > MAX_STATEMENT) throw new Error(`A ${table} row is over ${MAX_STATEMENT} bytes`)
-    if (chunk.length > 0 && (chunk.length >= 40 || size + tuple.length + 2 > MAX_STATEMENT)) {
+    const tupleBytes = Buffer.byteLength(tuple)
+    if (tupleBytes + head.length > MAX_STATEMENT) throw new Error(`A ${table} row is over ${MAX_STATEMENT} bytes`)
+    if (chunk.length > 0 && (chunk.length >= MAX_ROWS_PER_INSERT || size + tupleBytes + 2 > MAX_STATEMENT)) {
       out.push(`${head}${chunk.join(",\n")};`)
       chunk = []
       size = head.length
     }
     chunk.push(tuple)
-    size += tuple.length + 2
+    size += tupleBytes + 2
   }
   if (chunk.length > 0) out.push(`${head}${chunk.join(",\n")};`)
   return out
@@ -65,9 +67,12 @@ export const atlasToSql = (atlas: AtlasData, schema: string, version: string): s
   const layers = new Map(atlas.layers.map((l) => [l.id, l]))
   const vehicles = new Map(atlas.vehicles.map((v) => [v.id, v]))
   const tables = ["meta", "sources", "layers", "categories", "regions", "places", "places_fts", "vehicles", "weapons", "species", "entities", "entity_links"]
+  const schemaStatements = schema.replace(/--[^\n]*\n/g, "\n").split(";").map((s) => s.trim()).filter(Boolean).map((s) => `${s};`)
+  const createTables = schemaStatements.filter((s) => !s.toUpperCase().startsWith("CREATE INDEX"))
+  const createIndexes = schemaStatements.filter((s) => s.toUpperCase().startsWith("CREATE INDEX"))
   const statements: Array<string> = [
     ...tables.map((t) => `DROP TABLE IF EXISTS ${t};`),
-    ...schema.replace(/--[^\n]*\n/g, "\n").split(";").map((s) => s.trim()).filter(Boolean).map((s) => `${s};`),
+    ...createTables,
     ...inserts("sources", ["id", "json"], atlas.sources.map((s) => [s.id, JSON.stringify(s)])),
     ...inserts("layers", ["id", "ord", "json"], atlas.layers.map((l) => [l.id, l.order, JSON.stringify(l)])),
     ...inserts("categories", ["id", "layer", "count", "json"], atlas.categories.map((c) => [c.id, c.layer, c.count, JSON.stringify(c)])),
@@ -111,6 +116,7 @@ export const atlasToSql = (atlas: AtlasData, schema: string, version: string): s
         ]
       })
     ),
+    `INSERT INTO places_fts(places_fts) VALUES('optimize');`,
     ...inserts(
       "vehicles",
       ["id", "name", "make", "model", "class", "type", "swankness", "spawn_count", "json"],
@@ -131,6 +137,7 @@ export const atlasToSql = (atlas: AtlasData, schema: string, version: string): s
       ])
     ),
     ...inserts("entity_links", ["src", "rel", "dst"], atlas.entities.flatMap((e) => e.relations.map((r) => [e.id, r.rel, r.target]))),
+    ...createIndexes,
     ...inserts("meta", ["key", "value"], [
       ["builtAt", atlas.builtAt],
       ["vehicles", String(atlas.vehicles.length)],
