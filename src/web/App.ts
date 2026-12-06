@@ -8,7 +8,21 @@ import { GetPlace, LoadCatalog, PlanRoute, Search, Suggest } from "./Client.ts"
 import { AttachMap, type MapEvent } from "./Map.ts"
 
 const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
-const FOUND_KEY = "leonida-atlas:found"
+const FOUND_KEY = "leonida-atlas:found:v2"
+
+/** Found collectibles are stored as `category|id`, so progress can be counted per category. */
+const foundEntry = (category: string, id: string) => `${category}|${id}`
+const isFound = (found: ReadonlyArray<string>, id: string) => found.some((f) => f.endsWith(`|${id}`))
+const foundIn = (found: ReadonlyArray<string>, category: string) => found.filter((f) => f.startsWith(`${category}|`)).length
+
+/** The place in the address bar, so a link opens straight to it. */
+const placeFromUrl = () => {
+  try {
+    return new URL(globalThis.location.href).searchParams.get("place")
+  } catch {
+    return null
+  }
+}
 const ME_KEY = "leonida-atlas:me"
 
 const AppMessage = UiSchema.TaggedEnum({
@@ -30,7 +44,7 @@ const AppMessage = UiSchema.TaggedEnum({
   RequestedRoute: { x: Schema.Finite, y: Schema.Finite },
   ReceivedRoute: { route: Route },
   ClearedRoute: {},
-  ToggledFound: { id: Schema.String },
+  ToggledFound: { id: Schema.String, category: Schema.String },
   ToggledSheet: {},
 })
 type AppMessage = typeof AppMessage.Type
@@ -87,21 +101,30 @@ export const App = Html.component({
   message: AppMessage,
   queries: { catalog: { query: LoadCatalog, args: () => ({}) } }
 }).make({
-  init: () => ({
-    query: "",
-    search: null,
-    suggest: null,
-    error: null,
-    place: null,
-    hidden: [],
-    // Dense layers start hidden; every other layer starts shown.
-    shown: [],
-    pickingMe: false,
-    me: readStored<{ x: number; y: number } | null>(ME_KEY, null),
-    route: null,
-    found: readStored<Array<string>>(FOUND_KEY, []),
-    sheetOpen: false
-  }),
+  init: ($) => {
+    const start = $.set({
+      query: "",
+      search: null,
+      suggest: null,
+      error: null,
+      place: null,
+      hidden: [],
+      // Dense layers start hidden; every other layer starts shown.
+      shown: [],
+      pickingMe: false,
+      me: readStored<{ x: number; y: number } | null>(ME_KEY, null),
+      route: null,
+      found: readStored<Array<string>>(FOUND_KEY, []),
+      sheetOpen: false
+    })
+    const linked = placeFromUrl()
+    return linked
+      ? start.run(GetPlace.make({ params: { id: linked } }).pipe(Command.match({
+        onSuccess: (detail) => AppMessage.ReceivedPlace({ detail }),
+        onFailure: (error) => AppMessage.FailedRequest({ reason: String(error._tag) })
+      })))
+      : start
+  },
   update: {
     TypedQuery: ($, { query }) => $.evolve({ query }),
     SubmittedQuery: ($) => {
@@ -122,7 +145,7 @@ export const App = Html.component({
     PressedFocusSearch: ($) => $.run(FocusSearch.make({}).pipe(Command.asNoop)),
     PressedEscape: ($) =>
       $.model.sheetOpen && globalThis.innerWidth < 640 ? $.evolve({ sheetOpen: false })
-      : $.model.place ? $.evolve({ place: null }) : $.model.route ? $.evolve({ route: null }) : $.evolve({ query: "", search: null, suggest: null, pickingMe: false }),
+      : $.model.place ? $.evolve({ place: null }).run(SyncUrl.make({ place: null }).pipe(Command.asNoop)) : $.model.route ? $.evolve({ route: null }) : $.evolve({ query: "", search: null, suggest: null, pickingMe: false }),
     ReceivedSearch: ($, { result }) => $.evolve({ search: result, sheetOpen: true }),
     ReceivedSuggest: ($, { result }) => $.evolve({ suggest: result, sheetOpen: true }),
     FailedRequest: ($, { reason }) => $.evolve({ error: `Request failed (${reason})` }),
@@ -131,9 +154,10 @@ export const App = Html.component({
         onSuccess: (detail) => AppMessage.ReceivedPlace({ detail }),
         onFailure: (error) => AppMessage.FailedRequest({ reason: String(error._tag) })
       }))),
-    ReceivedPlace: ($, { detail }) => $.evolve({ place: detail, sheetOpen: true }),
+    ReceivedPlace: ($, { detail }) =>
+      $.evolve({ place: detail, sheetOpen: true }).run(SyncUrl.make({ place: detail.hit.place.id }).pipe(Command.asNoop)),
     ToggledSheet: ($) => $.evolve({ sheetOpen: (open) => !open }),
-    ClosedPlace: ($) => $.evolve({ place: null }),
+    ClosedPlace: ($) => $.evolve({ place: null }).run(SyncUrl.make({ place: null }).pipe(Command.asNoop)),
     ToggledLayer: ($, { id }) =>
       $.evolve({
         hidden: (h) => (h.includes(id) ? h.filter((x) => x !== id) : [...h, id]),
@@ -162,8 +186,9 @@ export const App = Html.component({
     },
     ReceivedRoute: ($, { route }) => $.evolve({ route, sheetOpen: false }),
     ClearedRoute: ($) => $.evolve({ route: null }),
-    ToggledFound: ($, { id }) => {
-      const found = $.model.found.includes(id) ? $.model.found.filter((x) => x !== id) : [...$.model.found, id]
+    ToggledFound: ($, { id, category }) => {
+      const entry = foundEntry(category, id)
+      const found = isFound($.model.found, id) ? $.model.found.filter((f) => !f.endsWith(`|${id}`)) : [...$.model.found, entry]
       return $.evolve({ found }).run(Remember.make({ found, me: $.model.me }).pipe(Command.asNoop))
     }
   },
@@ -194,7 +219,7 @@ export const App = Html.component({
             ),
             hit.distance !== undefined &&
               h.span.class("shrink-0 text-xs tabular-nums text-slate-400").children(`${fmtDistance(hit.distance)} ${hit.direction ?? ""}`),
-            model.found.includes(hit.place.id) && h.span.class("text-emerald-400 text-xs").children("✓")
+            isFound(model.found, hit.place.id) && h.span.class("text-emerald-400 text-xs").children("✓")
           )
       )
 
@@ -273,8 +298,12 @@ export const App = Html.component({
           detail.category.collectible &&
             h.button
               .class("rounded-lg bg-emerald-500/15 px-3 py-1.5 text-sm text-emerald-300 hover:bg-emerald-500/25")
-              .on("click", AppMessage.ToggledFound({ id: p.id }))
-              .children(model.found.includes(p.id) ? "✓ Found" : "Mark found"),
+              .on("click", AppMessage.ToggledFound({ id: p.id, category: p.category }))
+              .children(isFound(model.found, p.id) ? "✓ Found" : "Mark found"),
+          detail.category.collectible &&
+            h.span.class("self-center text-xs tabular-nums text-emerald-300/80").children(
+              `${foundIn(model.found, p.category)} / ${detail.category.total ?? detail.category.count} ${detail.category.name.toLowerCase()} found`
+            ),
           h.a.class("rounded-lg bg-white/5 px-3 py-1.5 text-sm text-slate-300 hover:bg-white/10").attr("href", `/api/places/${encodeURIComponent(p.id)}`).attr("target", "_blank").children("JSON")
         ),
         detail.nearby.length > 0 &&
@@ -302,7 +331,9 @@ export const App = Html.component({
                 .children(
                   h.span.class("h-2.5 w-2.5 shrink-0 rounded-full").attr("style", `background:${visible ? layer.color : "transparent"};border:1.5px solid ${layer.color}`),
                   h.span.class("flex-1 truncate").children(layer.name),
-                  h.span.class("tabular-nums text-slate-500").children(count.toLocaleString())
+                  h.span.class("tabular-nums text-slate-500").children(
+                    layer.id === "collectibles" && model.found.length > 0 ? `${model.found.length}/${count.toLocaleString()}` : count.toLocaleString()
+                  )
                 )
             )
           })
@@ -410,4 +441,15 @@ class FocusSearch extends Command.Service<FocusSearch>()("atlas/FocusSearch", { 
     })))
 }
 
-export const AppLayers = Layer.mergeAll(Remember.layer, FocusSearch.layer)
+/** Keeps `?place=` in the address bar in step with the open place. */
+class SyncUrl extends Command.Service<SyncUrl>()("atlas/SyncUrl", { args: { place: Schema.NullOr(Schema.String) } }) {
+  static readonly layer = this.toLayer(Effect.succeed(({ place }) =>
+    Effect.sync(() => {
+      const url = new URL(location.href)
+      if (place) url.searchParams.set("place", place)
+      else url.searchParams.delete("place")
+      history.replaceState(null, "", url)
+    })))
+}
+
+export const AppLayers = Layer.mergeAll(Remember.layer, FocusSearch.layer, SyncUrl.layer)
