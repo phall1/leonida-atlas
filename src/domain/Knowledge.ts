@@ -49,6 +49,10 @@ export const Fact = Schema.Struct({
   status: Verification,
   source: Schema.optionalKey(Schema.String),
   note: Schema.optionalKey(Schema.String),
+  corroboratedBy: Schema.optionalKey(Schema.Array(Schema.Struct({
+    source: Schema.String,
+    note: Schema.optionalKey(Schema.String)
+  }))),
   /** Other sourced values for the same field. The primary value remains the one used for filtering and sorting. */
   alternatives: Schema.optionalKey(Schema.Array(Schema.Struct({
     value: KnownFactValue,

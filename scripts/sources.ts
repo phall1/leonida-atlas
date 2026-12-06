@@ -56,6 +56,15 @@ export const sources = {
       "Community reference rows, each with its own sources and confidence: story missions with chapter and order, garages with price and capacity, vehicle ratings, seats and acquisition, characters, collectible sets and weapon acquisition. Facts derived from it are shared under CC BY-SA 4.0.",
     retrievedAt: ""
   },
+  "powerpyx-vi": {
+    id: "powerpyx-vi",
+    name: "PowerPyx GTA VI guides",
+    url: "https://www.powerpyx.com/gta-6-grand-theft-auto-vi-wiki-strategy-guide/",
+    license: "Reference facts only; PowerPyx prose, screenshots and datasets are not redistributed.",
+    attribution: "Selected GTA VI gameplay facts cited to PowerPyx",
+    description: "Post-release gameplay observations, manually checked and recorded with per-fact guide URLs.",
+    retrievedAt: "2026-12-06"
+  },
   community: {
     id: "community",
     name: "Leonida Atlas contributors",

@@ -93,8 +93,8 @@ describe("HTTP and MCP", () => {
       body: JSON.stringify({ goal: "chapter-plan", state: { chapter } })
     }))
     try {
-      const basic = await handler(new Request(`${url}?chapter=3&goal=chapter-plan`))
-      const full = await post(3)
+      const basic = await handler(new Request(`${url}?chapter=4&goal=chapter-plan`))
+      const full = await post(4)
       expect(basic.status).toBe(200)
       expect(full.status).toBe(200)
       const plan = await basic.json() as PlannerResult
@@ -113,6 +113,8 @@ describe("HTTP and MCP", () => {
       expect(campaign.gross?.maximum).toBe(endpoints("payoutMax").reduce((a, b) => a + b, 0))
       expect(campaign.net).toBeNull()
       expect(campaign.moneyPerHour).toBeNull()
+      const chapterThree = await (await post(3)).json() as PlannerResult
+      expect(chapterThree.campaign?.stages.some((stage) => campaign.stages.some((vault) => vault.id === stage.id))).toBe(false)
       expect((await post(-1)).status).toBe(400)
       expect((await handler(new Request(`${url}?chapter=3&goal=bogus`))).status).toBe(400)
     } finally {

@@ -1,0 +1,276 @@
+[
+  {
+    "ids": ["mission:moses"],
+    "reference": "https://www.powerpyx.com/gta-6-moses-take-a-vehicle-to-moses-walkthrough/",
+    "facts": {
+      "giver": "Moses",
+      "prerequisites": ["Finish Girls' Trip."],
+      "rewards": ["Slim Jim", "Scooter Bros app", "A registered car for Lucia", "Vehicle sales and registration through Moses"]
+    },
+    "links": [{"rel": "requires-mission", "target": "mission:girls-trip"}, {"rel": "rewards", "target": "equipment:slim-jim"}]
+  },
+  {
+    "ids": ["equipment:slim-jim"],
+    "newEntity": {"name": "Slim Jim", "summary": "A story-mode vehicle entry tool awarded by Moses."},
+    "reference": "https://www.powerpyx.com/gta-6-moses-take-a-vehicle-to-moses-walkthrough/",
+    "facts": {"availableFromChapter": 2, "howToObtain": ["Complete Moses."]},
+    "links": [{"rel": "requires-mission", "target": "mission:moses"}]
+  },
+  {
+    "ids": ["mission:daily-driver"],
+    "reference": "https://www.powerpyx.com/gta-6-daily-driver-steal-the-crawler-for-moses-walkthrough/",
+    "facts": {
+      "giver": "Moses",
+      "prerequisites": ["Finish Moses."],
+      "cashReward": 1250,
+      "rewards": ["$1,250 base payout", "$500 bonus for a good-condition delivery", "Port Gellhorn Station Garage after Moses contacts you", "Vice City Real Estate app"]
+    },
+    "links": [{"rel": "requires-mission", "target": "mission:moses"}, {"rel": "unlocks", "target": "property:port-gellhorn-station-garage"}]
+  },
+  {
+    "ids": ["vehicle:crawler"],
+    "reference": "https://www.powerpyx.com/gta-6-daily-driver-steal-the-crawler-for-moses-walkthrough/",
+    "facts": {"missionUse": "Daily Driver (Chapter 2) involves taking a white Crawler from the former Trader's Union building and delivering it to Moses."},
+    "links": [{"rel": "named-in-mission", "target": "mission:daily-driver"}]
+  },
+  {
+    "ids": ["mission:coffee-break"],
+    "reference": "https://www.powerpyx.com/gta-6-coffee-break-walkthrough/",
+    "facts": {"prerequisites": ["Finish Breakfast Run."], "rewards": ["Free switching between Jason and Lucia"]},
+    "links": [{"rel": "requires-mission", "target": "mission:breakfast-run"}]
+  },
+  {
+    "ids": ["mission:credit-check"],
+    "reference": "https://www.powerpyx.com/gta-6-credit-check-meet-rauls-crew-walkthrough/",
+    "note": "Map markers from Credit Check do not establish when large vault jobs are playable.",
+    "facts": {
+      "giver": "Raul",
+      "prerequisites": ["Finish Crosstown Traffic."],
+      "cashReward": 6000,
+      "rewards": ["$6,000", "Dye Pack Jammer", "Bank and Payday Loans robbery map markers"]
+    },
+    "links": [{"rel": "requires-mission", "target": "mission:crosstown-traffic"}, {"rel": "given-by", "target": "character:raul-bautista"}, {"rel": "rewards", "target": "equipment:dye-pack-jammer"}]
+  },
+  {
+    "ids": ["equipment:dye-pack-jammer"],
+    "newEntity": {"name": "Dye Pack Jammer", "summary": "Story-mode equipment for marked bank and Payday Loans bills."},
+    "reference": "https://www.powerpyx.com/gta-6-credit-check-meet-rauls-crew-walkthrough/",
+    "facts": {"availableFromChapter": 3, "howToObtain": ["Complete Credit Check."]},
+    "links": [{"rel": "requires-mission", "target": "mission:credit-check"}]
+  },
+  {
+    "ids": ["mission:sinfrontera-national-bank"],
+    "reference": "https://www.powerpyx.com/gta-6-sinfrontera-national-bank-scope-out-the-bank-walkthrough/",
+    "facts": {"giver": "Raul", "prerequisites": ["Finish Credit Check."], "rewards": ["No mission reward reported by the walkthrough."]},
+    "links": [{"rel": "requires-mission", "target": "mission:credit-check"}, {"rel": "given-by", "target": "character:raul-bautista"}]
+  },
+  {
+    "ids": ["mission:security-expert"],
+    "reference": "https://www.powerpyx.com/gta-6-security-expert-walkthrough/",
+    "facts": {"giver": "Raul", "prerequisites": ["Finish the Sinfrontera National Bank scouting mission."], "rewards": ["No mission reward reported by the walkthrough."]},
+    "links": [{"rel": "requires-mission", "target": "mission:sinfrontera-national-bank"}, {"rel": "given-by", "target": "character:raul-bautista"}]
+  },
+  {
+    "ids": ["mission:company-property"],
+    "reference": "https://www.powerpyx.com/gta-6-company-property-walkthrough/",
+    "facts": {"giver": "Brian", "prerequisites": ["Finish Security Expert."]},
+    "links": [{"rel": "requires-mission", "target": "mission:security-expert"}, {"rel": "given-by", "target": "character:brian-heder"}]
+  },
+  {
+    "ids": ["mission:safe-word"],
+    "reference": "https://www.powerpyx.com/gta-6-safe-word-steal-the-practice-safe-walkthrough/",
+    "facts": {"giver": "Nicole", "prerequisites": ["Finish Company Property."], "rewards": ["Gil's Kalinga .50 and $1,500 if the safecracking practice is completed."], "requiredEquipment": ["Winch supplied with the mission truck"]},
+    "links": [{"rel": "requires-mission", "target": "mission:company-property"}, {"rel": "given-by", "target": "character:nicole-park"}]
+  },
+  {
+    "ids": ["mission:the-missing-link"],
+    "reference": "https://www.powerpyx.com/gta-6-the-missing-link-meet-andrea-walkthrough/",
+    "facts": {"giver": "Andrea", "prerequisites": ["Finish Company Property."], "rewards": ["Monty's 1992 Pistol, if collected during the mission."]},
+    "links": [{"rel": "requires-mission", "target": "mission:company-property"}]
+  },
+  {
+    "ids": ["mission:hidden-charges"],
+    "reference": "https://www.powerpyx.com/gta-6-hidden-charges-walkthrough/",
+    "facts": {"giver": "Karim", "prerequisites": ["Finish Company Property and Cooties."], "rewards": ["More time in The Cartel Heist, depending on how many charges are placed."]},
+    "links": [{"rel": "requires-mission", "target": "mission:company-property"}, {"rel": "requires-mission", "target": "mission:cooties"}]
+  },
+  {
+    "ids": ["mission:the-cartel-heist"],
+    "reference": "https://www.powerpyx.com/gta-6-the-cartel-heist-walkthrough/",
+    "facts": {
+      "giver": "Raul",
+      "prerequisites": ["Finish Hidden Charges and the other Chapter 3 main missions."],
+      "cashReward": 120000,
+      "rewards": ["$120,000", "Break the Bank achievement"],
+      "crew": ["Jason", "Lucia", "Raul", "Nicole", "Karim"],
+      "requiredEquipment": ["Safe drill and inspection camera supplied for the vault objective"]
+    },
+    "links": [{"rel": "requires-mission", "target": "mission:hidden-charges"}, {"rel": "given-by", "target": "character:raul-bautista"}]
+  },
+  {
+    "ids": ["mission:yasmanis-jewelry-jobs"],
+    "newEntity": {"name": "Yasmani's Jewelry Jobs", "summary": "Chapter 3 story mission that opens jewelry-store robberies."},
+    "reference": "https://www.powerpyx.com/gta-6-yasmanis-jewelry-jobs-walkthrough/",
+    "facts": {
+      "chapter": 3,
+      "giver": "Yasmani",
+      "prerequisites": ["Finish Boobie Time."],
+      "cashReward": 20000,
+      "rewards": ["Snap Gun", "Yasmani's garage pickup service", "$20,000 for mission items, plus variable loot"]
+    },
+    "links": [{"rel": "requires-mission", "target": "mission:boobie-time"}, {"rel": "given-by", "target": "character:yasmani"}, {"rel": "rewards", "target": "equipment:snap-gun"}]
+  },
+  {
+    "ids": ["equipment:snap-gun"],
+    "newEntity": {"name": "Snap Gun", "summary": "Story-mode lock tool awarded by Yasmani."},
+    "reference": "https://www.powerpyx.com/gta-6-yasmanis-jewelry-jobs-walkthrough/",
+    "facts": {"availableFromChapter": 3, "howToObtain": ["Complete Yasmani's Jewelry Jobs."]},
+    "links": [{"rel": "requires-mission", "target": "mission:yasmanis-jewelry-jobs"}]
+  },
+  {
+    "ids": ["mission:thats-where-the-money-is"],
+    "newEntity": {"name": "That's Where the Money Is…", "summary": "Optional Chapter 4 mission that opens free-roam bank vault jobs."},
+    "reference": "https://www.powerpyx.com/gta-6-thats-where-the-money-is-wait-at-the-cafe-walkthrough/",
+    "facts": {
+      "chapter": 4,
+      "giver": "Yasmani",
+      "prerequisites": ["Finish VCIA Takedown."],
+      "rewards": ["Access to security van tips", "Around $80,000 if all marked bills were collected", "A Classic Blitz Play achievement if not already earned"]
+    },
+    "links": [{"rel": "requires-mission", "target": "mission:vcia-takedown"}, {"rel": "given-by", "target": "character:yasmani"}]
+  },
+  {
+    "ids": ["mission:mansion-thrax"],
+    "newEntity": {"name": "Mansion Thrax", "summary": "Chapter 4 side mission to deliver a Truffade Thrax to Randy."},
+    "reference": "https://www.powerpyx.com/gta-6-mansion-thrax-steal-the-truffade-thrax-walkthrough/",
+    "facts": {"chapter": 4, "giver": "Randy", "prerequisites": ["Finish Randy's Wish List and the Dale Mamba job."], "cashReward": 31510, "rewards": ["$31,510"]},
+    "links": [{"rel": "given-by", "target": "character:randy"}, {"rel": "involves-vehicle", "target": "vehicle:thrax"}]
+  },
+  {
+    "ids": ["vehicle:thrax"],
+    "reference": "https://www.powerpyx.com/gta-6-mansion-thrax-steal-the-truffade-thrax-walkthrough/",
+    "facts": {"missionUse": "The Dalton Island Thrax in Mansion Thrax (Chapter 4) is delivered to Randy; this is separate from the Chapter 3 garage marker."},
+    "links": [{"rel": "named-in-mission", "target": "mission:mansion-thrax"}]
+  },
+  {
+    "ids": ["mission:delivery-day"],
+    "newEntity": {"name": "Delivery Day", "summary": "Chapter 4 side mission in Randy's vehicle questline."},
+    "reference": "https://www.powerpyx.com/gta-6-delivery-day-meet-randy-walkthrough/",
+    "facts": {"chapter": 4, "giver": "Randy", "prerequisites": ["Finish Randy's Wish List, Dale Mamba and Mansion Thrax."], "cashReward": 25000, "rewards": ["$25,000", "Supply & Demand achievement"]},
+    "links": [{"rel": "requires-mission", "target": "mission:mansion-thrax"}, {"rel": "given-by", "target": "character:randy"}]
+  },
+  {
+    "ids": ["mission:collect-the-tempesta"],
+    "newEntity": {"name": "Collect the Tempesta", "summary": "Chapter 4 side mission that awards a car and a garage."},
+    "reference": "https://www.powerpyx.com/gta-6-collect-the-tempesta-walkthrough/",
+    "facts": {"chapter": 4, "giver": "Randy", "prerequisites": ["Finish Delivery Day."], "rewards": ["Raul's Tempesta", "Domestic Timbers garage"]},
+    "links": [{"rel": "requires-mission", "target": "mission:delivery-day"}, {"rel": "given-by", "target": "character:randy"}, {"rel": "unlocks", "target": "property:domestic-timbers"}, {"rel": "rewards", "target": "vehicle:tempesta"}]
+  },
+  {
+    "ids": ["vehicle:tempesta"],
+    "reference": "https://www.powerpyx.com/gta-6-collect-the-tempesta-walkthrough/",
+    "facts": {"missionUse": "Randy awards Raul's Tempesta variant at Domestic Timbers in Collect the Tempesta (Chapter 4)."},
+    "links": [{"rel": "named-in-mission", "target": "mission:collect-the-tempesta"}]
+  },
+  {
+    "ids": ["property:7th-avenue-garage", "property:atlantic-court-garage", "property:bonita-court-garage", "property:mitchell-auto-center", "property:persistence-road-garage", "property:store-n-bolt", "property:vela-rota-driver-garage", "property:wyatt-motors"],
+    "reference": "https://www.powerpyx.com/gta-6-all-garage-locations/",
+    "facts": {"availableFromChapter": 2, "vehicleCapacity": 1, "unlockRequirement": "Buy it in the Vice City Real Estate app, which appears shortly after Daily Driver."},
+    "links": [{"rel": "requires-mission", "target": "mission:daily-driver"}]
+  },
+  {
+    "ids": ["property:port-gellhorn-station-garage"],
+    "reference": "https://www.powerpyx.com/gta-6-all-garage-locations/",
+    "facts": {"availableFromChapter": 2, "vehicleCapacity": 1, "unlockRequirement": "Awarded shortly after Daily Driver."},
+    "links": [{"rel": "requires-mission", "target": "mission:daily-driver"}]
+  },
+  {
+    "ids": ["property:thompson-court-garage"],
+    "reference": "https://www.powerpyx.com/gta-6-all-garage-locations/",
+    "facts": {"availableFromChapter": 4, "vehicleCapacity": 2, "unlockRequirement": "Finish Company Cars."},
+    "links": [{"rel": "requires-mission", "target": "mission:company-cars"}]
+  },
+  {
+    "ids": ["property:ne-15th-street-garage", "property:pegassi-residences-garage"],
+    "reference": "https://www.powerpyx.com/gta-6-all-garage-locations/",
+    "facts": {"availableFromChapter": 5, "unlockRequirement": "Finish Operation Savage Glory."},
+    "links": [{"rel": "requires-mission", "target": "mission:operation-savage-glory"}]
+  },
+  {
+    "ids": ["property:domestic-timbers"],
+    "reference": "https://www.powerpyx.com/gta-6-collect-the-tempesta-walkthrough/",
+    "facts": {"availableFromChapter": 4, "unlockRequirement": "Finish Randy's questline through Collect the Tempesta."},
+    "links": [{"rel": "requires-mission", "target": "mission:collect-the-tempesta"}]
+  },
+  {
+    "ids": ["property:del-rio-boulevard-garage"],
+    "reference": "https://www.powerpyx.com/gta-6-all-garage-locations/",
+    "facts": {"availableFromChapter": 3, "vehicleCapacity": 1, "unlockRequirement": "Find the garage code on the laptop at the Bayside apartment."}
+  },
+  {
+    "ids": ["property:mcclane-garage"],
+    "reference": "https://www.powerpyx.com/gta-6-all-garage-locations/",
+    "facts": {"availableFromChapter": 2, "unlockRequirement": "Return to the McClane garage in Chapter 2 and interact with its door."}
+  },
+  {
+    "ids": ["property:paradise-garage"],
+    "reference": "https://www.powerpyx.com/gta-6-all-garage-locations/",
+    "facts": {"availableFromChapter": 2, "vehicleCapacity": 1, "unlockRequirement": "Ultimate Edition only; wait for Wyman to contact you after Thrillbillies."}
+  },
+  {
+    "ids": ["property:southside-storage"],
+    "reference": "https://www.powerpyx.com/gta-6-all-garage-locations/",
+    "facts": {"vehicleCapacity": 1, "unlockRequirement": "Find all five 1010 Murals."}
+  },
+  {
+    "ids": ["property:diablo-roofing"],
+    "reference": "https://www.powerpyx.com/gta-6-all-garage-locations/",
+    "facts": {"vehicleCapacity": 1, "unlockRequirement": "Scan all Ahol Street Art for Geographies of Trash."}
+  },
+  {
+    "ids": ["property:caledonia-boulevard-garage"],
+    "reference": "https://www.powerpyx.com/gta-6-all-garage-locations/",
+    "facts": {"vehicleCapacity": 1, "unlockRequirement": "Requires a GTA+ subscription."}
+  },
+  {
+    "ids": ["property:shore-court-garage"],
+    "reference": "https://www.powerpyx.com/gta-6-all-garage-locations/",
+    "facts": {"vehicleCapacity": 1, "unlockRequirement": "Requires the Vintage Vice City pack."}
+  },
+  {
+    "ids": ["robbery:native_catalog_9daaa2f6", "robbery:native_shop_region_f881c000_2545769052", "robbery:native_shop_region_f8821000_1189691329", "robbery:native_shop_region_f885a000_2043295360", "robbery:native_shop_region_f8863000_3842831305", "robbery:native_shop_region_f8867000_2233471917", "robbery:native_shop_region_f8867000_384894165", "robbery:native_shop_region_f886d000_309965626", "robbery:native_shop_region_f8872000_93199927", "robbery:native_shop_region_f887f000_301143331", "robbery:native_shop_region_f888d000_2545130667", "robbery:native_shop_region_f8896000_3838830385"],
+    "reference": "https://www.powerpyx.com/gta-6-all-bank-jobs-locations-bank-vaults/",
+    "facts": {"availableFromChapter": 3, "prerequisites": ["Finish Credit Check."], "lootEquipment": ["Dye Pack Jammer for marked bills"]},
+    "links": [{"rel": "requires-mission", "target": "mission:credit-check"}, {"rel": "loot-equipment", "target": "equipment:dye-pack-jammer"}]
+  },
+  {
+    "ids": ["robbery:native_big_bank_4e0ef11d", "robbery:native_shop_region_f881c000_1484222391", "robbery:native_shop_region_f881c000_2419885052", "robbery:native_shop_region_f8821000_964542593", "robbery:native_shop_region_f8867000_1389742617", "robbery:native_shop_region_f8867000_3181814133", "robbery:native_shop_region_f886d000_3089200151", "robbery:native_shop_region_f8877000_3833125770"],
+    "reference": "https://www.powerpyx.com/gta-6-all-bank-jobs-locations-bank-vaults/",
+    "note": "This gate applies to free-roam vault jobs, not the Chapter 3 story heist or visibility of map markers.",
+    "facts": {"availableFromChapter": 4, "prerequisites": ["Finish That's Where the Money Is…."], "lootEquipment": ["Dye Pack Jammer for marked bills"]},
+    "links": [{"rel": "requires-mission", "target": "mission:thats-where-the-money-is"}, {"rel": "loot-equipment", "target": "equipment:dye-pack-jammer"}]
+  },
+  {
+    "ids": ["robbery:native_shop_region_f881c000_2419885052"],
+    "reference": "https://www.powerpyx.com/gta-6-all-bank-jobs-locations-bank-vaults/",
+    "facts": {"payoutMin": 135000, "payoutMax": 205000}
+  },
+  {
+    "ids": ["robbery:native_shop_region_f8872000_2088140204", "robbery:native_shop_region_f8872000_937034551", "robbery:native_shop_region_f8877000_2687973142", "robbery:native_shop_region_f8877000_2893751156", "robbery:native_shop_region_f8886000_21665638", "robbery:native_shop_region_f888a000_1347739603", "robbery:native_shop_region_f888a000_2260965971"],
+    "reference": "https://www.powerpyx.com/gta-6-all-payday-loans-jobs-locations/",
+    "facts": {"availableFromChapter": 3, "prerequisites": ["Finish Credit Check."], "lootEquipment": ["Dye Pack Jammer for marked bills"]},
+    "links": [{"rel": "requires-mission", "target": "mission:credit-check"}, {"rel": "loot-equipment", "target": "equipment:dye-pack-jammer"}]
+  },
+  {
+    "ids": ["robbery:native_catalog_b57115fe", "robbery:native_shop_region_f885f000_3156978775", "robbery:native_shop_region_f885f000_3445163961", "robbery:native_shop_region_f8867000_3562637628", "robbery:native_shop_region_f8872000_1693720796", "robbery:native_shop_region_f8872000_3745203496", "robbery:native_shop_region_f8872000_379380094", "robbery:native_shop_region_f8877000_1045098832", "robbery:native_shop_region_f8877000_2014292170", "robbery:native_shop_region_f8877000_2247394023", "robbery:native_shop_region_f8877000_613724083", "robbery:native_shop_region_f8886000_1821899339", "robbery:native_shop_region_f888a000_1334765452", "robbery:native_shop_region_f888d000_2059008420", "robbery:native_shop_region_f8896000_1599634042"],
+    "reference": "https://www.powerpyx.com/gta-6-all-smash-n-grabs-locations/",
+    "facts": {"availableFromChapter": 2, "prerequisites": ["Finish Coffee Break."]},
+    "links": [{"rel": "requires-mission", "target": "mission:coffee-break"}]
+  },
+  {
+    "ids": ["robbery:native_shop_region_f881c000_1132372909", "robbery:native_shop_region_f881c000_2091560515", "robbery:native_shop_region_f881c000_307245513", "robbery:native_shop_region_f881c000_940493067", "robbery:native_shop_region_f8821000_3200765747", "robbery:native_shop_region_f8821000_812716835", "robbery:native_shop_region_f882a000_1088523934", "robbery:native_shop_region_f882a000_443112575", "robbery:native_shop_region_f8852000_1716988009", "robbery:native_shop_region_f8852000_798622265", "robbery:native_shop_region_f885a000_2847800207", "robbery:native_shop_region_f885a000_3044918361", "robbery:native_shop_region_f885a000_3354057884", "robbery:native_shop_region_f8863000_301696521", "robbery:native_shop_region_f8867000_3311229494", "robbery:native_shop_region_f8867000_3863791906", "robbery:native_shop_region_f886d000_2625603129", "robbery:native_shop_region_f887f000_719118033", "robbery:native_shop_region_f8890000_2098234933", "robbery:native_shop_region_f8894000_3709668859"],
+    "reference": "https://www.powerpyx.com/gta-6-all-smash-n-grabs-locations/",
+    "facts": {"availableFromChapter": 3, "prerequisites": ["Finish Yasmani's Jewelry Jobs."]},
+    "links": [{"rel": "requires-mission", "target": "mission:yasmanis-jewelry-jobs"}]
+  }
+]

@@ -32,6 +32,7 @@ import { cacheDir, sources } from "./sources.ts"
 import { PipelineError } from "./build/errors.ts"
 import { CuratedFile } from "../src/domain/Curated.ts"
 import { type AtlasGta, type RobberyProfile, buildKnowledge, chapterMention, parseRobberyProfiles } from "./build/knowledge.ts"
+import { applyReviewedFacts, EvidenceFile } from "./build/reviewed-facts.ts"
 
 const root = new URL("../", import.meta.url).pathname
 
@@ -430,13 +431,13 @@ const program = Effect.gen(function*() {
   const agIndex = yield* readJson<{ files: ReadonlyArray<{ last_verified?: string }> }>(src("atlasgta", "index.json"))
   const allSources = Object.values(sources).map((s) => ({
     ...s,
-    retrievedAt: s.id === "atlasgta" ? agIndex.files.map((f) => f.last_verified ?? "").sort().at(-1) || retrievedAt : retrievedAt
+    retrievedAt: s.id === "atlasgta" ? agIndex.files.map((f) => f.last_verified ?? "").sort().at(-1) || retrievedAt : s.retrievedAt || retrievedAt
   }))
   const sortedPlaces = [...places.values()].sort((a, b) => a.id.localeCompare(b.id))
   const sortedCategories = [...categories.values()].sort((a, b) => a.layer.localeCompare(b.layer) || b.count - a.count)
   const sortedVehicles = [...vehicles.values()].sort((a, b) => a.name.localeCompare(b.name))
   const sortedSpecies = species.sort((a, b) => a.name.localeCompare(b.name))
-  const entities = buildKnowledge({
+  const knowledge = buildKnowledge({
     sources: allSources,
     categories: sortedCategories,
     regions,
@@ -448,6 +449,10 @@ const program = Effect.gen(function*() {
     labels: en,
     atlasGta
   })
+  const reviewed = yield* Schema.decodeUnknownEffect(EvidenceFile)(yield* readJson<unknown>(path.join(root, "data", "evidence", "powerpyx.json"))).pipe(
+    Effect.mapError((e) => new PipelineError({ message: `data/evidence/powerpyx.json: ${e.message}` }))
+  )
+  const entities = applyReviewedFacts(knowledge, reviewed, sources["powerpyx-vi"])
   const atlas = {
     version: "1",
     builtAt: new Date().toISOString(),

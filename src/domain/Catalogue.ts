@@ -61,6 +61,7 @@ export const TYPES: ReadonlyArray<TypeSpec> = [
       a("registerCost", "Registration cost", "Cost to register it to a garage.", "$"),
       a("sellValue", "Sell value", "What a dealer pays for it.", "$"),
       a("howToObtain", "How to obtain", "Sourced acquisition methods and locations; a spawn does not guarantee ownership."),
+      a("missionUse", "Mission use", "How the model is used or obtained in a named mission, separate from free-roam ownership."),
       chapterAttr
     ],
     relations: ["spawns-at", "offered-by", "valuable-in", "available-from"]
@@ -132,6 +133,7 @@ export const TYPES: ReadonlyArray<TypeSpec> = [
       a("valuables", "Valuables", "Named valuables inside, such as vehicles, custom weapons or office safes."),
       a("code", "Code", "Door or safe code, where published."),
       a("requiredEquipment", "Required equipment", "Gear needed to do it."),
+      a("lootEquipment", "Loot equipment", "Gear needed to handle or sell loot from this robbery rather than to enter."),
       a("prerequisites", "Prerequisites", "Missions or conditions that unlock it."),
       a("crewSize", "Crew size", "People needed."),
       chapterAttr
@@ -200,10 +202,13 @@ export const TYPES: ReadonlyArray<TypeSpec> = [
       a("giver", "Mission giver", "Character who gives it."),
       a("prerequisites", "Prerequisites", "What must be done first."),
       a("rewards", "Rewards", "Cash or unlocks."),
+      a("cashReward", "Base cash reward", "Published base cash reward, excluding conditional bonuses.", "$"),
+      a("crew", "Named crew", "Named participants in the mission crew."),
+      a("requiredEquipment", "Required equipment", "Gear used for a required objective; may be supplied by the mission."),
       a("recommendedLoadout", "Recommended loadout", "Equipment to bring."),
       a("objectives", "Objectives", "Published objectives.")
     ],
-    relations: ["part-of", "follows", "precedes", "given-by"]
+    relations: ["part-of", "follows", "precedes", "given-by", "requires-mission", "unlocks", "rewards"]
   },
   {
     type: "equipment",
@@ -211,9 +216,8 @@ export const TYPES: ReadonlyArray<TypeSpec> = [
     plural: "Equipment",
     path: "equipment",
     description: "Heist and mission gear other than weapons.",
-    attributes: [a("price", "Price", "Price.", "$"), a("howToObtain", "How to obtain", "Where to get it.")],
-    relations: ["sold-at", "required-by"],
-    gap: "No source this atlas uses publishes heist or mission equipment. Weapons and where to buy them are under /weapons; robbery requirements are listed as unknown."
+    attributes: [a("price", "Price", "Price.", "$"), a("howToObtain", "How to obtain", "Where to get it."), chapterAttr],
+    relations: ["sold-at", "required-by", "requires-mission", "available-from"]
   },
   {
     type: "mechanic",

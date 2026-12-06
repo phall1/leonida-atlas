@@ -42,3 +42,30 @@ test("mapped spawns have provenance and manufacturer disagreements retain both c
     alternatives: [{ value: "Brute", source: "atlasgta", status: "community-reported" }]
   })
 })
+
+test("free-roam vaults start in Chapter 4 while Chapter 3 has a separate story heist", () => {
+  const vaults = atlas.entities.filter((entity) => entity.type === "robbery" && entity.facts.some((f) => f.key === "vaults" && f.value === 1))
+  const mission = "mission:thats-where-the-money-is"
+  expect(vaults).toHaveLength(8)
+  expect(vaults.every((entry) => entry.chapter === 4 && entry.relations.some((r) => r.rel === "requires-mission" && r.target === mission))).toBe(true)
+  expect(entities.get("mission:the-cartel-heist")?.chapter).toBe(3)
+  expect(fact("mission:the-cartel-heist", "cashReward")).toMatchObject({ value: 120000, source: "powerpyx-vi" })
+  expect(fact("robbery:native_shop_region_f881c000_2419885052", "payoutMax")).toMatchObject({
+    value: 205000,
+    source: "gtavimap",
+    corroboratedBy: [{ source: "powerpyx-vi" }]
+  })
+})
+
+test("garage and equipment gates point to named prerequisite missions", () => {
+  expect(entities.get("property:mitchell-auto-center")?.chapter).toBe(2)
+  expect(entities.get("property:mitchell-auto-center")?.relations).toContainEqual(expect.objectContaining({
+    rel: "requires-mission", target: "mission:daily-driver"
+  }))
+  expect(entities.get("equipment:dye-pack-jammer")?.relations).toContainEqual(expect.objectContaining({
+    rel: "requires-mission", target: "mission:credit-check"
+  }))
+  expect(entities.get("chapter:2")?.relations).toContainEqual(expect.objectContaining({
+    rel: "unlocks", target: "property:mitchell-auto-center"
+  }))
+})
