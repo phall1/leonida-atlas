@@ -1,11 +1,14 @@
 import { Effect, Layer, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Command, Mount, UiSchema } from "effect/ui"
+import { Command, Component, Mount, UiSchema } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"
 import type { Layer as AtlasLayer } from "../domain/Atlas.ts"
 import { PlaceDetail, type PlaceHit, Route, SearchResult, SuggestResult } from "../domain/Queries.ts"
 import { GetPlace, LoadCatalog, PlanRoute, Search, Suggest } from "./Client.ts"
 import { AttachMap, type MapEvent } from "./Map.ts"
+
+/** The 3D view and three.js load in their own chunk, the first time it is opened. */
+const Scene3D = Component.lazy("Scene3D", () => import("./Scene3D.ts").then((module) => module.Scene3D))
 
 const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
 const FOUND_KEY = "leonida-atlas:found:v2"
@@ -46,6 +49,7 @@ const AppMessage = UiSchema.TaggedEnum({
   ClearedRoute: {},
   ToggledFound: { id: Schema.String, category: Schema.String },
   ToggledSheet: {},
+  Toggled3D: {},
 })
 type AppMessage = typeof AppMessage.Type
 
@@ -96,7 +100,8 @@ export const App = Html.component({
     route: Schema.NullOr(Route),
     found: Schema.Array(Schema.String),
     /** On phones the panel is a bottom sheet; collapsed it shows only the search bar. */
-    sheetOpen: Schema.Boolean
+    sheetOpen: Schema.Boolean,
+    view3d: Schema.Boolean
   }),
   message: AppMessage,
   queries: { catalog: { query: LoadCatalog, args: () => ({}) } }
@@ -115,7 +120,8 @@ export const App = Html.component({
       me: readStored<{ x: number; y: number } | null>(ME_KEY, null),
       route: null,
       found: readStored<Array<string>>(FOUND_KEY, []),
-      sheetOpen: false
+      sheetOpen: false,
+      view3d: false
     })
     const linked = placeFromUrl()
     return linked
@@ -157,6 +163,7 @@ export const App = Html.component({
     ReceivedPlace: ($, { detail }) =>
       $.evolve({ place: detail, sheetOpen: true }).run(SyncUrl.make({ place: detail.hit.place.id }).pipe(Command.asNoop)),
     ToggledSheet: ($) => $.evolve({ sheetOpen: (open) => !open }),
+    Toggled3D: ($) => $.evolve({ view3d: (on) => !on, sheetOpen: false }),
     ClosedPlace: ($) => $.evolve({ place: null }).run(SyncUrl.make({ place: null }).pipe(Command.asNoop)),
     ToggledLayer: ($, { id }) =>
       $.evolve({
@@ -362,6 +369,20 @@ export const App = Html.component({
           route: model.route?.path ?? []
         }).pipe(Mount.map(fromMap))
       )),
+      model.view3d && Scene3D(h, {
+        key: "scene3d",
+        props: { hidden: layers.filter((l) => !isVisible(l)).map((l) => l.id) },
+        fallback: (result) =>
+          h.div.class("absolute inset-0 grid place-items-center bg-[#0b1d2a] text-sm text-slate-400")
+            .children(result._tag === "Failure" ? "Couldn't load the 3D view." : "Loading 3D…")
+      }),
+      h.button
+        .class(`absolute right-3 top-[116px] z-[5] rounded-md px-2.5 py-1.5 text-xs font-semibold shadow ${model.view3d ? "bg-sky-500 text-white" : "bg-white text-slate-900 hover:bg-slate-100"}`)
+        .attr("type", "button")
+        .attr("aria-pressed", model.view3d ? "true" : "false")
+        .attr("title", "Show places at their real height")
+        .on("click", AppMessage.Toggled3D())
+        .children(model.view3d ? "2D" : "3D"),
       h.aside
         .class(`absolute inset-x-0 bottom-0 z-10 flex flex-col overflow-hidden rounded-t-2xl border-t border-white/10 bg-[#0d151c]/95 shadow-2xl backdrop-blur-md pb-[env(safe-area-inset-bottom)] sm:inset-x-auto sm:left-3 sm:top-3 sm:bottom-3 sm:w-[400px] sm:rounded-2xl sm:border sm:pb-0 sm:max-h-none ${model.sheetOpen ? "max-h-[70dvh]" : ""}`)
         .children(
