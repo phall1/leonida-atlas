@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#100d24">
+  <meta name="description" content="A constellation made from Leonida's mapped flamingos.">
+  <title>Flamingo Sky · Leonida Atlas Lab</title>
+</head>
+<body>
+  <main id="app">
+    <header><a href="/">← Leonida Atlas</a><span>ATLAS LAB / 01</span></header>
+    <section class="intro">
+      <p class="eyebrow">AN UNOFFICIAL ATLAS EXPERIMENT</p>
+      <h1>Flamingo <em>Sky</em></h1>
+      <p>Turn Leonida upside down. Every star is a mapped cocaine flamingo; every line is a connection we drew between neighbors.</p>
+      <p class="note">A playful visualization, not an in-game constellation. Positions and availability may be uncertain. New constellations put a shareable seed in the URL.</p>
+    </section>
+    <section class="observatory" aria-label="Flamingo constellation">
+      <div class="toolbar"><span id="count" role="status">Finding the stars…</span><button id="shuffle" type="button">New constellation ✦</button></div>
+      <svg id="sky" viewBox="0 0 800 800" role="img" aria-label="Flamingo locations drawn as a constellation"></svg>
+      <p class="sky-caption">N ↑ · each star is a real Atlas record · tap a star to investigate</p>
+    </section>
+    <section class="detail" aria-live="polite" id="detail"><p>Choose a star to reveal its place in Leonida.</p></section>
+    <section class="list"><h2>Explore the stars</h2><p>Prefer a list? Every point is here, too.</p><div id="stars"></div></section>
+    <footer>Location data: <a href="https://jeanropke.github.io/GTAVIMap/">GTAVIMap</a> and other attributed Atlas sources. See each record for provenance. Fan project; not affiliated with Rockstar Games.</footer>
+  </main>
+  <script type="module" src="/src/lab/flamingo-sky/main.ts"></script>
+</body>
+</html>

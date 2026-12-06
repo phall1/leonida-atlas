@@ -1,0 +1,29 @@
+#shell { display: none !important; }
+:root { color-scheme: dark; font-family: ui-sans-serif, system-ui, sans-serif; background: #100d24; color: #f8edf6; }
+* { box-sizing: border-box; }
+body { margin: 0; background: radial-gradient(ellipse at 50% 18%, #38204a, #100d24 55%); }
+#app { width: min(100% - 32px, 920px); margin: auto; }
+header { display: flex; justify-content: space-between; padding: 24px 0; font-size: .75rem; letter-spacing: .14em; color: #c9a9c8; }
+a { color: #ffb6d9; }
+.intro { padding: 54px 0 24px; max-width: 660px; }
+.eyebrow, .sky-caption { font-size: .72rem; letter-spacing: .15em; color: #d6a8c8; }
+h1 { font: 700 clamp(3.8rem, 13vw, 7.5rem)/.9 Georgia, serif; margin: 20px 0; letter-spacing: -.05em; }
+h1 em { color: #ff8ec2; font-weight: normal; }
+.intro > p:not(.eyebrow) { font-size: 1.1rem; line-height: 1.6; }
+.intro .note { color: #c8b5cb; font-size: .85rem !important; }
+.observatory, .detail { border: 1px solid #725173; background: #17112bd9; border-radius: 18px; padding: 18px; }
+.toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: .8rem; color: #e8bed8; flex-wrap: wrap; }
+button { cursor: pointer; font: inherit; color: inherit; background: #38213f; border: 1px solid #a15f8e; border-radius: 999px; padding: 10px 16px; }
+button:hover, button:focus-visible { background: #69365e; outline: 2px solid #ffc0df; outline-offset: 2px; }
+#sky { display: block; width: min(100%, 700px); margin: auto; background: radial-gradient(circle, #31213f, #110f25 75%); border-radius: 50%; }
+#sky line { stroke: #e48fc0; stroke-opacity: .45; stroke-width: 1.5; }
+#sky circle { fill: #ffd7eb; stroke: #fa78b4; stroke-width: 5; cursor: pointer; }
+#sky circle:hover, #sky circle:focus { fill: white; stroke: white; outline: none; }
+.sky-caption { text-align: center; line-height: 1.7; }
+.detail { margin-top: 16px; line-height: 1.6; overflow-wrap: anywhere; }
+.detail h2, .list h2 { font-family: Georgia, serif; font-size: 2rem; }
+.list { padding: 36px 0; }
+#stars { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 8px; }
+#stars button { text-align: left; border-radius: 8px; }
+footer { border-top: 1px solid #725173; padding: 28px 0 50px; color: #c8b5cb; font-size: .8rem; line-height: 1.6; }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }

@@ -57,6 +57,7 @@ export default defineConfig({
   plugins: [tailwindcss(), firstPaint()],
   build: {
     rolldownOptions: {
+      input: { main: "index.html", constellation: "lab/flamingo-sky/index.html" },
       output: {
         // MapLibre changes rarely: its own chunk stays cached across app deploys and downloads in parallel.
         codeSplitting: { groups: [{ name: "maplibre", test: /node_modules[\\/]maplibre-gl/ }] }
