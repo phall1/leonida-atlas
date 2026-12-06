@@ -1,0 +1,33 @@
+name: Data correction
+description: A fact, position or record in the atlas is wrong, or an unknown fact is known.
+title: "[data] "
+labels: ["data"]
+body:
+  - type: input
+    id: url
+    attributes:
+      label: Atlas URL
+      description: The page or record, e.g. https://gta.phall.io/vehicles/thrax or https://gta.phall.io/places/<id>
+    validations:
+      required: true
+  - type: textarea
+    id: wrong
+    attributes:
+      label: What is wrong or missing
+      description: Which fact (e.g. availableFromChapter, price, position) and what it should be.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: How you know
+      description: Your own playthrough (chapter, mission, what you saw) or a link to a source that allows reuse. No leaks.
+    validations:
+      required: true
+  - type: dropdown
+    id: status
+    attributes:
+      label: How sure
+      options: ["confirmed (seen in game)", "community-reported", "estimated", "speculative"]
+    validations:
+      required: true

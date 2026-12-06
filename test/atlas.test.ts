@@ -193,6 +193,12 @@ describe("Pages and discovery", () => {
     expect(index.skills[0]!.digest).toBe(`sha256:${digest}`)
   })
 
+  test("a bad query is a JSON 400 naming the problem", async () => {
+    const bad = await get("/api/entities?limit=500")
+    expect(bad.status).toBe(400)
+    expect(JSON.parse(bad.body)).toMatchObject({ _tag: "BadRequest", part: "Query" })
+  })
+
   test("unknown paths are a structured 404", async () => {
     const missing = await get("/no/such/page")
     expect(missing.status).toBe(404)

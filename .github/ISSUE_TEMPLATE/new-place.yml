@@ -1,0 +1,32 @@
+name: New place
+description: A place in Leonida that the atlas does not have yet.
+title: "[place] "
+labels: ["data", "new place"]
+body:
+  - type: input
+    id: name
+    attributes:
+      label: Name
+    validations:
+      required: true
+  - type: input
+    id: category
+    attributes:
+      label: Category id
+      description: An existing category from https://gta.phall.io/categories (e.g. stunt-jumps, gun-stores)
+    validations:
+      required: true
+  - type: input
+    id: position
+    attributes:
+      label: Position (game metres)
+      description: x, y (and z if known), as the map shows under the cursor; or describe where it is.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: How you know
+      description: What you saw in game, or a link to a source that allows reuse. Pull requests adding data/curated/*.json are welcome too (see CONTRIBUTING.md).
+    validations:
+      required: true

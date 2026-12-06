@@ -1,6 +1,7 @@
 import { Effect, Layer } from "effect"
 import { McpProtocol, McpServer } from "effect/ai"
-import { HttpApiBuilder, HttpApiScalar } from "effect/http-api"
+import { HttpRouter, HttpServerResponse } from "effect/http"
+import { HttpApiBuilder, HttpApiError, HttpApiScalar } from "effect/http-api"
 import { LeonidaApi } from "../api/Api.ts"
 import { Atlas } from "../atlas/Atlas.ts"
 import { NAME, TAGLINE, VERSION } from "./Discovery.ts"
@@ -71,10 +72,29 @@ const Mcp = McpServer.layerHttp({
   registrations: McpServer.toolkit(AtlasToolkit).pipe(Layer.provide(AtlasToolkitLayer))
 })
 
+/**
+ * A request the API cannot decode (a bad query value, an out-of-range limit)
+ * gets a JSON 400 that says which part was wrong, instead of an empty body.
+ */
+const BadRequestAsJson = HttpRouter.middleware(
+  (app) =>
+    app.pipe(
+      Effect.catchDefect((defect) =>
+        HttpApiError.HttpApiSchemaError.is(defect) && defect.kind !== "Body" && defect.kind !== "ResponseHeaders"
+          ? Effect.succeed(HttpServerResponse.jsonUnsafe(
+            { _tag: "BadRequest", part: defect.kind, message: defect.cause.message, hint: "See /openapi.json for every parameter and its allowed values." },
+            { status: 400, headers: { "access-control-allow-origin": "*" } }
+          ))
+          : Effect.die(defect)
+      )
+    ),
+  { global: true }
+)
+
 /** Every route: the HTTP API, its docs, the MCP server, and the pages and discovery documents. Needs `Atlas`. */
 export const Routes = Layer.mergeAll(
   HttpApiBuilder.layer(LeonidaApi, { openapiPath: "/api/openapi.json" }).pipe(Layer.provide(AtlasHandlers)),
   HttpApiScalar.layer(LeonidaApi, { path: "/api/docs" }),
   Mcp,
   Site
-)
+).pipe(Layer.provide(BadRequestAsJson))

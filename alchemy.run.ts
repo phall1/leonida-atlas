@@ -14,7 +14,12 @@ import * as Effect from "effect/Effect"
 
 export default Alchemy.Stack(
   "leonida-atlas",
-  { providers: Cloudflare.providers(), state: Alchemy.localState() },
+  {
+    providers: Cloudflare.providers(),
+    // ALCHEMY_STATE=cloudflare keeps state in the account's Cloudflare state store, which CI
+    // and every machine share. Without it, state is local in .alchemy/ (see AGENTS.md).
+    state: process.env.ALCHEMY_STATE === "cloudflare" ? Cloudflare.state() : Alchemy.localState()
+  },
   Effect.gen(function*() {
     const isProd = (yield* Alchemy.Stage) === "prod"
 
