@@ -55,12 +55,18 @@ const firstPaint = (): Plugin => ({
 
 export default defineConfig({
   plugins: [tailwindcss(), firstPaint()],
-  build: {
-    rolldownOptions: {
-      input: { main: "index.html", constellation: "lab/flamingo-sky/index.html" },
-      output: {
-        // MapLibre changes rarely: its own chunk stays cached across app deploys and downloads in parallel.
-        codeSplitting: { groups: [{ name: "maplibre", test: /node_modules[\\/]maplibre-gl/ }] }
+  // Page entries belong to the browser build only: Alchemy's Cloudflare build also
+  // bundles the Worker, and a top-level input would become a Worker entry too.
+  environments: {
+    client: {
+      build: {
+        rolldownOptions: {
+          input: { main: "index.html", constellation: "lab/flamingo-sky/index.html" },
+          output: {
+            // MapLibre changes rarely: its own chunk stays cached across app deploys and downloads in parallel.
+            codeSplitting: { groups: [{ name: "maplibre", test: /node_modules[\\/]maplibre-gl/ }] }
+          }
+        }
       }
     }
   },
