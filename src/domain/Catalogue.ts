@@ -52,13 +52,15 @@ export const TYPES: ReadonlyArray<TypeSpec> = [
       a("accelerationRating", "Acceleration rating", "GTABase 0-10 acceleration rating.", "/10"),
       a("brakingRating", "Braking rating", "GTABase 0-10 braking rating.", "/10"),
       a("tractionRating", "Traction rating", "GTABase 0-10 traction rating.", "/10"),
+      a("offRoadHandlingRating", "Off-road handling rating", "Published off-road handling rating.", "/10"),
       a("strengthRating", "Strength rating", "GTABase 0-10 strength rating.", "/10"),
       a("seats", "Seats", "Number of seats."),
       a("cargoCapacity", "Cargo capacity", "How much a vehicle can carry (loot, goods)."),
+      a("storable", "Storable", "Whether a source explicitly says it can be stored in a garage."),
       a("price", "Purchase price", "Price to buy it in story mode.", "$"),
       a("registerCost", "Registration cost", "Cost to register it to a garage.", "$"),
       a("sellValue", "Sell value", "What a dealer pays for it.", "$"),
-      a("howToObtain", "How to obtain", "Acquisition methods published by GTA Atlas (spawn, theft, reward, mission)."),
+      a("howToObtain", "How to obtain", "Sourced acquisition methods and locations; a spawn does not guarantee ownership."),
       chapterAttr
     ],
     relations: ["spawns-at", "offered-by", "valuable-in", "available-from"]
@@ -77,6 +79,12 @@ export const TYPES: ReadonlyArray<TypeSpec> = [
       a("price", "Price", "Ammu-Nation price in story mode, read from the acquisition text.", "$"),
       a("howToObtain", "How to obtain", "Purchase, mission, reward or pickup, as published."),
       a("damage", "Damage", "Damage stat."),
+      a("damageRating", "Damage rating", "Published damage rating, separate from raw hit damage.", "/10"),
+      a("accuracyRating", "Accuracy rating", "Published accuracy rating.", "/10"),
+      a("rangeRating", "Range rating", "Published range rating, not distance.", "/10"),
+      a("handlingRating", "Handling rating", "Published handling rating.", "/10"),
+      a("overallRating", "Overall rating", "Published overall weapon rating.", "/10"),
+      a("magazineSize", "Magazine size", "Published standard magazine capacity.", "rounds"),
       chapterAttr
     ],
     relations: ["sold-at"]

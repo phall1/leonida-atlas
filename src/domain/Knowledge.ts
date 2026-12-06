@@ -37,7 +37,8 @@ export type EntityType = typeof EntityType.Type
 export const Verification = Schema.Literals(["confirmed", "community-reported", "estimated", "speculative", "unknown"])
 export type Verification = typeof Verification.Type
 
-export const FactValue = Schema.NullOr(Schema.Union([Schema.String, Schema.Finite, Schema.Boolean, Schema.Array(Schema.String)]))
+const KnownFactValue = Schema.Union([Schema.String, Schema.Finite, Schema.Boolean, Schema.Array(Schema.String)])
+export const FactValue = Schema.NullOr(KnownFactValue)
 export type FactValue = typeof FactValue.Type
 
 export const Fact = Schema.Struct({
@@ -47,7 +48,14 @@ export const Fact = Schema.Struct({
   unit: Schema.optionalKey(Schema.String),
   status: Verification,
   source: Schema.optionalKey(Schema.String),
-  note: Schema.optionalKey(Schema.String)
+  note: Schema.optionalKey(Schema.String),
+  /** Other sourced values for the same field. The primary value remains the one used for filtering and sorting. */
+  alternatives: Schema.optionalKey(Schema.Array(Schema.Struct({
+    value: KnownFactValue,
+    status: Schema.Literals(["confirmed", "community-reported", "estimated", "speculative"]),
+    source: Schema.String,
+    note: Schema.optionalKey(Schema.String)
+  })))
 })
 export type Fact = typeof Fact.Type
 

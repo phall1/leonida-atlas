@@ -95,6 +95,7 @@ export interface AtlasGta {
     readonly price?: number | null
     readonly register_cost?: number | null
     readonly sell_value?: number | null
+    readonly storable?: boolean | null
     readonly acquisition?: ReadonlyArray<AgAcquisition>
     readonly stats?: Record<string, number | string | null>
   }>
@@ -125,7 +126,11 @@ export interface AtlasGta {
     readonly access?: string | null
     readonly reward?: string | null
   }>
-  readonly weapons: ReadonlyArray<AgRow & { readonly acquisition?: ReadonlyArray<AgAcquisition> }>
+  readonly weapons: ReadonlyArray<AgRow & {
+    readonly acquisition?: ReadonlyArray<AgAcquisition>
+    readonly price?: number | null
+    readonly stats?: Record<string, number | string | null>
+  }>
 }
 
 export interface KnowledgeInput {
@@ -148,6 +153,7 @@ interface FactIn {
   readonly status: Exclude<Verification, "unknown">
   readonly source: string
   readonly note?: string
+  readonly alternatives?: NonNullable<Fact["alternatives"]>
 }
 
 const RANK: Record<Verification, number> = { confirmed: 4, "community-reported": 3, estimated: 2, speculative: 1, unknown: 0 }
@@ -200,6 +206,54 @@ const usable = (value: unknown): value is string | number | boolean | ReadonlyAr
   value !== null && value !== undefined && value !== "" && !(Array.isArray(value) && value.length === 0)
 
 const PLACEHOLDER = /we have not pinned|not .* yet\b/i
+
+const acquisitionDetails = (entries: ReadonlyArray<AgAcquisition> | undefined) =>
+  [...new Set((entries ?? []).flatMap(({ method, detail }) =>
+    detail?.trim() && !PLACEHOLDER.test(detail) ? [`${method}: ${detail.trim()}`] : []))]
+
+/** Accept name matches only when both catalogues identify a single record by that name. */
+const exactCatalogueMatches = <R extends { readonly name: string }>(
+  rows: ReadonlyArray<R>,
+  catalogue: ReadonlyArray<{ readonly name: string }>,
+  key: (name: string) => string
+) => {
+  const unique = <T extends { readonly name: string }>(items: ReadonlyArray<T>) => {
+    const names = new Map<string, T | null>()
+    for (const item of items) {
+      const normalized = key(item.name)
+      if (normalized) names.set(normalized, names.has(normalized) ? null : item)
+    }
+    return names
+  }
+  const sourceNames = unique(rows)
+  const catalogueNames = unique(catalogue)
+  return (name: string) => {
+    const normalized = key(name)
+    return catalogueNames.get(normalized) ? sourceNames.get(normalized) ?? undefined : undefined
+  }
+}
+
+const orderedName = (name: string) => name.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").replace(/[^a-z0-9]/g, "")
+
+const fromAtlasGta = (row: AgRow | undefined, value: FactValue | undefined, note?: string): FactIn | undefined =>
+  row && usable(value) ? { value, status: agStatus(row), source: "atlasgta", ...(note ? { note } : {}) } : undefined
+
+const rating = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 10 ? value : undefined
+const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined
+
+const weaponRatings = (row: AtlasGta["weapons"][number] | undefined) => {
+  const stats = row?.stats
+  if (!stats || typeof stats.measured_by !== "string" || !stats.measured_by.endsWith(", published ratings")) return {}
+  const rated = (key: string) => fromAtlasGta(row, rating(stats[key]), String(stats.measured_by))
+  return {
+    damageRating: rated("damage"),
+    accuracyRating: rated("accuracy"),
+    rangeRating: rated("range"),
+    handlingRating: rated("handling_rating"),
+    overallRating: rated("overall_rating"),
+    magazineSize: fromAtlasGta(row, count(stats.clip_size), String(stats.measured_by))
+  }
+}
 
 export const buildKnowledge = (input: KnowledgeInput): ReadonlyArray<Entity> => {
   const sourceDate = new Map(input.sources.map((s) => [s.id, s.retrievedAt]))
@@ -266,13 +320,13 @@ export const buildKnowledge = (input: KnowledgeInput): ReadonlyArray<Entity> => 
       const f = args.facts[attr.key]
       const base = { key: attr.key, label: attr.label, ...(attr.unit ? { unit: attr.unit } : {}) }
       if (!f || !usable(f.value)) return { ...base, value: null, status: "unknown" as const }
-      return { ...base, value: f.value, status: f.status, source: f.source, ...(f.note ? { note: f.note } : {}) }
+      return { ...base, ...f }
     })
     const relations = args.relations ?? []
     const known = facts.filter((f) => f.status !== "unknown")
     const statuses = [...known.map((f) => f.status), ...relations.map((r) => r.status)]
     const verification = statuses.reduce<Verification>((best, s) => (RANK[s] > RANK[best] ? s : best), "unknown")
-    const sources = [...new Set([...known.map((f) => f.source!), ...relations.map((r) => r.source).filter((s): s is string => !!s)])].sort()
+    const sources = [...new Set([...known.flatMap((f) => [f.source!, ...(f.alternatives ?? []).map((a) => a.source)]), ...relations.map((r) => r.source).filter((s): s is string => !!s)])].sort()
     const dates = [...sources.map((s) => sourceDate.get(s) ?? ""), ...(args.verifiedAt ?? [])].filter(Boolean).sort()
     const chapter = facts.find((f) => f.key === "availableFromChapter" || (args.type === "mission" && f.key === "chapter"))?.value
     const entity: Entity = {
@@ -463,7 +517,7 @@ export const buildKnowledge = (input: KnowledgeInput): ReadonlyArray<Entity> => 
   }
 
   // Vehicles -----------------------------------------------------------------------
-  const agVehicle = matcher(input.atlasGta.vehicles)
+  const agVehicle = exactCatalogueMatches(input.atlasGta.vehicles, input.vehicles, nameKey)
   const spawnsByVehicle = new Map<string, Array<Place>>()
   for (const place of input.places) {
     const v = vehicleOf(place)
@@ -484,17 +538,23 @@ export const buildKnowledge = (input: KnowledgeInput): ReadonlyArray<Entity> => 
   for (const v of input.vehicles) {
     const spawns = spawnsByVehicle.get(v.id) ?? []
     const ag = agVehicle(v.name)
-    const status = ag ? agStatus(ag) : "community-reported"
-    const fromAg = (value: unknown, note?: string): FactIn | undefined =>
-      usable(value) ? { value: value as FactValue, status, source: "atlasgta", ...(note ? { note } : {}) } : undefined
+    const fromAg = (value: FactValue | undefined, note?: string) => fromAtlasGta(ag, value, note)
     const df: Exclude<Verification, "unknown"> = "confirmed"
     const dfSource = v.sources.includes("durtyfree-vi") ? "durtyfree-vi" : "gtavimap"
     const groups = [...new Set(spawns.map((p) => categoryById.get(p.category)?.name.replace(/ spawns$/, "")).filter((n): n is string => !!n))].sort()
     const chapters = spawns.map((p) => chapterMention(p.description) ?? chapterMention(p.hint)).filter((c) => !!c)
     const agChapter = (ag?.acquisition ?? []).map((x) => chapterMention(x.detail ?? undefined)).find((c) => !!c)
     const chapter = [...chapters, ...(agChapter ? [agChapter] : [])].sort((a, b) => a.chapter - b.chapter)[0]
-    const acquisition = (ag?.acquisition ?? []).map((x) => (x.detail && !PLACEHOLDER.test(x.detail) ? `${x.method}: ${x.detail}` : x.method))
+    const acquisition = acquisitionDetails(ag?.acquisition)
     const stats = ag?.stats ?? {}
+    const mappedSpawns = spawns.filter((place) => place.vehicle === v.id)
+    const mappedAcquisition: FactIn | undefined = mappedSpawns.length > 0
+      ? { value: ["Mapped spawn locations: see spawns-at relations."], status: "confirmed", source: "gtavimap", note: "A mapped spawn does not establish when the vehicle can be driven or kept." }
+      : undefined
+    const otherMake = fromAg(ag?.manufacturer)
+    const makeConflict = otherMake && typeof otherMake.value === "string" && v.make && orderedName(otherMake.value) !== orderedName(v.make)
+      ? [{ value: otherMake.value, status: otherMake.status, source: otherMake.source }]
+      : undefined
     const offeredBy = spawns.filter((p) => p.category.endsWith("-vehicles") && p.category !== "standout-vehicles" && p.category !== "unique-vehicle-spawns")
     put({
       type: "vehicle",
@@ -502,7 +562,7 @@ export const buildKnowledge = (input: KnowledgeInput): ReadonlyArray<Entity> => 
       name: v.name,
       summary: `${v.make ? `${v.make} ` : ""}${v.vehicleClass.toLowerCase()} ${v.type}${groups.length > 0 ? `, in the ${groups.join(", ")} spawn group${groups.length === 1 ? "" : "s"}` : ""}; ${v.spawnCount} mapped spawn point${v.spawnCount === 1 ? "" : "s"}.`,
       facts: {
-        make: v.make ? { value: v.make, status: df, source: dfSource } : fromAg(ag?.manufacturer),
+        make: v.make ? { value: v.make, status: df, source: dfSource, ...(makeConflict ? { alternatives: makeConflict } : {}) } : otherMake,
         vehicleClass: { value: v.vehicleClass, status: df, source: dfSource },
         mapGroups: groups.length > 0 ? { value: groups, status: "confirmed", source: "gtavimap" } : undefined,
         type: { value: v.type, status: df, source: dfSource },
@@ -510,17 +570,19 @@ export const buildKnowledge = (input: KnowledgeInput): ReadonlyArray<Entity> => 
         swankness: v.swankness !== undefined ? { value: v.swankness, status: df, source: dfSource } : undefined,
         spawnCount: { value: v.spawnCount, status: "confirmed", source: "gtavimap" },
         storyDependent: spawns.length > 0 ? { value: spawns.some((p) => p.tags.includes("story-dependent")), status: "confirmed", source: "gtavimap" } : undefined,
-        topSpeed: fromAg(stats.top_speed_kmh),
-        speedRating: fromAg(stats.speed_rating, "GTABase rating, 0-10"),
-        accelerationRating: fromAg(stats.acceleration),
-        brakingRating: fromAg(stats.braking),
-        tractionRating: fromAg(stats.traction),
-        strengthRating: fromAg(stats.strength),
+        topSpeed: fromAg(typeof stats.top_speed_kmh === "number" && stats.top_speed_kmh > 0 ? stats.top_speed_kmh : undefined),
+        speedRating: fromAg(rating(stats.speed_rating), "GTABase rating, 0-10"),
+        accelerationRating: fromAg(rating(stats.acceleration)),
+        brakingRating: fromAg(rating(stats.braking)),
+        tractionRating: fromAg(rating(stats.traction)),
+        offRoadHandlingRating: fromAg(rating(stats.off_road_handling)),
+        strengthRating: fromAg(rating(stats.strength)),
         seats: fromAg(ag?.seats),
         price: fromAg(ag?.price),
         registerCost: fromAg(ag?.register_cost),
         sellValue: fromAg(ag?.sell_value),
-        howToObtain: fromAg(acquisition),
+        storable: fromAg(ag?.storable),
+        howToObtain: fromAg(acquisition) ?? mappedAcquisition,
         availableFromChapter: chapter ? { value: chapter.chapter, status: "community-reported", source: chapters.includes(chapter) ? "gtavimap" : "atlasgta", note: chapter.note } : undefined
       },
       relations: [
@@ -552,13 +614,11 @@ export const buildKnowledge = (input: KnowledgeInput): ReadonlyArray<Entity> => 
   }
 
   // Weapons -------------------------------------------------------------------------
-  const agWeapon = matcher(input.atlasGta.weapons)
+  const agWeapon = exactCatalogueMatches(input.atlasGta.weapons, input.weapons, orderedName)
   const gunStores = categoryById.get("gun-stores")
   for (const w of input.weapons) {
     const ag = agWeapon(w.name)
-    const status = ag ? agStatus(ag) : "community-reported"
     const purchase = (ag?.acquisition ?? []).find((x) => x.method === "purchase")
-    const price = purchase?.detail?.match(/\$\s?([\d,]+)/)?.[1]
     const ws: Exclude<Verification, "unknown"> = w.confidence === "confirmed" ? "confirmed" : "community-reported"
     put({
       type: "weapon",
@@ -570,12 +630,11 @@ export const buildKnowledge = (input: KnowledgeInput): ReadonlyArray<Entity> => 
         weaponClass: { value: w.weaponClass, status: ws, source: "gta6help" },
         slot: w.slot ? { value: w.slot, status: ws, source: "gta6help" } : undefined,
         unique: { value: w.unique, status: ws, source: "gta6help" },
-        price: price ? { value: Number(price.replace(/,/g, "")), status, source: "atlasgta", note: purchase!.detail! } : undefined,
-        howToObtain: ag?.acquisition && ag.acquisition.length > 0
-          ? { value: ag.acquisition.map((x) => (x.detail ? `${x.method}: ${x.detail}` : x.method)), status, source: "atlasgta" }
-          : undefined
+        price: fromAtlasGta(ag, count(ag?.price)),
+        howToObtain: fromAtlasGta(ag, acquisitionDetails(ag?.acquisition)),
+        ...weaponRatings(ag)
       },
-      relations: purchase && gunStores ? [categoryRel("sold-at", gunStores, "atlasgta")] : [],
+      relations: /\bAmmu-Nation\b/i.test(purchase?.detail ?? "") && gunStores ? [categoryRel("sold-at", gunStores, "atlasgta")] : [],
       verifiedAt: ag?.last_verified ? [ag.last_verified] : []
     })
   }

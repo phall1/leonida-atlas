@@ -13,7 +13,7 @@ The code in this repository is MIT (see `LICENSE`). The data is not all under on
 
 What that means in practice:
 
-- **Facts sourced from `atlasgta` are share-alike (CC BY-SA 4.0).** This covers mission order and chapters, garage prices and capacity, vehicle ratings and characters. If you redistribute those facts, or a database built from them, release it under CC BY-SA 4.0 too. Each fact's `source` field tells you which facts these are.
+- **Facts sourced from `atlasgta` are share-alike (CC BY-SA 4.0).** This includes mission order and chapters, garage prices and capacity, vehicle and weapon ratings, and characters. If you redistribute those facts, or a database built from them, release it under CC BY-SA 4.0 too. Each fact's `source` field and each `alternatives[].source` identify which claims have these terms.
 - **CC BY 4.0 sources** (`gtadb`, `gta6help`, `community`): attribution is required. Keep the credit line.
 - **No Rockstar Games artwork, icons or map imagery is included.** The basemap is vector shapes traced from community map tiles. GTA VI, Leonida and the in-game names are trademarks of Take-Two Interactive. This is a fan project, not affiliated with Rockstar Games or Take-Two Interactive.
 
