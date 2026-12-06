@@ -5,7 +5,7 @@ import { type Entity, type Fact, type Relation, FactValue } from "../../src/doma
 
 export const EvidenceFile = Schema.Array(Schema.Struct({
   ids: Schema.NonEmptyArray(Schema.String),
-  reference: Schema.String.check(Schema.isPattern(/^https:\/\/www\.powerpyx\.com\/gta-6-[a-z0-9-]+\/$/)),
+  reference: Schema.String.check(Schema.isPattern(/^https:\/\/(?:www\.powerpyx\.com|www\.gtabase\.com|gta6help\.com)\/[a-z0-9/-]+$/)),
   note: Schema.optionalKey(Schema.String),
   newEntity: Schema.optionalKey(Schema.Struct({ name: Schema.String, summary: Schema.String })),
   facts: Schema.Record(Schema.String, FactValue),
@@ -89,7 +89,9 @@ const linkChapter = (entities: Map<string, Entity>, id: string, row: Evidence, s
 /** Enrich only specifically reviewed record IDs; never infer eligibility from a map category. */
 export const applyReviewedFacts = (knowledge: ReadonlyArray<Entity>, evidence: typeof EvidenceFile.Type, source: Source): ReadonlyArray<Entity> => {
   const entities = new Map(knowledge.map((entity) => [entity.id, entity]))
+  const expectedOrigin = new URL(source.url).origin
   for (const row of evidence) {
+    if (new URL(row.reference).origin !== expectedOrigin) throw new Error(`Invalid citation for ${source.id}: ${row.reference}`)
     for (const id of row.ids) entities.set(id, applyRow(entities.get(id) ?? createEntity(id, row), row, source))
   }
   for (const row of evidence) {

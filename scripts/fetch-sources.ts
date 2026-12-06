@@ -10,7 +10,7 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Array as Arr, Console, Effect, FileSystem, Layer, Path, Schedule } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http"
-import { cacheDir } from "./sources.ts"
+import { cacheDir, hashDatabaseGangFile, hashDatabaseRevision, hashDatabaseVehicleFile } from "./sources.ts"
 import { PipelineError } from "./build/errors.ts"
 
 const refresh = process.argv.includes("--refresh")
@@ -20,6 +20,7 @@ const GTAVIMAP = "https://jeanropke.github.io/GTAVIMap"
 const DURTYFREE_VI = "https://raw.githubusercontent.com/DurtyFree/gta-vi-data-dumps/main"
 const GTA6HELP = "https://raw.githubusercontent.com/clientswebynite-blip/gta6-leonida-data/main/data"
 const ATLASGTA = "https://atlasgta.com/data"
+const HASH_DATABASE = `https://raw.githubusercontent.com/NotHGM/gta6-hash-database/${hashDatabaseRevision}/data`
 
 interface Target {
   readonly url: string
@@ -81,6 +82,8 @@ const gtavimapTargets = Effect.gen(function*() {
 })
 
 const staticTargets: ReadonlyArray<Target> = [
+  { url: `${HASH_DATABASE}/game/vehicles.tsv`, file: hashDatabaseVehicleFile },
+  { url: `${HASH_DATABASE}/save/gang_operations.tsv`, file: hashDatabaseGangFile },
   { url: `${GTADB_RAW}/map/data/6/landmarks.json`, file: "gtadb/landmarks.json" },
   ...["vehicles", "weapons", "animalTunings", "pickups", "vehicleColors"].map((name) => ({
     url: `${DURTYFREE_VI}/${name}.json`,

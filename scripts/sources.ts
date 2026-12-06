@@ -1,6 +1,9 @@
 import type { Source } from "../src/domain/Atlas.ts"
 
 export const cacheDir = new URL("../.cache/sources/", import.meta.url).pathname
+export const hashDatabaseRevision = "c6c5820a7d9e777734b8c57936fe49b9bf1fde1d"
+export const hashDatabaseVehicleFile = `nothgm/${hashDatabaseRevision}/vehicles.tsv`
+export const hashDatabaseGangFile = `nothgm/${hashDatabaseRevision}/gang_operations.tsv`
 
 /**
  * Every upstream this atlas draws on. To add one: register it here, fetch it in
@@ -63,6 +66,33 @@ export const sources = {
     license: "Reference facts only; PowerPyx prose, screenshots and datasets are not redistributed.",
     attribution: "Selected GTA VI gameplay facts cited to PowerPyx",
     description: "Post-release gameplay observations, manually checked and recorded with per-fact guide URLs.",
+    retrievedAt: "2026-12-06"
+  },
+  nothgm: {
+    id: "nothgm",
+    name: "NotHGM GTA 6 hash database",
+    url: `https://github.com/NotHGM/gta6-hash-database/tree/${hashDatabaseRevision}`,
+    license: "MIT for NotHGM's own work; only factual game identifiers, names and completion flags imported.",
+    attribution: "GTA 6 hash database, Copyright (c) 2026 NotHGM",
+    description: "Released-game model names and make labels, and completion flags from checked story saves.",
+    retrievedAt: "2026-12-06"
+  },
+  "gtabase-vi": {
+    id: "gtabase-vi",
+    name: "GTABase GTA VI guides",
+    url: "https://www.gtabase.com/grand-theft-auto-vi/",
+    license: "Reference facts only; no GTABase prose, imagery or datasets are redistributed.",
+    attribution: "Selected in-game vehicle ratings and property values cited to GTABase",
+    description: "Reviewed individual rating, price and progression claims, with links to the relevant pages.",
+    retrievedAt: "2026-12-06"
+  },
+  "gta6help-guides": {
+    id: "gta6help-guides",
+    name: "GTA6Help gameplay guides",
+    url: "https://gta6help.com/guides/",
+    license: "Reference facts only; the CC BY 4.0 map-data grant does not cover the guides.",
+    attribution: "Selected gameplay facts cited to GTA6Help guides",
+    description: "Reviewed individual acquisition claims reported by GTA6Help.",
     retrievedAt: "2026-12-06"
   },
   community: {

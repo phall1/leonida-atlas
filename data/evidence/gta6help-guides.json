@@ -1,0 +1,8 @@
+[
+  {
+    "ids": ["vehicle:thrax"],
+    "reference": "https://gta6help.com/vehicles/thrax/",
+    "note": "GTA6Help reports this registration fee for Andrew Node's Thrax, after the No Flusher path. The GTABase story-mode listing is a separately described amount.",
+    "facts": {"registerCost": 70000}
+  }
+]

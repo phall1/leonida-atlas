@@ -28,11 +28,12 @@ import {
   vehicleClassName,
   vehicleGroupName
 } from "./build/taxonomy.ts"
-import { cacheDir, sources } from "./sources.ts"
+import { cacheDir, hashDatabaseGangFile, hashDatabaseVehicleFile, sources } from "./sources.ts"
 import { PipelineError } from "./build/errors.ts"
 import { CuratedFile } from "../src/domain/Curated.ts"
 import { type AtlasGta, type RobberyProfile, buildKnowledge, chapterMention, parseRobberyProfiles } from "./build/knowledge.ts"
 import { applyReviewedFacts, EvidenceFile } from "./build/reviewed-facts.ts"
+import { parseGangCompletion, parseModelLabels } from "./build/hash-database.ts"
 
 const root = new URL("../", import.meta.url).pathname
 
@@ -447,12 +448,18 @@ const program = Effect.gen(function*() {
     species: sortedSpecies,
     profiles,
     labels: en,
-    atlasGta
+    atlasGta,
+    modelLabels: parseModelLabels(yield* fs.readFileString(src(hashDatabaseVehicleFile))),
+    gangCompletion: parseGangCompletion(yield* fs.readFileString(src(hashDatabaseGangFile)))
   })
-  const reviewed = yield* Schema.decodeUnknownEffect(EvidenceFile)(yield* readJson<unknown>(path.join(root, "data", "evidence", "powerpyx.json"))).pipe(
-    Effect.mapError((e) => new PipelineError({ message: `data/evidence/powerpyx.json: ${e.message}` }))
-  )
-  const entities = applyReviewedFacts(knowledge, reviewed, sources["powerpyx-vi"])
+  let entities = knowledge
+  for (const id of ["powerpyx-vi", "gtabase-vi", "gta6help-guides"] as const) {
+    const file = `data/evidence/${id}.json`
+    const reviewed = yield* Schema.decodeUnknownEffect(EvidenceFile)(yield* readJson<unknown>(path.join(root, file))).pipe(
+      Effect.mapError((e) => new PipelineError({ message: `${file}: ${e.message}` }))
+    )
+    entities = applyReviewedFacts(entities, reviewed, sources[id])
+  }
   const atlas = {
     version: "1",
     builtAt: new Date().toISOString(),

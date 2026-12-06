@@ -40,6 +40,8 @@ export const TYPES: ReadonlyArray<TypeSpec> = [
     description: "Every vehicle model in the game files, with its class, the GTAVIMap spawn groups it appears in, published ratings and how to get it.",
     attributes: [
       a("make", "Make", "Manufacturer."),
+      a("displayName", "Game display name", "English vehicle name read from the released game's labels, joined by model hash."),
+      a("displayMake", "Game display make", "Vehicle make from the released game's labels, joined by model hash."),
       a("vehicleClass", "Game class", "Class from the game files (Super, Sports, Commercial...)."),
       a("mapGroups", "Map groups", "GTAVIMap spawn groups the model appears in, e.g. Hyper or Truck."),
       a("type", "Type", "car, bike, boat, heli, plane..."),
@@ -52,12 +54,15 @@ export const TYPES: ReadonlyArray<TypeSpec> = [
       a("accelerationRating", "Acceleration rating", "GTABase 0-10 acceleration rating.", "/10"),
       a("brakingRating", "Braking rating", "GTABase 0-10 braking rating.", "/10"),
       a("tractionRating", "Traction rating", "GTABase 0-10 traction rating.", "/10"),
+      a("asphaltHandlingRating", "Asphalt handling rating", "Published 0-10 handling rating for asphalt.", "/10"),
       a("offRoadHandlingRating", "Off-road handling rating", "Published off-road handling rating.", "/10"),
       a("strengthRating", "Strength rating", "GTABase 0-10 strength rating.", "/10"),
       a("seats", "Seats", "Number of seats."),
       a("cargoCapacity", "Cargo capacity", "How much a vehicle can carry (loot, goods)."),
       a("storable", "Storable", "Whether a source explicitly says it can be stored in a garage."),
+      a("registrable", "Registrable", "Whether a source explicitly says the model can be registered; registration can have story gates."),
       a("price", "Purchase price", "Price to buy it in story mode.", "$"),
+      a("listedStoryPrice", "Listed story-mode price", "Published story-mode price when the source does not specify the transaction.", "$"),
       a("registerCost", "Registration cost", "Cost to register it to a garage.", "$"),
       a("sellValue", "Sell value", "What a dealer pays for it.", "$"),
       a("howToObtain", "How to obtain", "Sourced acquisition methods and locations; a spawn does not guarantee ownership."),
@@ -136,6 +141,7 @@ export const TYPES: ReadonlyArray<TypeSpec> = [
       a("lootEquipment", "Loot equipment", "Gear needed to handle or sell loot from this robbery rather than to enter."),
       a("prerequisites", "Prerequisites", "Missions or conditions that unlock it."),
       a("crewSize", "Crew size", "People needed."),
+      a("countsForCompletion", "Counts for 100% completion", "Whether the underlying gang operation counts toward story completion."),
       chapterAttr
     ],
     relations: ["located-at", "has-valuable", "part-of"]
@@ -149,6 +155,7 @@ export const TYPES: ReadonlyArray<TypeSpec> = [
     attributes: [
       a("propertyType", "Type", "garage or safehouse."),
       a("price", "Price", "Purchase price.", "$"),
+      a("basePrice", "Price before discounts", "Reported purchase price before any player discounts.", "$"),
       a("vehicleCapacity", "Vehicle capacity", "Vehicles it can store."),
       a("income", "Income", "Passive income."),
       a("features", "Features", "Published features."),

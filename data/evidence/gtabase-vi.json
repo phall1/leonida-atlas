@@ -1,0 +1,83 @@
+[
+  {
+    "ids": ["vehicle:thrax"],
+    "reference": "https://www.gtabase.com/vehicles/gta-6/thrax",
+    "facts": {
+      "speedRating": 8.7, "accelerationRating": 8.6, "asphaltHandlingRating": 7.5, "offRoadHandlingRating": 3.8, "strengthRating": 3,
+      "seats": 2, "registrable": true, "listedStoryPrice": 100000, "sellValue": 23375
+    }
+  },
+  {
+    "ids": ["vehicle:emerus"],
+    "reference": "https://www.gtabase.com/vehicles/gta-6/emerus",
+    "facts": {
+      "speedRating": 8.3, "accelerationRating": 8.3, "asphaltHandlingRating": 8.4, "offRoadHandlingRating": 3.4, "strengthRating": 3,
+      "registrable": true, "listedStoryPrice": 59900, "sellValue": 21890
+    }
+  },
+  {
+    "ids": ["vehicle:italirsx"],
+    "reference": "https://www.gtabase.com/vehicles/gta-6/itali-rsx",
+    "facts": {
+      "speedRating": 7.5, "accelerationRating": 8.1, "asphaltHandlingRating": 7.0, "offRoadHandlingRating": 3.8, "strengthRating": 3,
+      "registrable": true, "listedStoryPrice": 40650, "sellValue": 18260
+    }
+  },
+  {
+    "ids": ["mission:mansion-thrax", "mission:delivery-day"],
+    "reference": "https://www.gtabase.com/vehicles/gta-6/thrax",
+    "note": "The vehicle entry labels the appearances Chapter 3; the mission-specific PowerPyx walkthroughs place them in Chapter 4.",
+    "facts": {"chapter": 3}
+  },
+  {
+    "ids": ["property:mitchell-auto-center"],
+    "reference": "https://www.gtabase.com/gta-6/properties/",
+    "facts": {"basePrice": 5000}
+  },
+  {
+    "ids": ["property:persistence-road-garage"],
+    "reference": "https://www.gtabase.com/gta-6/properties/",
+    "facts": {"basePrice": 9500}
+  },
+  {
+    "ids": ["property:7th-avenue-garage"],
+    "reference": "https://www.gtabase.com/gta-6/properties/",
+    "facts": {"basePrice": 15000}
+  },
+  {
+    "ids": ["property:wyatt-motors"],
+    "reference": "https://www.gtabase.com/gta-6/properties/",
+    "facts": {"basePrice": 27000}
+  },
+  {
+    "ids": ["property:vela-rota-driver-garage"],
+    "reference": "https://www.gtabase.com/gta-6/properties/",
+    "facts": {"basePrice": 30000}
+  },
+  {
+    "ids": ["property:bonita-court-garage"],
+    "reference": "https://www.gtabase.com/gta-6/properties/",
+    "facts": {"basePrice": 42500}
+  },
+  {
+    "ids": ["property:atlantic-court-garage"],
+    "reference": "https://www.gtabase.com/gta-6/properties/",
+    "facts": {"basePrice": 50000}
+  },
+  {
+    "ids": ["property:bayside-safehouse"],
+    "reference": "https://www.gtabase.com/gta-6/properties/",
+    "facts": {"availableFromChapter": 3, "unlockRequirement": "Move to Vice City during Welcome to Vice City."},
+    "links": [{"rel": "requires-mission", "target": "mission:welcome-to-vice-city"}]
+  },
+  {
+    "ids": ["property:gta-plus-crosstown-garage"],
+    "reference": "https://www.gtabase.com/gta-6/properties/",
+    "facts": {"availableFromChapter": 3, "unlockRequirement": "Reach Chapter 3 with an active GTA+ subscription."}
+  },
+  {
+    "ids": ["property:leonida-keys-safehouse"],
+    "reference": "https://www.gtabase.com/gta-6/properties/",
+    "facts": {"availableFromChapter": 1, "unlockRequirement": "Available from the beginning of the story."}
+  }
+]

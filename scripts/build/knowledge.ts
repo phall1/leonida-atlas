@@ -7,6 +7,7 @@
 import type { Category, Place, Region, Source, Species, Vehicle, Weapon } from "../../src/domain/Atlas.ts"
 import { entityUrl, placeUrl, SITE, typeSpec } from "../../src/domain/Catalogue.ts"
 import type { Entity, EntityType, Fact, FactValue, Relation, Verification } from "../../src/domain/Knowledge.ts"
+import type { parseGangCompletion, parseModelLabels } from "./hash-database.ts"
 import { slug } from "./taxonomy.ts"
 
 // ---------------------------------------------------------------- inputs
@@ -144,6 +145,8 @@ export interface KnowledgeInput {
   readonly profiles: ReadonlyMap<string, RobberyProfile>
   readonly labels: Readonly<Record<string, string>>
   readonly atlasGta: AtlasGta
+  readonly modelLabels: ReturnType<typeof parseModelLabels>
+  readonly gangCompletion: ReturnType<typeof parseGangCompletion>
 }
 
 // ---------------------------------------------------------------- helpers
@@ -240,6 +243,8 @@ const fromAtlasGta = (row: AgRow | undefined, value: FactValue | undefined, note
 
 const rating = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 10 ? value : undefined
 const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined
+const fromGameLabels = (value: FactValue | undefined, note: string): FactIn | undefined =>
+  usable(value) ? { value, source: "nothgm", status: "confirmed", note } : undefined
 
 const weaponRatings = (row: AtlasGta["weapons"][number] | undefined) => {
   const stats = row?.stats
@@ -465,6 +470,8 @@ export const buildKnowledge = (input: KnowledgeInput): ReadonlyArray<Entity> => 
     }
     const code = place.attributes.code ?? place.attributes.doorCode
     const payout = profile?.totalPayout
+    const ownerHash = /^native_(?:criminal|operation)_compound_([0-9a-f]{8})$/.exec(key)?.[1]
+    const completion = ownerHash ? input.gangCompletion.get(ownerHash) : undefined
     put({
       type: "robbery",
       key,
@@ -482,6 +489,7 @@ export const buildKnowledge = (input: KnowledgeInput): ReadonlyArray<Entity> => 
         depositBoxes: reported(profile?.depositBoxes),
         valuables: reported(valuables.length > 0 ? valuables : undefined),
         code: code !== undefined ? { value: String(code), status: placeStatus(place), source: src } : undefined,
+        countsForCompletion: fromGameLabels(completion?.counts, `Matched story-save owner ${ownerHash ?? ""} (${completion?.name ?? ""}).`),
         availableFromChapter: chapter ? { value: chapter.chapter, status: "community-reported", source: src, note: chapter.note } : undefined
       },
       relations: [
@@ -555,6 +563,9 @@ export const buildKnowledge = (input: KnowledgeInput): ReadonlyArray<Entity> => 
     const makeConflict = otherMake && typeof otherMake.value === "string" && v.make && orderedName(otherMake.value) !== orderedName(v.make)
       ? [{ value: otherMake.value, status: otherMake.status, source: otherMake.source }]
       : undefined
+    const labelEntry = input.modelLabels.get(v.hash.toLowerCase().replace(/^0x/, ""))
+    const gameLabel = labelEntry?.model.toLowerCase() === v.model.toLowerCase() ? labelEntry : undefined
+    const modelNote = `Matched release model ${v.model} (${v.hash}).`
     const offeredBy = spawns.filter((p) => p.category.endsWith("-vehicles") && p.category !== "standout-vehicles" && p.category !== "unique-vehicle-spawns")
     put({
       type: "vehicle",
@@ -563,6 +574,8 @@ export const buildKnowledge = (input: KnowledgeInput): ReadonlyArray<Entity> => 
       summary: `${v.make ? `${v.make} ` : ""}${v.vehicleClass.toLowerCase()} ${v.type}${groups.length > 0 ? `, in the ${groups.join(", ")} spawn group${groups.length === 1 ? "" : "s"}` : ""}; ${v.spawnCount} mapped spawn point${v.spawnCount === 1 ? "" : "s"}.`,
       facts: {
         make: v.make ? { value: v.make, status: df, source: dfSource, ...(makeConflict ? { alternatives: makeConflict } : {}) } : otherMake,
+        displayName: fromGameLabels(gameLabel?.name, modelNote),
+        displayMake: fromGameLabels(gameLabel?.make, modelNote),
         vehicleClass: { value: v.vehicleClass, status: df, source: dfSource },
         mapGroups: groups.length > 0 ? { value: groups, status: "confirmed", source: "gtavimap" } : undefined,
         type: { value: v.type, status: df, source: dfSource },

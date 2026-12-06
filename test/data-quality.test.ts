@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test"
 import type { AtlasData } from "../src/domain/Atlas.ts"
 import { typeSpec } from "../src/domain/Catalogue.ts"
+import { parseGangCompletion, parseModelLabels } from "../scripts/build/hash-database.ts"
+import { coverageMarkdown } from "../scripts/coverage.ts"
 
 const atlas = await Bun.file(new URL("../data/atlas.json", import.meta.url)).json() as AtlasData
 const entities = new Map(atlas.entities.map((entity) => [entity.id, entity]))
@@ -20,6 +22,11 @@ test("every record exposes each catalogue field once, with values and licensed s
           ? claim.value === null && claim.source === undefined && claims.length === 1
           : claim.value !== null && claim.source && sources.has(claim.source) && entity.sources.includes(claim.source)
         if (!valid) errors.push(`${entity.id}.${entry.key}: invalid value or source`)
+      }
+      for (const support of entry.corroboratedBy ?? []) {
+        if (entry.status === "unknown" || support.source === entry.source || !sources.has(support.source) || !entity.sources.includes(support.source)) {
+          errors.push(`${entity.id}.${entry.key}: invalid corroboration`)
+        }
       }
     }
   }
@@ -68,4 +75,31 @@ test("garage and equipment gates point to named prerequisite missions", () => {
   expect(entities.get("chapter:2")?.relations).toContainEqual(expect.objectContaining({
     rel: "unlocks", target: "property:mitchell-auto-center"
   }))
+})
+
+test("NotHGM facts use exact hashes, reject duplicate hashes, and distinguish false from missing", () => {
+  expect(fact("vehicle:thrax", "displayName")).toMatchObject({ value: "Thrax", source: "nothgm", status: "confirmed" })
+  expect(fact("vehicle:thrax", "displayMake")).toMatchObject({ value: "Truffade", source: "nothgm", status: "confirmed" })
+  expect(fact("robbery:native_criminal_compound_7fc09fac", "countsForCompletion")).toMatchObject({ value: true, source: "nothgm" })
+  const header = "model_hash\tmodel\tdisplay_name\tmake"
+  const row = "12345678\ttest\tTest\tExample"
+  expect(() => parseModelLabels([header, row, row].join("\n"))).toThrow(/duplicate/)
+  const gangHeader = "owner_hash\towner\tgang\tkind\tmap_name\tcounts_for_100\twhy_not\thint"
+  expect(parseGangCompletion(`${gangHeader}\n12345678\towner\tcrew\tcompound\tExample\tno\t\t`).get("12345678")?.counts).toBe(false)
+})
+
+test("pressure-tested fields separate ratings, money scopes and disputed mission chapters", () => {
+  expect(fact("vehicle:thrax", "speedRating")).toMatchObject({ value: 8.7, source: "gtabase-vi" })
+  expect(fact("vehicle:thrax", "topSpeed")).toMatchObject({ value: null, status: "unknown" })
+  expect(fact("vehicle:thrax", "registerCost")).toMatchObject({ value: 70000, source: "gta6help-guides" })
+  expect(fact("vehicle:thrax", "price")).toMatchObject({ value: null, status: "unknown" })
+  expect(fact("property:mitchell-auto-center", "basePrice")).toMatchObject({ value: 5000, source: "gtabase-vi" })
+  expect(fact("mission:mansion-thrax", "chapter")).toMatchObject({
+    value: 4, source: "powerpyx-vi", alternatives: [{ value: 3, source: "gtabase-vi" }]
+  })
+  expect(entities.get("chapter:3")?.relations.some((link) => link.target === "mission:mansion-thrax")).toBe(false)
+})
+
+test("the published coverage dashboard matches the checked-in snapshot", async () => {
+  expect(await Bun.file(new URL("../docs/data-coverage.md", import.meta.url)).text()).toBe(coverageMarkdown(atlas))
 })

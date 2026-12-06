@@ -247,7 +247,7 @@
     "ids": ["robbery:native_big_bank_4e0ef11d", "robbery:native_shop_region_f881c000_1484222391", "robbery:native_shop_region_f881c000_2419885052", "robbery:native_shop_region_f8821000_964542593", "robbery:native_shop_region_f8867000_1389742617", "robbery:native_shop_region_f8867000_3181814133", "robbery:native_shop_region_f886d000_3089200151", "robbery:native_shop_region_f8877000_3833125770"],
     "reference": "https://www.powerpyx.com/gta-6-all-bank-jobs-locations-bank-vaults/",
     "note": "This gate applies to free-roam vault jobs, not the Chapter 3 story heist or visibility of map markers.",
-    "facts": {"availableFromChapter": 4, "prerequisites": ["Finish That's Where the Money Is…."], "lootEquipment": ["Dye Pack Jammer for marked bills"]},
+    "facts": {"availableFromChapter": 4, "prerequisites": ["Complete the optional mission That's Where the Money Is…"], "lootEquipment": ["Dye Pack Jammer for marked bills"]},
     "links": [{"rel": "requires-mission", "target": "mission:thats-where-the-money-is"}, {"rel": "loot-equipment", "target": "equipment:dye-pack-jammer"}]
   },
   {
