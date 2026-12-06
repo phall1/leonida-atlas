@@ -44,6 +44,23 @@ nav{font-size:.9rem;color:#8ba0ad}nav a{margin-right:.8rem}.muted{color:#8ba0ad}
 
 export const NAV = "[Map](/) · [Data types](/types) · [Vehicles](/vehicles) · [Robberies](/robberies) · [Missions](/missions) · [Properties](/properties) · [API](/api/docs) · [llms.txt](/llms.txt) · [MCP](/.well-known/mcp/server-card.json)"
 
+const SEARCH_INSTRUCTIONS = "Use this search API to find relevant GTA VI records and places across this site with keywords, instead of crawling individual pages. Results are returned in Markdown."
+const SEARCH_ENDPOINT = "https://gta.phall.io/.well-known/search?q={query}"
+const AGENT_META = [
+  `<meta name="agent:instructions" content="${SEARCH_INSTRUCTIONS}">`,
+  `<meta name="agent:endpoint" content="${SEARCH_ENDPOINT}">`,
+  `<meta name="agent:method" content="GET">`,
+  `<meta name="agent:documentation" content="https://gta.phall.io/llms.txt">`
+].join("\n")
+const FRONT_MATTER = `---
+agent:
+  instructions: "${SEARCH_INSTRUCTIONS}"
+  endpoint: "${SEARCH_ENDPOINT}"
+  method: "GET"
+  documentation: "https://gta.phall.io/llms.txt"
+---
+`
+
 const FOOTER = "Leonida Atlas is a fan project, not affiliated with Rockstar Games or Take-Two Interactive. Every fact carries its source and licence: see [sources](/api/overview)."
 
 export const toHtml = (doc: Doc) => {
@@ -71,6 +88,7 @@ export const toHtml = (doc: Doc) => {
 ${alternates.join("\n")}
 <link rel="service-desc" type="application/openapi+json" href="/openapi.json">
 <link rel="ai-catalog" href="/.well-known/ai-catalog.json">
+${AGENT_META}
 <style>${STYLE}</style>
 ${doc.jsonLd ? `<script type="application/ld+json">${JSON.stringify(doc.jsonLd).replace(/</g, "\\u003c")}</script>` : ""}
 </head>
@@ -86,7 +104,7 @@ ${body.join("\n")}
 }
 
 export const toMarkdown = (doc: Doc) => {
-  const lines = [`# ${doc.title}`, "", `> ${doc.description}`, "", `Canonical: ${doc.canonical}`, ""]
+  const lines = [FRONT_MATTER, `# ${doc.title}`, "", `> ${doc.description}`, "", `Canonical: ${doc.canonical}`, ""]
   for (const b of doc.blocks) {
     if ("h2" in b) lines.push(`## ${b.h2}`, "")
     else if ("h3" in b) lines.push(`### ${b.h3}`, "")

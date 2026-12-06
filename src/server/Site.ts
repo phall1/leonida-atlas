@@ -158,6 +158,26 @@ const a2a = Effect.fn("a2a")(function*(atlas: AtlasApi, request: HttpServerReque
   return reply({ result: body.method === "SendMessage" ? { message } : message })
 })
 
+/** Site-wide search for agents (`/.well-known/search?q=`), as Markdown. */
+const searchForAgents = Effect.fn("searchForAgents")(function*(atlas: AtlasApi, request: HttpServerRequest.HttpServerRequest) {
+  const q = (new URL(request.url, SITE).searchParams.get("q") ?? "").trim()
+  if (!q) {
+    return HttpServerResponse.text(JSON.stringify({ _tag: "BadRequest", hint: "Pass ?q=<words>, e.g. /.well-known/search?q=hypercar" }), { status: 400, contentType: "application/json" })
+  }
+  const [entities, places] = yield* Effect.all([atlas.entities({ q, limit: 15 }), atlas.search({ q, limit: 10 })])
+  const lines = [
+    `# Search results for: "${q.replace(/"/g, "'")}"`,
+    "",
+    `${entities.total} records and ${places.total} places match. Each result links its canonical page; add \`.md\` for Markdown or use /api/entities?q= for JSON with every fact's status and source.`,
+    "",
+    ...(entities.items.length > 0 ? ["## Records", "", ...entities.items.map((e) => `- [${e.name}](${e.url}) (${e.type}, ${e.verification}): ${e.summary}`), ""] : []),
+    ...(places.hits.length > 0 ? ["## Places", "", ...places.hits.map((h) => `- [${h.place.name}](${placeUrl(h.place.id)}) (${h.categoryName}, ${h.place.area.join(", ") || "Leonida"})`), ""] : []),
+    ...(entities.items.length === 0 && places.hits.length === 0 ? ["Nothing matches. Try fewer or different words, or see /llms.txt.", ""] : [])
+  ]
+  const body = lines.join("\n")
+  return text(body, "text/markdown; charset=utf-8", { "accept-query": "q", "x-markdown-tokens": String(tokenEstimate(body)), "access-control-allow-origin": "*" })
+})
+
 const handlePage = Effect.fn("handlePage")(function*(atlas: AtlasApi, request: HttpServerRequest.HttpServerRequest) {
   const url = new URL(request.url, SITE)
   const rawPath = decodeURIComponent(url.pathname)
@@ -228,6 +248,7 @@ export const Site = HttpRouter.use((router) =>
     yield* router.add("GET", "/.well-known/ai-catalog.json", Effect.sync(() => json(aiCatalog())))
     yield* router.add("GET", "/.well-known/agent-skills/index.json", Effect.promise(agentSkills).pipe(Effect.map((s) => json(s))))
     yield* router.add("GET", "/.well-known/agent-skills/leonida-atlas/SKILL.md", Effect.succeed(text(SKILL_MD, "text/markdown; charset=utf-8")))
+    yield* router.add("GET", "/.well-known/search", (request) => searchForAgents(atlas, request).pipe(Effect.orElseSucceed(() => unavailable)))
     yield* router.add("POST", "/a2a", (request) => a2a(atlas, request).pipe(Effect.orElseSucceed(() => unavailable)))
     yield* router.add("GET", "/a2a", Effect.sync(() => json(agentCard())))
     yield* router.add("GET", "/*", (request) => handlePage(atlas, request).pipe(Effect.orElseSucceed(() => unavailable)))

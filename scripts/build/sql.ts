@@ -1,5 +1,6 @@
 import { STATEMENT_SEPARATOR } from "../../src/atlas/Store.ts"
 import type { AtlasData } from "../../src/domain/Atlas.ts"
+import type { Entity } from "../../src/domain/Knowledge.ts"
 
 export { STATEMENT_SEPARATOR }
 
@@ -8,6 +9,26 @@ const q = (value: string | number | null | undefined): string => {
   if (typeof value === "number") return Number.isFinite(value) ? String(value) : "NULL"
   return `'${value.replace(/'/g, "''")}'`
 }
+
+/** Words people use for a record beyond what its facts say: "hypercar", "heist", "lorry". */
+const synonyms = (e: Entity): ReadonlyArray<string> => {
+  const fact = (key: string) => e.facts.find((f) => f.key === key)?.value
+  const groups = fact("mapGroups")
+  const words: Array<string> = [e.type]
+  if (Array.isArray(groups) && groups.includes("Hyper")) words.push("hypercar", "hyper car", "supercar", "fastest", "exotic")
+  if (fact("vehicleClass") === "Super") words.push("supercar", "super car", "exotic", "sports car")
+  if (Array.isArray(groups) && groups.includes("Truck")) words.push("truck", "lorry", "hauler", "cargo")
+  if (fact("vehicleClass") === "Commercial" || fact("vehicleClass") === "Industrial") words.push("truck", "cargo")
+  if (e.type === "robbery") words.push("heist", "rob", "robbery", "score", "target", "loot")
+  if (e.type === "property") words.push("garage", "storage", "safehouse", "real estate", "buy")
+  if (e.type === "mission") words.push("mission", "story", `chapter ${String(fact("chapter") ?? "")}`)
+  if (e.type === "reward") words.push("valuable", "loot", "reward")
+  if (e.type === "weapon") words.push("gun", "weapon", "equipment", "gear")
+  return words
+}
+
+const entitySearchText = (e: Entity) =>
+  [e.name, e.summary, ...(e.area ?? []), ...e.facts.filter((f) => f.value !== null).map((f) => String(f.value)), ...synonyms(e)].join(" ").toLowerCase()
 
 /** Durable Object SQLite rejects statements over 100 KB, so rows are batched by size as well as count. */
 const MAX_STATEMENT = 90_000
@@ -105,7 +126,7 @@ export const atlasToSql = (atlas: AtlasData, schema: string, version: string): s
         e.type,
         e.name,
         e.chapter,
-        [e.name, e.summary, ...(e.area ?? []), ...e.facts.filter((f) => f.value !== null).map((f) => String(f.value))].join(" ").toLowerCase(),
+        entitySearchText(e),
         JSON.stringify(e)
       ])
     ),

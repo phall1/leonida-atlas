@@ -104,20 +104,26 @@ export const makeEntityOps = Effect.fn("makeEntityOps")(function*(lookup: Effect
   const query = Effect.fn("Atlas.entities")(function*(params: EntityQuery) {
     const tokens = params.q ? queryTokens(params.q).map(stem).filter((t) => t.length > 1) : []
     const chapter = params.completedMission ? (yield* missionChapter(params.completedMission)) ?? params.chapter : params.chapter
-    const rows = yield* sql<{ json: string }>`
-      SELECT json FROM entities WHERE 1 = 1
+    const select = (combine: "and" | "or") => sql<{ json: string; search: string }>`
+      SELECT json, search FROM entities WHERE 1 = 1
       ${params.type ? sql`AND type = ${params.type}` : sql``}
       ${chapter !== undefined ? (params.strictChapter ? sql`AND chapter IS NOT NULL AND chapter <= ${chapter}` : sql`AND (chapter IS NULL OR chapter <= ${chapter})`) : sql``}
-      ${tokens.length > 0 ? sql`AND ${sql.and(tokens.map((t) => sql`search LIKE ${`%${t}%`}`))}` : sql``}
+      ${tokens.length > 0 ? sql`AND ${sql[combine](tokens.map((t) => sql`search LIKE ${`%${t}%`}`))}` : sql``}
       ORDER BY type, name`
+    // Every word first; if nothing has them all, any word, best matches first.
+    let rows = yield* select("and")
+    if (rows.length === 0 && tokens.length > 1) {
+      const hits = (search: string) => tokens.filter((t) => search.includes(t)).length
+      rows = [...(yield* select("or"))].sort((a, b) => hits(b.search) - hits(a.search))
+    }
     const where = params.where?.includes("=") ? { key: params.where.slice(0, params.where.indexOf("=")).trim(), value: params.where.slice(params.where.indexOf("=") + 1).trim() } : undefined
     let list = parse(rows)
     if (params.status) list = list.filter((e) => e.facts.some((f) => f.status === params.status) || e.relations.some((r) => r.status === params.status))
     if (params.has) list = list.filter((e) => isKnown(factOf(e, params.has!)))
     if (where) list = list.filter((e) => matchesWhere(e, where))
     if (tokens.length > 0 && !params.sort) {
-      // Name matches before matches deeper in the record.
-      const inName = (e: Entity) => tokens.every((t) => e.name.toLowerCase().includes(t)) ? 0 : 1
+      // Name matches before matches deeper in the record (stable, so OR ranking survives).
+      const inName = (e: Entity) => tokens.some((t) => e.name.toLowerCase().includes(t)) ? 0 : 1
       list = [...list].sort((a, b) => inName(a) - inName(b))
     }
     const coverageKeys = [...new Set([params.sort, params.has, where?.key, chapter !== undefined ? "availableFromChapter" : undefined].filter((k): k is string => !!k))]
