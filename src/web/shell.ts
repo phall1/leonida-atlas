@@ -55,16 +55,17 @@ export const shellCss = () => {
     `#shell{position:fixed;inset:0;z-index:1;pointer-events:none;background:${SHELL_COLORS.water}}`,
     `#shell svg{position:absolute;${box(FIT_PADDING.phone)};width:calc(100% - ${FIT_PADDING.phone.left + FIT_PADDING.phone.right}px);height:calc(100% - ${FIT_PADDING.phone.top + FIT_PADDING.phone.bottom}px)}`,
     `@media (min-width:${DESKTOP_MIN_WIDTH}px){#shell svg{${box(FIT_PADDING.desktop)};width:calc(100% - ${FIT_PADDING.desktop.left + FIT_PADDING.desktop.right}px);height:calc(100% - ${FIT_PADDING.desktop.top + FIT_PADDING.desktop.bottom}px)}}`,
-    // The panel, drawn where the app's panel will be, so nothing moves when it arrives.
-    `.sp{position:absolute;left:0;right:0;bottom:0;height:118px;box-sizing:border-box;padding:23px 12px 0;background:rgba(10,18,25,.97);border-top:1px solid rgba(255,255,255,.1);border-radius:16px 16px 0 0;font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}`,
+    // The panel, drawn where the app's panel will be (the sheet at peek, or the side panel), so nothing moves when it arrives.
+    `.sp{position:absolute;left:0;right:0;bottom:0;height:calc(136px + env(safe-area-inset-bottom));box-sizing:border-box;padding:28px 12px 0;background:linear-gradient(180deg,#142230 0,#0c161e 150px);box-shadow:inset 0 1px 0 rgba(255,255,255,.09),0 -18px 48px rgba(0,0,0,.55);border-radius:22px 22px 0 0;font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}`,
+    `.sp:before{content:"";position:absolute;left:50%;top:9px;width:38px;height:5px;margin-left:-19px;border-radius:3px;background:rgba(255,255,255,.26)}`,
     `.sp-h{display:none}`,
-    `.sp-r{display:flex;gap:8px}.sp-b{flex:none;width:44px;box-sizing:border-box;border:1px solid rgba(255,255,255,.1);border-radius:12px;background:rgba(255,255,255,.04)}`,
-    `.sp-i{flex:1;height:44px;box-sizing:border-box;display:flex;align-items:center;padding:0 14px;border:1px solid rgba(255,255,255,.1);border-radius:12px;background:rgba(0,0,0,.4);color:#64748b;font-size:15px}`,
-    `.sp-c{display:flex;gap:6px;margin-top:10px;overflow:hidden}`,
-    `.sp-c span{flex:none;padding:4px 12px;border:1px solid rgba(255,255,255,.1);border-radius:999px;color:#cbd5e1;font-size:12px;line-height:16px}`,
-    `@media (min-width:${DESKTOP_MIN_WIDTH}px){.sp{left:12px;top:12px;bottom:12px;width:400px;height:auto;padding:12px;border:1px solid rgba(255,255,255,.1);border-radius:16px}` +
-    `.sp-h{display:flex;align-items:center;gap:8px;height:20px;margin:0 4px 10px;color:#fff;font-size:13px;font-weight:700;letter-spacing:.2em;text-transform:uppercase}` +
-    `.sp-h i{width:8px;height:8px;transform:rotate(45deg);background:#ec4899}.sp-i{font-size:14px;height:42px}}`
+    `.sp-r{display:flex;gap:8px}.sp-b{flex:none;width:48px;box-sizing:border-box;border:1.5px solid rgba(255,255,255,.1);border-radius:14px;background:rgba(255,255,255,.04)}`,
+    `.sp-i{flex:1;height:48px;box-sizing:border-box;display:flex;align-items:center;padding:0 14px 0 44px;border:1.5px solid rgba(255,255,255,.1);border-radius:14px;background:rgba(0,0,0,.32);color:#6b7b88;font-size:16px}`,
+    `.sp-c{display:flex;gap:6px;margin-top:11px;overflow:hidden}`,
+    `.sp-c span{flex:none;display:flex;align-items:center;height:34px;box-sizing:border-box;padding:0 14px;border:1px solid rgba(255,255,255,.1);border-radius:999px;background:rgba(255,255,255,.045);color:#cfd8df;font-size:14px}`,
+    `@media (min-width:${DESKTOP_MIN_WIDTH}px){.sp{left:12px;top:12px;bottom:12px;width:400px;height:auto;padding:12px;border:1px solid rgba(255,255,255,.08);border-radius:20px}.sp:before{display:none}` +
+    `.sp-h{display:flex;align-items:center;gap:10px;height:20px;margin:0 4px 12px;color:#fff;font-size:13px;font-weight:700;letter-spacing:.2em;text-transform:uppercase}` +
+    `.sp-h i{width:9px;height:9px;transform:rotate(45deg);background:linear-gradient(135deg,#ff4fa3,#3ad6ff)}.sp-i{font-size:14px;height:44px}.sp-b{width:44px}}`
   ].join("")
 }
 
