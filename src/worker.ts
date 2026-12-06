@@ -91,7 +91,10 @@ export class AtlasStore extends DurableObject<Env> {
 
   override async fetch(request: Request) {
     await this.ready
-    return this.app.handler(request)
+    const response = await this.app.handler(request)
+    if (!request.headers.has(CACHE_BUILD)) return response
+    const build = await currentBuild(this.env)
+    return build ? withHeaders(response, { [CACHE_BUILD]: build }) : response
   }
 }
 
@@ -115,6 +118,7 @@ const CORS = {
   "access-control-expose-headers": "*",
   "access-control-max-age": "86400"
 }
+const CACHE_BUILD = "x-atlas-store-build"
 
 /** RFC 8288 links on the homepage so agents find the machine-readable side without parsing HTML. */
 const HOME_LINKS = [
@@ -150,19 +154,33 @@ const currentBuild = async (env: Env) => {
   return buildId
 }
 
+const fromDurableObject = async (request: Request, env: Env, build?: string) => {
+  if (build || request.headers.has(CACHE_BUILD)) {
+    const headers = new Headers(request.headers)
+    if (build) headers.set(CACHE_BUILD, build)
+    else headers.delete(CACHE_BUILD)
+    request = new Request(request, { headers })
+  }
+  const response = withHeaders(await env.ATLAS.getByName("atlas").fetch(request), CORS)
+  // During rollout, a previous Durable Object may still be serving requests.
+  // It must never populate the new deployment's cache.
+  if (build && response.headers.get(CACHE_BUILD) !== build) response.headers.set("cache-control", "no-store")
+  response.headers.delete(CACHE_BUILD)
+  return response
+}
+
 const fromStore = async (request: Request, env: Env, ctx: ExecutionContext, pathname: string) => {
   const type = snapshotType(pathname)
   if (type) {
     const snapshot = await fetchSnapshot(request, type, (req) => env.ASSETS.fetch(req))
     if (snapshot) return withHeaders(snapshot, CORS)
   }
-  const origin = async (req: Request) => withHeaders(await env.ATLAS.getByName("atlas").fetch(req), CORS)
-  if (!cacheable(request, pathname)) return origin(request)
+  if (!cacheable(request, pathname)) return fromDurableObject(request, env)
   const build = await currentBuild(env)
-  if (!build) return origin(request)
+  if (!build) return fromDurableObject(request, env)
   // The DOM lib in this tsconfig hides the Workers-only `caches.default`.
   const cache = (caches as unknown as { readonly default: Cache }).default
-  return edgeCached(request, build, cache, origin, (promise) => ctx.waitUntil(promise))
+  return edgeCached(request, build, cache, (req) => fromDurableObject(req, env, build), (promise) => ctx.waitUntil(promise))
 }
 
 export default {

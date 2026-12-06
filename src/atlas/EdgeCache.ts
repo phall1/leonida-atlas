@@ -38,6 +38,8 @@ const clientResponse = (request: Request, response: Response, state: "HIT" | "ST
     return value === "*" || value.replace(/^W\//, "") === etag?.replace(/^W\//, "")
   })
   if (etag && match) {
+    // Release the unused client branch without waiting on the Cache API's clone.
+    void response.body?.cancel().catch(() => {})
     headers.delete("content-length")
     headers.delete("content-encoding")
     return new Response(null, { status: 304, headers })
@@ -80,7 +82,7 @@ export const edgeCached = async (
     if (Date.now() < Number(hit.headers.get(FRESH_UNTIL))) return clientResponse(request, hit, "HIT")
     if (!refreshing.has(key.url) && refreshing.size < 16) {
       const refresh = fill()
-        .then((response) => response.headers.has(FRESH_UNTIL) ? put(response) : undefined)
+        .then((response) => response.headers.has(FRESH_UNTIL) ? put(response) : response.body?.cancel())
         .catch(() => {})
         .finally(() => refreshing.delete(key.url))
       refreshing.set(key.url, refresh)

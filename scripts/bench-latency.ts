@@ -6,6 +6,7 @@
  *   bun scripts/bench-latency.ts --target=http://localhost:8792
  *   bun scripts/bench-latency.ts --target=https://gta.phall.io --iterations=10 --concurrency=8
  *   bun scripts/bench-latency.ts --target=http://localhost:18832 --compare=http://localhost:18831
+ *   bun scripts/bench-latency.ts --target=http://localhost:18833 --suite=extended --iterations=100 --concurrency=16
  */
 import { isDeepStrictEqual } from "node:util"
 
@@ -53,6 +54,24 @@ const ENDPOINTS: ReadonlyArray<EndpointSpec> = [
   { name: "category page", path: "/categories/gun-stores" }
 ]
 
+const EXTENDED: ReadonlyArray<EndpointSpec> = [
+  ...ENDPOINTS,
+  { name: "chapter plan", path: "/api/plan?goal=chapter-plan&chapter=3&limit=10" },
+  { name: "road tour", path: `/api/plan/tour?${new URLSearchParams({
+    request: JSON.stringify({ from: { x: 1400, y: 2800 }, stopIds: ["gtavimap:mural_1010_01", "gtavimap:mural_1010_02"], roundTrip: true })
+  })}` },
+  { name: "API docs", path: "/api/docs" },
+  { name: "API OpenAPI", path: "/api/openapi.json" },
+  { name: "sitemaps/pages.xml", path: "/sitemaps/pages.xml" },
+  { name: "sitemaps/places-2.xml", path: "/sitemaps/places-2.xml" },
+  { name: "robots.txt", path: "/robots.txt" },
+  { name: "API catalog", path: "/.well-known/api-catalog" },
+  { name: "MCP card", path: "/.well-known/mcp/server-card.json" },
+  { name: "A2A card", path: "/.well-known/agent-card.json" },
+  { name: "agent skill", path: "/.well-known/agent-skills/leonida-atlas/SKILL.md" },
+  { name: "agent search", path: "/.well-known/search?q=hypercar" }
+]
+
 const percentile = (sorted: ReadonlyArray<number>, p: number): number => {
   return sorted[Math.ceil(sorted.length * p) - 1] ?? NaN
 }
@@ -95,13 +114,14 @@ const runSuite = async (
   label: string,
   baseUrl: string,
   iterations: number,
-  concurrency: number
+  concurrency: number,
+  endpoints: ReadonlyArray<EndpointSpec>
 ) => {
   console.log(`\n### ${label} (iterations=${iterations}, concurrency=${concurrency})\n`)
   const rows: Array<StatRow> = []
   let totalErrors = 0
 
-  for (const ep of ENDPOINTS) {
+  for (const ep of endpoints) {
     // First observed response; it may already be cached, especially on production.
     const first = await sample(baseUrl, ep)
     let errors = Number(first.status !== 200)
@@ -139,13 +159,13 @@ const runSuite = async (
   }
 
   // Concurrency burst test across all endpoints
-  const burstTotal = concurrency * ENDPOINTS.length
+  const burstTotal = concurrency * endpoints.length
   const burstTimes: Array<number> = []
   let burstErrors = 0
   const tBurstStart = performance.now()
   const workers = Array.from({ length: concurrency }, async (_, w) => {
-    for (let i = 0; i < ENDPOINTS.length; i++) {
-      const ep = ENDPOINTS[(i + w) % ENDPOINTS.length]!
+    for (let i = 0; i < endpoints.length; i++) {
+      const ep = endpoints[(i + w) % endpoints.length]!
       const result = await sample(baseUrl, ep)
       burstTimes.push(result.ms)
       if (result.status !== 200) burstErrors++
@@ -173,9 +193,9 @@ const arg = (key: string, fallback: string) => {
   return found ? found.slice(prefix.length) : fallback
 }
 
-const compareResponses = async (candidate: string, baseline: string) => {
+const compareResponses = async (candidate: string, baseline: string, endpoints: ReadonlyArray<EndpointSpec>) => {
   const probes = [
-    ...ENDPOINTS,
+    ...endpoints,
     { path: "/vehicles/thrax", headers: { accept: "text/markdown" } },
     { path: "/api/vehicles?vehicleClass=%25&minSwankness=0&limit=30" },
     { path: "/api/vehicles?vehicleClass=s_per&limit=30" },
@@ -209,6 +229,9 @@ if (import.meta.main) {
   const compare = arg("compare", "")
   const iterations = Number(arg("iterations", "10"))
   const concurrency = Number(arg("concurrency", "4"))
+  const suite = arg("suite", "baseline")
+  if (suite !== "baseline" && suite !== "extended") throw new Error("Suite must be baseline or extended")
+  const endpoints = suite === "extended" ? EXTENDED : ENDPOINTS
   for (const value of [iterations, concurrency]) {
     if (!Number.isSafeInteger(value) || value < 1) throw new Error("Iterations and concurrency must be positive integers")
   }
@@ -217,7 +240,7 @@ if (import.meta.main) {
   ]
   for (const url of targets) {
     const base = new URL(url).origin
-    if (compare) await compareResponses(base, new URL(compare).origin)
-    else await runSuite(base, base, iterations, concurrency)
+    if (compare) await compareResponses(base, new URL(compare).origin, endpoints)
+    else await runSuite(base, base, iterations, concurrency, endpoints)
   }
 }

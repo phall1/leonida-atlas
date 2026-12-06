@@ -4,6 +4,12 @@ const FIXED: ReadonlyMap<string, string> = new Map([
   ["/api/overview", "application/json"],
   ["/api/catalog", "application/json"],
   ["/api/types", "application/json"],
+  ["/api/regions", "application/json"],
+  ["/api/entities", "application/json"],
+  ["/api/vehicles", "application/json"],
+  ["/api/weapons", "application/json"],
+  ["/api/wildlife", "application/json"],
+  ["/api/docs", "text/html"],
   ["/api/openapi.json", "application/json"],
   ["/openapi.json", "application/json"],
   ["/llms.txt", "text/plain; charset=utf-8"],
@@ -19,7 +25,12 @@ export const snapshotPaths = (layers: ReadonlyArray<string>) => [
   ...layers.map(layerPath)
 ]
 
-export const snapshotAsset = (pathname: string) => `${SNAPSHOT_ROOT}${pathname}${pathname.startsWith("/api/") && !pathname.endsWith(".json") ? ".json" : ""}`
+export const snapshotAsset = (pathname: string) => {
+  // Use a non-HTML suffix so the asset service never redirects to a pretty URL.
+  if (pathname === "/api/docs") return `${SNAPSHOT_ROOT}${pathname}.txt`
+  if (pathname.startsWith("/api/") && !pathname.endsWith(".json")) return `${SNAPSHOT_ROOT}${pathname}.json`
+  return `${SNAPSHOT_ROOT}${pathname}`
+}
 
 export const placeSitemapPaths = (index: string) =>
   Array.from(index.matchAll(/<loc>https:\/\/[^/]+(\/sitemaps\/places-[1-9][0-9]*\.xml)<\/loc>/g), (match) => match[1]!)

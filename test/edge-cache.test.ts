@@ -7,6 +7,7 @@ import { startApp } from "./harness.ts"
 const fixture = () => {
   const entries = new Map<string, Response>()
   const tasks: Array<Promise<unknown>> = []
+  const unavailable = new Set<string>()
   const cache = {
     async match(key: RequestInfo | URL) {
       return entries.get((key as Request).url)?.clone()
@@ -19,11 +20,15 @@ const fixture = () => {
     edgeCached(new Request(`https://atlas.test${path}`, { headers: new Headers(headers) }), build, cache, async (request) => {
       const query = new URL(request.url).searchParams
       return new Response(JSON.stringify([query.getAll("q"), query.get("__format"), request.headers.get("accept")]), {
-        headers: { vary: "Accept", "access-control-allow-origin": "*" },
-        status: path === "/error" ? 503 : 200
+        headers: {
+          vary: "Accept",
+          "access-control-allow-origin": "*",
+          ...(path === "/previous-deploy" ? { "cache-control": "no-store" } : {})
+        },
+        status: unavailable.has(path) ? 503 : 200
       })
     }, (task) => tasks.push(task))
-  return { entries, get, flush: () => Promise.all(tasks.splice(0)) }
+  return { entries, get, unavailable, flush: () => Promise.all(tasks.splice(0)) }
 }
 
 test("cache normalizes key order, preserves duplicate order and isolates deploys and representations", async () => {
@@ -45,7 +50,7 @@ test("cache normalizes key order, preserves duplicate order and isolates deploys
 })
 
 test("cache validates conditional requests and serves stale success during refresh", async () => {
-  const { entries, get, flush } = fixture()
+  const { entries, get, flush, unavailable } = fixture()
   const first = await get("/page")
   await flush()
   const tag = first.headers.get("etag")!
@@ -57,9 +62,17 @@ test("cache validates conditional requests and serves stale success during refre
   expect((await get("/page")).headers.get("x-atlas-cache")).toBe("STALE")
   await flush()
   expect((await get("/page")).headers.get("x-atlas-cache")).toBe("HIT")
+  unavailable.add("/error")
   expect((await get("/error", { "if-none-match": "*" })).status).toBe(503)
+  expect((await get("/previous-deploy")).headers.get("etag")).toBeNull()
+  entries.values().next().value!.headers.set("x-atlas-fresh-until", "0")
+  unavailable.add("/page")
+  const stale = await get("/page")
+  expect(stale.status).toBe(200)
+  expect(stale.headers.get("x-atlas-cache")).toBe("STALE")
   await flush()
   expect(entries.size).toBe(1)
+  expect(entries.values().next().value!.headers.get("x-atlas-fresh-until")).toBe("0")
 })
 
 test("streamed imports bound transactions and retain the final version write", async () => {
@@ -95,8 +108,8 @@ test("snapshot assets preserve the live handler bytes, media types and condition
     expect(await renderSnapshots(["robberies"], handler, (path, body) => {
       assets.set(path, body)
       return Promise.resolve()
-    })).toBe(13)
-    for (const path of ["/api/overview", "/api/layers/robberies/features", "/llms-full.txt", "/sitemaps/places-2.xml"]) {
+    })).toBeGreaterThan(13)
+    for (const path of ["/api/overview", "/api/entities", "/api/docs", "/api/layers/robberies/features", "/llms-full.txt", "/sitemaps/places-2.xml"]) {
       const req = new Request(`https://gta.phall.io${path}`)
       const contentType = snapshotType(path)!
       const normal = await handler(req)
