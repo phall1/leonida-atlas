@@ -55,7 +55,7 @@
       <h2>For agents</h2>
       <ul>
         <li><a href="/llms.txt">/llms.txt</a>: what is here and how to ask. <a href="/llms-full.txt">/llms-full.txt</a>: the full reference inline (chapters, missions, hypercars, trucks, garages, robbery targets), with citations.</li>
-        <li>HTTP API: <a href="/openapi.json">/openapi.json</a> (OpenAPI 3.1), <a href="/api/docs">/api/docs</a>. Stable path: <code>/api/v1/…</code>.</li>
+        <li>HTTP API: <a href="/openapi.json">/openapi.json</a> (OpenAPI 3.1), <a href="/api/docs">/api/docs</a>. Stable path: <code>/api/v1/…</code>. <code>chapter=N</code> means available by Chapter N; <code>inChapter=N</code> means exactly Chapter N; read <code>coverage</code> for what is unknown.</li>
         <li>MCP server: <code>https://gta.phall.io/mcp</code> (Streamable HTTP, no auth). <a href="/.well-known/mcp/server-card.json">Server card</a>.</li>
         <li><a href="/types">Data types and coverage</a>: what each type records, and how many records know each fact.</li>
         <li>Discovery: <a href="/.well-known/api-catalog">API catalog</a>, <a href="/.well-known/ai-catalog.json">ai-catalog</a>, <a href="/.well-known/agent-card.json">A2A card</a>, <a href="/.well-known/agent-skills/index.json">agent skills</a>, <a href="/sitemap.xml">sitemap</a>, <a href="/robots.txt">robots.txt</a>.</li>
@@ -69,6 +69,7 @@
 <pre>curl 'https://gta.phall.io/api/entities?type=vehicle&amp;where=mapGroups=Hyper&amp;chapter=3'
 curl 'https://gta.phall.io/api/entities?type=robbery&amp;sort=payoutMax&amp;limit=5'
 curl 'https://gta.phall.io/api/entities/chapter:3'
+curl 'https://gta.phall.io/api/entities?type=mission&amp;inChapter=3&amp;sort=order&amp;order=asc&amp;limit=30'
 curl -H 'Accept: text/markdown' https://gta.phall.io/vehicles/thrax
 claude mcp add --transport http leonida-atlas https://gta.phall.io/mcp</pre>
 

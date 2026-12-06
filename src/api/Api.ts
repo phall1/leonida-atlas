@@ -109,20 +109,24 @@ export class AtlasGroup extends HttpApiGroup.make("atlas")
     }).annotate(OpenApi.Description, "Every entity type, the facts each can carry, and how many records actually know each fact (known/unknown). Read this first to see what can and cannot be answered."),
     HttpApiEndpoint.get("entities", "/entities", {
       query: {
-        type: Schema.optional(EntityType),
-        q: Schema.optional(Schema.String),
-        chapter: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 20 }))),
-        strictChapter: Schema.optional(Bool),
-        inChapter: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 20 }))),
-        completedMission: Schema.optional(Schema.String),
-        status: Schema.optional(Verification),
-        has: Schema.optional(Schema.String),
-        where: Schema.optional(Schema.String),
-        sort: Schema.optional(Schema.String),
-        order: Schema.optional(Schema.Literals(["asc", "desc"])),
-        limit: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 100 }))),
-        offset: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
-        fields: Schema.optional(Schema.String)
+        type: Schema.optional(EntityType.annotate({ description: "Entity type. See /api/types for what each type records." })),
+        q: Schema.optional(Schema.String.annotate({ description: "Words to match in name, summary and facts, e.g. 'Emerus', 'bank', 'truck'" })),
+        chapter: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 20 })).pipe(Schema.annotateEncoded({
+          description: "Available BY this chapter (Chapters 1..N). Records whose chapter no source gives are kept and counted in `coverage` unless strictChapter=true. For exactly one chapter use inChapter."
+        }))),
+        strictChapter: Schema.optional(Bool.pipe(Schema.annotateEncoded({ description: "With chapter: drop records whose chapter is unknown" }))),
+        inChapter: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 20 })).pipe(Schema.annotateEncoded({
+          description: "Exactly this chapter, e.g. inChapter=3&type=mission&sort=order&order=asc for the missions of Chapter 3"
+        }))),
+        completedMission: Schema.optional(Schema.String.annotate({ description: "A mission id or name just completed, e.g. mission:credit-check; sets chapter to that mission's chapter (reported in coverage)" })),
+        status: Schema.optional(Verification.annotate({ description: "Only records with at least one fact of this status" })),
+        has: Schema.optional(Schema.String.annotate({ description: "Only records where this fact key is known, e.g. payoutMax" })),
+        where: Schema.optional(Schema.String.annotate({ description: "Exact fact filter key=value, e.g. mapGroups=Hyper, securityLevel=high, chapter=3" })),
+        sort: Schema.optional(Schema.String.annotate({ description: "Fact key to sort by, e.g. payoutMax, vehicleCapacity, order. Unknown values sort last, never as zero." })),
+        order: Schema.optional(Schema.Literals(["asc", "desc"]).annotate({ description: "Sort direction (default desc)" })),
+        limit: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 100 })).pipe(Schema.annotateEncoded({ description: "Page size, 1-100 (default 20); follow nextOffset for more" }))),
+        offset: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)).pipe(Schema.annotateEncoded({ description: "Start of the page" }))),
+        fields: Schema.optional(Schema.String.annotate({ description: "Comma-separated fact keys to return (drops other facts and relations), e.g. payoutMax,securityLevel" }))
       },
       success: EntityPage,
       error: AtlasUnavailable

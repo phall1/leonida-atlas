@@ -138,7 +138,7 @@ const HOME_LINKS = [
 
 const wantsMarkdown = (request: Request) => /\btext\/markdown\b/.test(request.headers.get("accept") ?? "")
 
-/** Read-only GETs are cached at the edge for a few minutes; a deploy with new data shows up within that window. */
+/** Read-only GETs are cached at the edge for a few minutes, keyed on the deploy so a new deploy shows at once. */
 const cacheable = (request: Request, pathname: string) =>
   request.method === "GET" && pathname !== "/api/health" && pathname !== "/mcp" && !pathname.startsWith("/mcp/") && !pathname.startsWith("/api/docs")
 
@@ -148,12 +148,20 @@ const withHeaders = (response: Response, headers: Record<string, string>) => {
   return out
 }
 
+/** This deploy's id (written by `bun run assets`), so a deploy never serves pages cached by the previous one. */
+let buildId: Promise<string> | undefined
+const currentBuild = (env: Env) =>
+  buildId ??= env.ASSETS.fetch(new Request("https://assets.local/data/build.json"))
+    .then((r) => (r.ok ? r.json() as Promise<{ id: string }> : { id: "dev" }))
+    .then((b) => b.id, () => "dev")
+
 const fromStore = async (request: Request, env: Env, ctx: ExecutionContext, pathname: string) => {
   const store = env.ATLAS.getByName("atlas")
   if (!cacheable(request, pathname)) return withHeaders(await store.fetch(request), CORS)
   // The cache key carries the representation, since pages negotiate HTML or Markdown on Accept.
   const keyUrl = new URL(request.url)
   if (wantsMarkdown(request)) keyUrl.searchParams.set("__format", "md")
+  keyUrl.searchParams.set("__build", await currentBuild(env))
   const key = new Request(keyUrl.toString(), { method: "GET" })
   // The DOM lib in this tsconfig hides the Workers-only `caches.default`.
   const cache = (caches as unknown as { readonly default: Cache }).default
