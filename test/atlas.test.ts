@@ -6,6 +6,7 @@ import { Database } from "bun:sqlite"
 import { atlasToSql, STATEMENT_SEPARATOR } from "../scripts/build/sql.ts"
 import { Atlas, RoadGraph } from "../src/atlas/Atlas.ts"
 import type { AtlasData } from "../src/domain/Atlas.ts"
+import type { PlannerResult } from "../src/domain/Planner.ts"
 import { Routes } from "../src/server/Http.ts"
 
 const root = new URL("../", import.meta.url).pathname
@@ -84,6 +85,63 @@ describe("HTTP and MCP", () => {
     await dispose()
   })
 
+  test("chapter planning agrees over GET and POST; invalid player states are client errors", async () => {
+    const { handler, dispose } = app()
+    const url = "http://atlas.test/api/plan"
+    const post = (chapter: number) => handler(new Request(url, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ goal: "chapter-plan", state: { chapter } })
+    }))
+    try {
+      const basic = await handler(new Request(`${url}?chapter=3&goal=chapter-plan`))
+      const full = await post(3)
+      expect(basic.status).toBe(200)
+      expect(full.status).toBe(200)
+      const plan = await basic.json() as PlannerResult
+      expect(plan).toEqual(await full.json())
+      const campaign = plan.campaign!
+      expect(campaign.stages.length).toBeGreaterThan(1)
+      const activities = plan.sections.find((section) => section.kind === "gross-takes")!.candidates
+      const endpoints = (key: string) => campaign.stages.map((stage) => {
+        const record = activities.find((candidate) => candidate.id === stage.id)!
+        expect(stage.url).toBe(record.url)
+        const payout = record.facts.find((fact) => fact.key === key)!
+        expect(payout.source).toBeTruthy()
+        return Number(payout.value)
+      })
+      expect(campaign.gross?.minimum).toBe(endpoints("payoutMin").reduce((a, b) => a + b, 0))
+      expect(campaign.gross?.maximum).toBe(endpoints("payoutMax").reduce((a, b) => a + b, 0))
+      expect(campaign.net).toBeNull()
+      expect(campaign.moneyPerHour).toBeNull()
+      expect((await post(-1)).status).toBe(400)
+      expect((await handler(new Request(`${url}?chapter=3&goal=bogus`))).status).toBe(400)
+    } finally {
+      await dispose()
+    }
+  })
+
+  test("tour requests resolve place links over GET and POST and preserve typed failures", async () => {
+    const { handler, dispose } = app()
+    const url = "http://atlas.test/api/plan/tour"
+    const stopIds = ["place:gtavimap:mural_1010_01", "place:gtavimap:mural_1010_02"]
+    const params = { from: viceBeach, stopIds, foundIds: stopIds.slice(0, 1) }
+    const post = (input: unknown) => handler(new Request(url, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input)
+    }))
+    try {
+      const result = await post(params)
+      expect(result.status).toBe(200)
+      const body = await result.json()
+      expect(body).toMatchObject({ status: "estimated", stops: [{ url: "https://gta.phall.io/places/gtavimap:mural_1010_02" }] })
+      const get = await handler(new Request(`${url}?${new URLSearchParams({ request: JSON.stringify(params) })}`))
+      expect(await get.json()).toEqual(body)
+      expect((await post({ ...params, stopIds: ["missing"] })).status).toBe(404)
+      expect((await post({ ...params, stopIds: Array<string>(9).fill("missing") })).status).toBe(400)
+    } finally {
+      await dispose()
+    }
+  })
+
   test("MCP lists every tool and answers a call (2026-07-28, stateless)", async () => {
     const { handler, dispose } = app()
     const meta = {
@@ -106,11 +164,17 @@ describe("HTTP and MCP", () => {
     const list = await call(1, "tools/list", {})
     expect(list.result.tools?.map((t) => t.name).sort()).toEqual([
       "describe_area", "find_entities", "find_regions", "find_vehicles", "find_weapons", "find_wildlife", "get_entity", "get_place",
-      "list_categories", "list_entity_types", "nearby", "overview", "plan_route", "search_places", "suggest"
+      "list_categories", "list_entity_types", "nearby", "overview", "plan_player_state", "plan_route", "plan_tour", "search_places", "suggest"
     ])
     const found = await call(3, "tools/call", { name: "find_entities", arguments: { type: "vehicle", where: "mapGroups=Hyper", limit: 5 } }, "find_entities")
     expect(found.result.isError ?? false).toBe(false)
     expect(found.result.content?.[0]?.text).toContain("Thrax")
+    const planned = await call(4, "tools/call", { name: "plan_player_state", arguments: { state: { chapter: 3 }, goal: "chapter-plan" } }, "plan_player_state")
+    expect(planned.result.isError ?? false).toBe(false)
+    expect(planned.result.content?.[0]?.text).toContain("vehicle:thrax")
+    const tour = await call(5, "tools/call", { name: "plan_tour", arguments: { from: viceBeach, stopIds: ["gtavimap:mural_1010_01"] } }, "plan_tour")
+    expect(tour.result.isError ?? false).toBe(false)
+    expect(tour.result.content?.[0]?.text).toContain("https://gta.phall.io/places/gtavimap:mural_1010_01")
     const result = await call(2, "tools/call", { name: "find_vehicles", arguments: { q: "infernus", limit: 1 } }, "find_vehicles")
     expect(result.result.isError ?? false).toBe(false)
     expect(result.result.content?.[0]?.text).toContain("Infernus")
@@ -178,9 +242,16 @@ describe("Pages and discovery", () => {
 
   test("discovery documents are served with the right types", async () => {
     expect((await get("/robots.txt")).body).toContain("Content-Signal:")
-    expect((await get("/llms.txt")).body).toContain("/api/entities")
-    expect((await get("/llms-full.txt")).body).toContain("## Missions in story order")
-    expect(JSON.parse((await get("/openapi.json")).body).openapi).toBe("3.1.0")
+    expect((await get("/llms.txt")).body).toContain("/api/plan?goal=chapter-plan")
+    const full = (await get("/llms-full.txt")).body
+    expect(full).toContain("## Missions in story order")
+    expect(full).toContain("/api/plan/tour")
+    const spec = JSON.parse((await get("/openapi.json")).body)
+    expect(spec.openapi).toBe("3.1.0")
+    for (const path of ["/api/plan", "/api/plan/tour"]) {
+      expect(spec.paths[path].get).toBeDefined()
+      expect(spec.paths[path].post.requestBody).toBeDefined()
+    }
     expect((await get("/.well-known/api-catalog")).type).toContain("application/linkset+json")
     expect(JSON.parse((await get("/.well-known/mcp/server-card.json")).body).tools.length).toBeGreaterThan(10)
     expect((await get("/sitemaps/entities.xml")).body).toContain("https://gta.phall.io/robberies/")

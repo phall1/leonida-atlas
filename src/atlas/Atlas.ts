@@ -2,6 +2,7 @@ import { Context, Effect, Layer } from "effect"
 import { SqlClient, SqlError } from "effect/sql"
 import type { Category, Layer as AtlasLayer, Place, Region, Source, Species, Vehicle, Weapon } from "../domain/Atlas.ts"
 import {
+  AVERAGE_SPEED,
   AtlasUnavailable,
   NoRoute,
   PlaceNotFound,
@@ -13,6 +14,8 @@ import {
   type Overview,
   type PlaceDetail,
   type PlaceHit,
+  type PlannerParams,
+  type PlannerResult,
   type Route,
   type RouteParams,
   type SearchParams,
@@ -21,6 +24,8 @@ import {
   type SpeciesResult,
   type SuggestParams,
   type SuggestResult,
+  type TourParams,
+  type TourResult,
   type VehicleHit,
   type VehicleParams,
   type VehicleResult,
@@ -31,6 +36,9 @@ import { bearing, compassPoint, distance2d, toLngLat } from "../domain/World.ts"
 import type { EntityDetail, EntityNotFound, EntityPage, EntityQuery, EntityType, TypesResult } from "../domain/Knowledge.ts"
 import { placeUrl } from "../domain/Catalogue.ts"
 import { makeEntityOps } from "./Entities.ts"
+import { makePlanner } from "./Planner.ts"
+import { enrichCampaign } from "./PlannerCampaign.ts"
+import { makeTour } from "./PlannerTour.ts"
 import { type RoadGraphData, Roads, simplify } from "./Roads.ts"
 import { INTENTS, matchToken, queryTokens, stem, tokenize } from "./Text.ts"
 
@@ -69,7 +77,6 @@ export interface GeoFeature {
   readonly properties: { readonly id: string; readonly name: string; readonly category: string; readonly layer: string }
 }
 
-const AVERAGE_SPEED = 24 // m/s, a brisk in-game drive with traffic
 const distanceSql = (x: number, y: number, table = "") =>
   `((${table}x - (${x})) * (${table}x - (${x})) + (${table}y - (${y})) * (${table}y - (${y})))`
 const num = (n: number) => (Number.isFinite(n) ? n : 0)
@@ -96,6 +103,8 @@ export class Atlas extends Context.Service<Atlas, {
   readonly area: (params: AreaParams) => Effect.Effect<AreaReport, AtlasUnavailable>
   readonly regions: (q?: string) => Effect.Effect<ReadonlyArray<Region>, AtlasUnavailable>
   readonly route: (params: RouteParams) => Effect.Effect<Route, NoRoute | AtlasUnavailable>
+  readonly plan: (params: PlannerParams) => Effect.Effect<PlannerResult, AtlasUnavailable>
+  readonly tour: (params: TourParams) => Effect.Effect<TourResult, AtlasUnavailable | NoRoute | PlaceNotFound>
   readonly layerFeatures: (layer: string) => Effect.Effect<ReadonlyArray<GeoFeature>, AtlasUnavailable>
   /** The knowledge layer. */
   readonly types: Effect.Effect<TypesResult, AtlasUnavailable>
@@ -143,6 +152,7 @@ export class Atlas extends Context.Service<Atlas, {
       )
 
       const knowledge = yield* makeEntityOps(lookup)
+      const plan = yield* makePlanner()
 
       const toHit = (l: Lookup, place: Place, from?: { readonly x: number; readonly y: number }, score?: number): PlaceHit => {
         const category = l.categoryById.get(place.category)
@@ -357,7 +367,7 @@ export class Atlas extends Context.Service<Atlas, {
         }
       }, sqlUnavailable)
 
-      const place = Effect.fn("Atlas.place")(function*(id: string) {
+      const findPlace = Effect.fn("Atlas.findPlace")(function*(id: string) {
         const l = yield* lookup
         const rows = yield* sql<{ json: string }>`SELECT json FROM places WHERE id = ${id}`.pipe(Effect.mapError(unavailable))
         const found = rows[0]
@@ -365,14 +375,18 @@ export class Atlas extends Context.Service<Atlas, {
         const p = JSON.parse(found.json) as Place
         const category = l.categoryById.get(p.category)
         if (!category) return yield* new PlaceNotFound({ id })
+        return { hit: toHit(l, p), category, sources: l.sources.filter((s) => p.sources.includes(s.id)) }
+      })
+
+      const place = Effect.fn("Atlas.place")(function*(id: string) {
+        const found = yield* findPlace(id)
+        const p = found.hit.place
         const vehicleRows = p.vehicle ? yield* sql<{ json: string }>`SELECT json FROM vehicles WHERE id = ${p.vehicle}`.pipe(Effect.mapError(unavailable)) : []
         const near = (yield* nearby({ x: p.position.x, y: p.position.y, radius: 600, limit: 40 })).filter((h) => !h.place.name.startsWith("Unnamed "))
         return {
-          hit: toHit(l, p),
-          category,
+          ...found,
           ...(vehicleRows[0] ? { vehicle: JSON.parse(vehicleRows[0].json) as Vehicle } : {}),
-          nearby: near.filter((h) => h.place.id !== id).slice(0, 8),
-          sources: l.sources.filter((s) => p.sources.includes(s.id))
+          nearby: near.filter((h) => h.place.id !== id).slice(0, 8)
         } satisfies PlaceDetail
       })
 
@@ -458,6 +472,8 @@ export class Atlas extends Context.Service<Atlas, {
             return l.regions.filter((r) => tokens.every((t) => matchToken(tokenize(r.name).map(stem), t) > 0))
           })),
         route,
+        plan: (params) => plan(params).pipe(Effect.map(enrichCampaign)),
+        tour: makeTour(loadRoads, findPlace),
         layerFeatures,
         types: knowledge.types,
         entities: knowledge.query,

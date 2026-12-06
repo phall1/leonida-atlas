@@ -21,6 +21,12 @@ const AtlasHandlers = HttpApiBuilder.group(
   Effect.fn(function*(handlers) {
     const atlas = yield* Atlas
     return handlers.handleAll({
+      plan: ({ query }) => atlas.plan(defined({
+        goal: query.goal, state: defined({ chapter: query.chapter }), target: query.target, limit: query.limit, offset: query.offset
+      })),
+      planState: ({ payload }) => atlas.plan(payload),
+      tour: ({ query }) => atlas.tour(query.request),
+      tourState: ({ payload }) => atlas.tour(payload),
       overview: () => atlas.overview,
       catalog: () => atlas.catalog,
       search: ({ query }) => atlas.search(defined({ q: query.q, layer: query.layer, category: query.category, limit: query.limit, ...near(query) })),

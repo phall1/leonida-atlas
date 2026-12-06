@@ -25,6 +25,7 @@ export const tools = () =>
   }))
 
 const EXAMPLES = [
+  ["Player-state plan from Chapter 3 (no assumed inventory or completed missions)", "/api/plan?goal=chapter-plan&chapter=3"],
   ["What can be answered (types, facts, coverage)", "/api/types"],
   ["Hypercars (GTAVIMap 'Hyper' spawn group) available by Chapter 3", "/api/entities?type=vehicle&where=mapGroups=Hyper&chapter=3"],
   ["Vehicles by GTABase speed rating (unknown sorted last)", "/api/entities?type=vehicle&sort=speedRating&limit=10"],
@@ -43,7 +44,7 @@ export const llmsTxt = (overview: Overview, types: TypesResult) => `# ${NAME}
 
 > ${TAGLINE}
 
-Base URL: ${SITE}. Everything is a public GET (CORS open, no cookies, no key). \`/api/v1/...\` is the stable alias of \`/api/...\`. Coordinates are game-world metres (x east, y north); Vice City downtown is near (1400, 2800).
+Base URL: ${SITE}. The API is public and read-only (CORS open, no cookies, no key). \`/api/v1/...\` is the stable alias of \`/api/...\`. Coordinates are game-world metres (x east, y north); Vice City downtown is near (1400, 2800).
 
 Grounding rules: every fact has \`status\` (confirmed, community-reported, estimated, speculative, unknown) and \`source\`. A fact no source records is \`unknown\` with a null value: report it as unknown, do not guess. List responses carry \`coverage\` saying how many matches know the sort/filter key. Cite the \`url\` of each record you use (canonical HTML; the same URL returns Markdown with \`Accept: text/markdown\` or a \`.md\` suffix).
 
@@ -53,6 +54,12 @@ Grounding rules: every fact has \`status\` (confirmed, community-reported, estim
 - [OpenAPI 3.1](${SITE}/openapi.json) (also at /api/openapi.json) · [interactive docs](${SITE}/api/docs)
 - [MCP server](${SITE}/mcp): Streamable HTTP, no auth, protocols ${MCP_PROTOCOLS.join(", ")} · [server card](${SITE}/.well-known/mcp/server-card.json)
 - [Bulk download](${SITE}/downloads): the whole dataset as JSON, NDJSON and GeoJSON with checksums
+
+## Player-state planner
+- \`GET /api/plan?goal=availability&target=vehicle:thrax&chapter=3\` checks the documented acquisition path. A chapter alone does not prove completion of an activity.
+- \`POST /api/plan\` with \`{"goal":"availability","target":"vehicle:thrax","state":{"chapter":3,"completedMissions":[]}}\` explicitly reports no completed missions. Omit unknown inventory or progress instead of supplying empty lists.
+- Goals: \`availability\`, \`fastest-car\`, \`money-per-hour\`, \`collectibles\`, \`chapter-plan\`. Sourced speed ratings are not top speeds; gross takes do not establish net income per hour.
+- \`POST /api/plan/tour\` with \`{"from":{"x":1400,"y":2800},"stopIds":["gtavimap:mural_1010_01","gtavimap:mural_1010_02"],"roundTrip":true}\`. Supply up to eight place IDs and optional \`foundIds\`. Optimality is for those stops on the mapped road graph. The result includes leg paths, distance in metres and estimated seconds.
 
 ## Entity pages (HTML, cite these)
 ${TYPES.map((t) => `- [${t.plural}](${SITE}/${t.path}): ${types.types.find((x) => x.type === t.type)?.count ?? 0} records${t.gap ? ` (gap: ${t.gap})` : ""}`).join("\n")}
@@ -65,6 +72,7 @@ ${EXAMPLES.map(([what, path]) => `- ${what}: ${SITE}${path}`).join("\n")}
 ${tools().map((t) => `- \`${t.name}\`: ${t.description.split(". ")[0]}.`).join("\n")}
 
 ## Answering a planning question (e.g. "Chapter 3: best hypercar, biggest truck, a heist plan")
+Start with [the Chapter 3 plan](${SITE}/api/plan?goal=chapter-plan&chapter=3). For a specific save, POST JSON to \`/api/plan\` (MCP: \`plan_player_state\`). For an optimal order of mapped stops, POST JSON to \`/api/plan/tour\` (MCP: \`plan_tour\`), or pass the same body as the URL-encoded \`request\` query parameter on GET. Route times are estimates; missing unlock conditions or payout rates stay unknown. For the underlying records:
 1. \`/api/entities/chapter:3\` for the chapter's missions in order and what sources say unlocks in it.
 2. \`/api/entities?type=vehicle&where=mapGroups=Hyper\` and \`...&where=mapGroups=Truck\`; read \`coverage\`: top speed and cargo capacity are unknown in every source, so say so.
 3. \`/api/entities?type=robbery&sort=payoutMax\` for targets with security level and take value; equipment and prerequisites are unknown.

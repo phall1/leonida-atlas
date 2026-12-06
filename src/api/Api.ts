@@ -10,10 +10,16 @@ import {
   PlaceDetail,
   PlaceHit,
   PlaceNotFound,
+  PlannerGoal,
+  PlannerParams,
+  PlannerResult,
+  PlayerState,
   Route,
   SearchResult,
   SpeciesResult,
   SuggestResult,
+  TourParams,
+  TourResult,
   VehicleResult,
   WeaponResult
 } from "../domain/Queries.ts"
@@ -31,6 +37,27 @@ const NearQuery = {
 
 export class AtlasGroup extends HttpApiGroup.make("atlas")
   .add(
+    HttpApiEndpoint.get("plan", "/plan", {
+      query: {
+        goal: PlannerGoal,
+        chapter: Schema.optional(Schema.fromJsonString(PlayerState.fields.chapter.schema)),
+        target: Schema.optional(PlannerParams.fields.target.schema),
+        offset: Schema.optional(Schema.fromJsonString(PlannerParams.fields.offset.schema)),
+        limit: Schema.optional(Schema.fromJsonString(PlannerParams.fields.limit.schema))
+      },
+      success: PlannerResult,
+      error: AtlasUnavailable
+    }).annotate(OpenApi.Description, "Evaluate a goal from a chapter alone. Omitted player information stays unknown. Use POST /api/plan for full state."),
+    HttpApiEndpoint.post("planState", "/plan", {
+      payload: PlannerParams, success: PlannerResult, error: AtlasUnavailable
+    }).annotate(OpenApi.Description, "Evaluate a player's goal without changing state. Results distinguish known gates from missing evidence and link the records used."),
+    HttpApiEndpoint.get("tour", "/plan/tour", {
+      query: { request: Schema.fromJsonString(TourParams).pipe(Schema.annotateEncoded({ description: "URL-encoded JSON with the same fields as the POST body." })) },
+      success: TourResult, error: [NoRoute, PlaceNotFound, AtlasUnavailable]
+    }).annotate(OpenApi.Description, "Optimize a multi-stop road tour. POST the same request as JSON for larger itineraries."),
+    HttpApiEndpoint.post("tourState", "/plan/tour", {
+      payload: TourParams, success: TourResult, error: [NoRoute, PlaceNotFound, AtlasUnavailable]
+    }).annotate(OpenApi.Description, "Find the shortest road-distance order for the requested stops. Time is modeled, not measured in traffic."),
     HttpApiEndpoint.get("overview", "/overview", { success: Overview, error: AtlasUnavailable }),
     HttpApiEndpoint.get("catalog", "/catalog", { success: Catalog, error: AtlasUnavailable }),
     HttpApiEndpoint.get("search", "/search", {

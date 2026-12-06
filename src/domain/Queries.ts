@@ -1,6 +1,12 @@
 import { Schema } from "effect"
 import { Category, Layer, Place, Region, Source, Species, Vehicle, Weapon } from "./Atlas.ts"
 
+export { PlannerGoal, PlannerParams, PlannerResult, PlayerState } from "./Planner.ts"
+export { TourParams, TourResult } from "./PlannerTour.ts"
+
+/** Route time estimates use a fixed speed in game metres per second. */
+export const AVERAGE_SPEED = 24
+
 const Coordinate = Schema.Finite.annotate({ description: "Game world metres" })
 
 export const Near = Schema.Struct({

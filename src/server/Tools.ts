@@ -12,6 +12,8 @@ import {
   PlaceDetail,
   PlaceHit,
   PlaceNotFound,
+  PlannerParams,
+  PlannerResult,
   Route,
   RouteParams,
   SearchParams,
@@ -20,6 +22,8 @@ import {
   SpeciesResult,
   SuggestParams,
   SuggestResult,
+  TourParams,
+  TourResult,
   VehicleParams,
   VehicleResult,
   WeaponParams,
@@ -209,6 +213,20 @@ export const GetEntity = annotate(
 )
 
 export const AtlasToolkit = Toolkit.make(
+  annotate(Tool.make("plan_player_state", {
+    description: "Evaluate a goal against player progress, inventory and sourced requirements. Use chapter-plan for the chapter-limited hypercar, truck, storage and payout comparison. Unknown access or metrics cannot establish an obtainable winner.",
+    parameters: PlannerParams,
+    success: PlannerResult,
+    failure: AtlasUnavailable,
+    failureMode: "return"
+  }), "Plan from player state"),
+  annotate(Tool.make("plan_tour", {
+    description: "Order a bounded set of mapped stops from a starting position by shortest total road distance. Driving times are estimates. Supply found collectibles to skip them.",
+    parameters: TourParams,
+    success: TourResult,
+    failure: Schema.Union([NoRoute, PlaceNotFound, AtlasUnavailable]),
+    failureMode: "return"
+  }), "Optimize a road tour"),
   ListTypes,
   FindEntities,
   GetEntity,
@@ -230,6 +248,8 @@ export const AtlasToolkitLayer = AtlasToolkit.toLayer(
   Effect.gen(function*() {
     const atlas = yield* Atlas
     return AtlasToolkit.of({
+      plan_player_state: atlas.plan,
+      plan_tour: atlas.tour,
       suggest: atlas.suggest,
       search_places: atlas.search,
       nearby: atlas.nearby,
