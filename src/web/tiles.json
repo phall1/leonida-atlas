@@ -1,5 +1,6 @@
 {
-  "version": "1761be7e2c0b",
+  "version": "e2242edd2cc6",
+  "inputs": "251f02c5e390",
   "minzoom": 9,
   "maxzoom": 16,
   "tiles": 1360,

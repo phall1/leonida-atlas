@@ -208,12 +208,15 @@ const islandBounds = new maplibregl.LngLatBounds(
 
 const featureCollection = (features: ReadonlyArray<GeoJSON.Feature>): GeoJSON.FeatureCollection => ({ type: "FeatureCollection", features: [...features] })
 
-/** The static first paint steps aside once the live map has drawn, or as soon as the player moves the map. */
-const retireShell = () => {
-  const shell = document.getElementById("shell")
-  if (!shell || shell.classList.contains("gone")) return
-  shell.classList.add("gone")
-  setTimeout(() => shell.remove(), 500)
+/**
+ * The static island (`#shell`, under the app) shows until the live map has
+ * drawn its first view; the map canvas stays transparent until then, then
+ * fades in over it. Moving the map reveals it at once.
+ */
+const revealMap = (node: HTMLElement) => {
+  if (!node.classList.contains("map-wait")) return
+  node.classList.remove("map-wait")
+  setTimeout(() => document.getElementById("shell")?.remove(), 600)
 }
 
 /** A small HUD tooltip: name, then category, in the layer's colour. */
@@ -285,6 +288,7 @@ export const AttachMap = Mount.makeStream(
   (node: HTMLElement, initial, changes) =>
     Stream.callback<MapEvent>(Effect.fnUntraced(function*(queue) {
       yield* Effect.promise(() => workerReady)
+      node.classList.add("map-wait")
       const map = yield* Effect.acquireRelease(
         Effect.sync(() =>
           new maplibregl.Map({
@@ -294,7 +298,7 @@ export const AttachMap = Mount.makeStream(
             fitBoundsOptions: { padding: padding() },
             minZoom: 9,
             maxZoom: 19,
-            maxBounds: [toLngLat({ x: -26000, y: -24000 }), toLngLat({ x: 18000, y: 26000 })],
+            maxBounds: [toLngLat({ x: -60000, y: -60000 }), toLngLat({ x: 60000, y: 60000 })],
             attributionControl: false,
             renderWorldCopies: false,
             dragRotate: false,
@@ -328,10 +332,12 @@ export const AttachMap = Mount.makeStream(
       const ready = new Promise<void>((resolve) => map.once("load", () => resolve()))
       map.once("idle", () => {
         performance.mark("map-idle")
-        retireShell()
+        revealMap(node)
       })
+      // Never leave the map hidden, whatever happens to the first load.
+      setTimeout(() => revealMap(node), 6000)
       map.on("movestart", (event: { originalEvent?: unknown }) => {
-        if (event.originalEvent) retireShell()
+        if (event.originalEvent) revealMap(node)
       })
 
       const apply = async (args: typeof initial, previous: typeof initial | undefined) => {
@@ -369,13 +375,13 @@ export const AttachMap = Mount.makeStream(
         }
         const moved = args.focus && (!previous?.focus || previous.focus.x !== args.focus.x || previous.focus.y !== args.focus.y)
         if (moved && args.focus) {
-          retireShell()
+          revealMap(node)
           map.flyTo({ center: toLngLat(args.focus), zoom: Math.max(map.getZoom(), 15), speed: 1.8, padding: focusPadding() })
         } else if (args.markers.length > 1 && JSON.stringify(args.markers.map((m) => m.id)) !== JSON.stringify(previous?.markers.map((m) => m.id))) {
           const bounds = new maplibregl.LngLatBounds()
           for (const m of args.markers) bounds.extend(toLngLat(m))
           if (args.me) bounds.extend(toLngLat(args.me))
-          retireShell()
+          revealMap(node)
           map.fitBounds(bounds, { padding: focusPadding(), maxZoom: 15, duration: 700 })
         }
         if (args.route.length > 1 && previous?.route !== args.route && previous?.route.length !== args.route.length) {

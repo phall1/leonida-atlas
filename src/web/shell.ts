@@ -52,14 +52,14 @@ export const shellCss = () => {
   const box = (p: { top: number; right: number; bottom: number; left: number }) =>
     `top:${p.top}px;right:${p.right}px;bottom:${p.bottom}px;left:${p.left}px`
   return [
-    `#shell{position:fixed;inset:0;z-index:1;pointer-events:none;background:${SHELL_COLORS.water};transition:opacity .45s ease}`,
-    `#shell.gone{opacity:0}`,
+    `#shell{position:fixed;inset:0;z-index:1;pointer-events:none;background:${SHELL_COLORS.water}}`,
     `#shell svg{position:absolute;${box(FIT_PADDING.phone)};width:calc(100% - ${FIT_PADDING.phone.left + FIT_PADDING.phone.right}px);height:calc(100% - ${FIT_PADDING.phone.top + FIT_PADDING.phone.bottom}px)}`,
     `@media (min-width:${DESKTOP_MIN_WIDTH}px){#shell svg{${box(FIT_PADDING.desktop)};width:calc(100% - ${FIT_PADDING.desktop.left + FIT_PADDING.desktop.right}px);height:calc(100% - ${FIT_PADDING.desktop.top + FIT_PADDING.desktop.bottom}px)}}`,
     // The panel, drawn where the app's panel will be, so nothing moves when it arrives.
     `.sp{position:absolute;left:0;right:0;bottom:0;height:118px;box-sizing:border-box;padding:23px 12px 0;background:rgba(10,18,25,.97);border-top:1px solid rgba(255,255,255,.1);border-radius:16px 16px 0 0;font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}`,
     `.sp-h{display:none}`,
-    `.sp-i{height:44px;box-sizing:border-box;margin-right:52px;display:flex;align-items:center;padding:0 14px;border:1px solid rgba(255,255,255,.1);border-radius:12px;background:rgba(0,0,0,.4);color:#64748b;font-size:15px}`,
+    `.sp-r{display:flex;gap:8px}.sp-b{flex:none;width:44px;box-sizing:border-box;border:1px solid rgba(255,255,255,.1);border-radius:12px;background:rgba(255,255,255,.04)}`,
+    `.sp-i{flex:1;height:44px;box-sizing:border-box;display:flex;align-items:center;padding:0 14px;border:1px solid rgba(255,255,255,.1);border-radius:12px;background:rgba(0,0,0,.4);color:#64748b;font-size:15px}`,
     `.sp-c{display:flex;gap:6px;margin-top:10px;overflow:hidden}`,
     `.sp-c span{flex:none;padding:4px 12px;border:1px solid rgba(255,255,255,.1);border-radius:999px;color:#cbd5e1;font-size:12px;line-height:16px}`,
     `@media (min-width:${DESKTOP_MIN_WIDTH}px){.sp{left:12px;top:12px;bottom:12px;width:400px;height:auto;padding:12px;border:1px solid rgba(255,255,255,.1);border-radius:16px}` +
@@ -71,7 +71,7 @@ export const shellCss = () => {
 /** The static first paint: the island and an empty panel. */
 export const shellHtml = (svg: string, hint: string, chips: ReadonlyArray<string>) =>
   `<div id="shell" aria-hidden="true">${svg}<div class="sp"><div class="sp-h"><i></i>Leonida Atlas</div>` +
-  `<div class="sp-i">Try “${hint}”</div><div class="sp-c">${chips.map((c) => `<span>${c}</span>`).join("")}</div></div></div>`
+  `<div class="sp-r"><div class="sp-i">Try “${hint}”</div><div class="sp-b"></div></div><div class="sp-c">${chips.map((c) => `<span>${c}</span>`).join("")}</div></div></div>`
 
 const METRES_PER_DEGREE = 111_319.490_793 // keep in sync with src/domain/World.ts
 

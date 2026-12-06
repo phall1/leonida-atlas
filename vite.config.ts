@@ -18,7 +18,7 @@ const firstPaint = (): Plugin => ({
       let out = html
         .replace(
           "</head>",
-          `<style>${shellCss()}</style><link rel="preload" href="/api/catalog" as="fetch" crossorigin="anonymous" />` +
+          `<style>${shellCss()}</style><noscript><style>#shell{display:none}</style></noscript><link rel="preload" href="/api/catalog" as="fetch" crossorigin="anonymous" />` +
             `<script>${preloadScript(tiles.version, "Open Sans Semibold")}</script></head>`
         )
         .replace(/<body([^>]*)>/, `<body$1>${shellHtml(svg, CHIPS[0]!.label, CHIPS.slice(0, 6).map((c) => c.label))}`)

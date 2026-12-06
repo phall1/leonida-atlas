@@ -5,8 +5,10 @@
  *
  * Places get a tier, and each tier a minimum zoom, so the first view shows a
  * few hundred highlights and detail arrives as you zoom in. `src/web/tiles.json`
- * records the version (a hash of the inputs and this script); the map adds it
- * to tile URLs, so the tiles can be cached forever.
+ * records `inputs` (a hash of the inputs and this script, to know when to
+ * rebuild) and `version` (a hash of the tiles themselves); the map adds the
+ * version to tile URLs, so tiles can be cached forever, and a rebuild that
+ * changes no tile keeps browser caches.
  *
  *   bun scripts/build-tiles.ts           rebuild when the inputs changed
  *   bun scripts/build-tiles.ts --force   rebuild anyway
@@ -57,11 +59,11 @@ const TIER_MINZOOM = [0, 12, 13, 15] as const
 /** Area names: cities and big islands from the start, then districts, then neighbourhoods. */
 const LABEL_MINZOOM: Record<string, number | undefined> = { city: 0, island: 11, nature: 12, district: 12, neighborhood: 13 }
 
-const inputs = ["src/web/icons.ts", "src/web/shell.ts", "public/basemap/land.geojson", "public/basemap/landcover.geojson", "public/basemap/roads.geojson", "public/basemap/paths.geojson", "data/atlas.json", "scripts/build-tiles.ts"]
+const INPUT_FILES = ["src/web/icons.ts", "src/web/shell.ts", "public/basemap/land.geojson", "public/basemap/landcover.geojson", "public/basemap/roads.geojson", "public/basemap/paths.geojson", "data/atlas.json", "scripts/build-tiles.ts"]
 
 const hashInputs = async () => {
   const hasher = new Bun.CryptoHasher("sha256")
-  for (const file of inputs) hasher.update(await Bun.file(`${root}${file}`).arrayBuffer())
+  for (const file of INPUT_FILES) hasher.update(await Bun.file(`${root}${file}`).arrayBuffer())
   return hasher.digest("hex").slice(0, 12)
 }
 
@@ -77,7 +79,7 @@ const seq = (features: Iterable<unknown>) => {
 }
 const withMinzoom = (f: Feature, minzoom: number, properties: Record<string, unknown>) => ({ ...f, tippecanoe: { minzoom }, properties })
 
-const build = async (version: string) => {
+const build = async (inputs: string) => {
   const atlas = (await Bun.file(`${root}data/atlas.json`).json()) as Atlas
   const categories = new Map(atlas.categories.map((c) => [c.id, c]))
   const tmp = `${root}.cache/tiles-build`
@@ -149,23 +151,27 @@ const build = async (version: string) => {
   const glob = new Bun.Glob("*/*/*.pbf")
   let count = 0
   let bytes = 0
-  for await (const file of glob.scan(outDir)) {
+  const content = new Bun.CryptoHasher("sha256")
+  for (const file of [...glob.scanSync(outDir)].sort()) {
+    const data = await Bun.file(`${outDir}/${file}`).arrayBuffer()
+    content.update(file).update(data)
     count++
-    bytes += Bun.file(`${outDir}/${file}`).size
+    bytes += data.byteLength
   }
+  const version = content.digest("hex").slice(0, 12)
   const colors = Object.fromEntries(atlas.layers.map((l) => [l.id, l.color]))
-  const meta = { version, minzoom: 9, maxzoom: MAX_ZOOM, tiles: count, bytes, places: places.length, labels: labels.length, colors }
+  const meta = { version, inputs, minzoom: 9, maxzoom: MAX_ZOOM, tiles: count, bytes, places: places.length, labels: labels.length, colors }
   await Bun.write(metaFile, JSON.stringify(meta, null, 2) + "\n")
   console.log(`tiles ${version}: ${count} tiles (${empty} empty sea tiles), ${(bytes / 1e6).toFixed(2)} MB, ${places.length} places, ${labels.length} labels`)
 }
 
-const version = await hashInputs()
-const current = (await Bun.file(metaFile).exists()) ? ((await Bun.file(metaFile).json()) as { version?: string }).version : undefined
-if (current === version && !process.argv.includes("--force")) {
-  console.log(`tiles ${version}: up to date`)
+const inputs = await hashInputs()
+const current = (await Bun.file(metaFile).exists()) ? ((await Bun.file(metaFile).json()) as { inputs?: string }).inputs : undefined
+if (current === inputs && !process.argv.includes("--force")) {
+  console.log(`tiles ${inputs}: up to date`)
 } else if (!Bun.which("tippecanoe")) {
-  console.error(`tiles are stale (${current ?? "none"} != ${version}) and tippecanoe is not installed. Install it (brew install tippecanoe, apt install tippecanoe) and run bun scripts/build-tiles.ts.`)
+  console.error(`tiles are stale (${current ?? "none"} != ${inputs}) and tippecanoe is not installed. Install it (brew install tippecanoe, apt install tippecanoe) and run bun scripts/build-tiles.ts.`)
   process.exit(1)
 } else {
-  await build(version)
+  await build(inputs)
 }
