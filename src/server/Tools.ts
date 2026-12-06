@@ -187,7 +187,7 @@ export const ListTypes = annotate(
 export const FindEntities = annotate(
   Tool.make("find_entities", {
     description:
-      "Filter, sort and page entities with provenance. Every fact has a status (confirmed, community-reported, estimated, speculative, unknown) and a source; unknown facts are null, never guessed. `coverage` tells you how many matches know the sort/filter key. Examples: {type:'vehicle', where:'mapGroups=Hyper', chapter:3}; {type:'property', sort:'vehicleCapacity'}; {type:'robbery', sort:'payoutMax'}; {type:'mission', chapter:3, strictChapter:true, sort:'order', order:'asc'}; {completedMission:'mission:credit-check', type:'robbery'}.",
+      "Filter, sort and page entities with provenance. Every fact has a status (confirmed, community-reported, estimated, speculative, unknown) and a source; unknown facts are null, never guessed. `coverage` tells you how many matches know the sort/filter key. Examples: {type:'vehicle', where:'mapGroups=Hyper', chapter:3}; {type:'property', sort:'vehicleCapacity'}; {type:'robbery', sort:'payoutMax'}; {type:'mission', inChapter:3, sort:'order', order:'asc'} (the missions of Chapter 3; chapter:3 means available by Chapter 3); {completedMission:'mission:credit-check', type:'vehicle'}; add fields:'payoutMax,securityLevel' to keep results small.",
     parameters: EntityQuery,
     success: EntityPage,
     failure: AtlasUnavailable,

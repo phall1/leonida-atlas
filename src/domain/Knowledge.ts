@@ -122,6 +122,9 @@ export const EntityQuery = Schema.Struct({
     description: "Only what is available by this story chapter. Records whose chapter is unknown are kept and flagged unless strictChapter is true."
   })),
   strictChapter: Schema.optionalKey(Schema.Boolean.annotate({ description: "Drop records whose chapter is unknown" })),
+  inChapter: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 })).annotate({
+    description: "Only records that belong to exactly this chapter, e.g. the missions of Chapter 3 (chapter=3 means 'available by Chapter 3', which includes Chapters 1 and 2)."
+  })),
   completedMission: Schema.optionalKey(Schema.String.annotate({
     description: "A mission id or name the player has just completed, e.g. 'mission:credit-check'. Sets `chapter` to that mission's chapter."
   })),
@@ -131,7 +134,10 @@ export const EntityQuery = Schema.Struct({
   sort: Schema.optionalKey(Schema.String.annotate({ description: "Fact key to sort by, e.g. 'payoutMax', 'swankness', 'topSpeed'. Unknown values sort last." })),
   order: Schema.optionalKey(Schema.Literals(["asc", "desc"])),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
-  offset: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)))
+  offset: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  fields: Schema.optionalKey(Schema.String.annotate({
+    description: "Comma-separated fact keys to return, e.g. 'payoutMax,securityLevel'; drops other facts and relations to keep results small. Use get_entity for the full record."
+  }))
 })
 export type EntityQuery = typeof EntityQuery.Type
 

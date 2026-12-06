@@ -12,6 +12,8 @@ export type Near = typeof Near.Type
 /** A place in a result list, with the context a reader or a model needs. */
 export const PlaceHit = Schema.Struct({
   place: Place,
+  /** Canonical page for this place, to cite. */
+  url: Schema.String,
   categoryName: Schema.String,
   layer: Schema.String,
   /** Straight-line distance in metres from the query point, when one was given. */

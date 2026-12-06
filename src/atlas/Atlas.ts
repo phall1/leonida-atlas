@@ -29,6 +29,7 @@ import {
 } from "../domain/Queries.ts"
 import { bearing, compassPoint, distance2d, toLngLat } from "../domain/World.ts"
 import type { EntityDetail, EntityNotFound, EntityPage, EntityQuery, EntityType, TypesResult } from "../domain/Knowledge.ts"
+import { placeUrl } from "../domain/Catalogue.ts"
 import { makeEntityOps } from "./Entities.ts"
 import { type RoadGraphData, Roads, simplify } from "./Roads.ts"
 import { INTENTS, matchToken, queryTokens, stem, tokenize } from "./Text.ts"
@@ -147,6 +148,7 @@ export class Atlas extends Context.Service<Atlas, {
         const category = l.categoryById.get(place.category)
         return {
           place,
+          url: placeUrl(place.id),
           categoryName: category?.name ?? place.category,
           layer: category?.layer ?? "unknown",
           ...(from ? { distance: Math.round(distance2d(from, place.position)), direction: compassPoint(bearing(from, place.position)) } : {}),

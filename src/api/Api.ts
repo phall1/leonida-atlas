@@ -113,6 +113,7 @@ export class AtlasGroup extends HttpApiGroup.make("atlas")
         q: Schema.optional(Schema.String),
         chapter: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 20 }))),
         strictChapter: Schema.optional(Bool),
+        inChapter: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 20 }))),
         completedMission: Schema.optional(Schema.String),
         status: Schema.optional(Verification),
         has: Schema.optional(Schema.String),
@@ -120,13 +121,14 @@ export class AtlasGroup extends HttpApiGroup.make("atlas")
         sort: Schema.optional(Schema.String),
         order: Schema.optional(Schema.Literals(["asc", "desc"])),
         limit: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 100 }))),
-        offset: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))
+        offset: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0))),
+        fields: Schema.optional(Schema.String)
       },
       success: EntityPage,
       error: AtlasUnavailable
     }).annotate(
       OpenApi.Description,
-      "Filter, sort and page entities (vehicles, robberies, missions, properties, characters...). `coverage` says how many matches actually know the sort/filter keys: unknown values sort last and are never treated as zero. Examples: ?type=vehicle&where=mapGroups=Hyper&chapter=3 ; ?type=property&sort=vehicleCapacity ; ?type=robbery&sort=payoutMax&limit=10 ; ?type=mission&chapter=3&strictChapter=true&sort=order&order=asc"
+      "Filter, sort and page entities (vehicles, robberies, missions, properties, characters...). `coverage` says how many matches actually know the sort/filter keys: unknown values sort last and are never treated as zero. Examples: ?type=vehicle&where=mapGroups=Hyper&chapter=3 ; ?type=property&sort=vehicleCapacity ; ?type=robbery&sort=payoutMax&limit=10 ; ?type=mission&inChapter=3&sort=order&order=asc (the missions of Chapter 3; chapter=3 means available by Chapter 3) ; ?type=robbery&sort=payoutMax&fields=payoutMax,securityLevel"
     ),
     HttpApiEndpoint.get("entity", "/entities/:id", {
       params: { id: Schema.String },

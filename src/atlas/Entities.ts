@@ -103,11 +103,13 @@ export const makeEntityOps = Effect.fn("makeEntityOps")(function*(lookup: Effect
 
   const query = Effect.fn("Atlas.entities")(function*(params: EntityQuery) {
     const tokens = params.q ? queryTokens(params.q).map(stem).filter((t) => t.length > 1) : []
-    const chapter = params.completedMission ? (yield* missionChapter(params.completedMission)) ?? params.chapter : params.chapter
+    const missionCh = params.completedMission ? yield* missionChapter(params.completedMission) : undefined
+    const chapter = missionCh ?? params.chapter
     const select = (combine: "and" | "or") => sql<{ json: string; search: string }>`
       SELECT json, search FROM entities WHERE 1 = 1
       ${params.type ? sql`AND type = ${params.type}` : sql``}
       ${chapter !== undefined ? (params.strictChapter ? sql`AND chapter IS NOT NULL AND chapter <= ${chapter}` : sql`AND (chapter IS NULL OR chapter <= ${chapter})`) : sql``}
+      ${params.inChapter !== undefined ? sql`AND chapter = ${params.inChapter}` : sql``}
       ${tokens.length > 0 ? sql`AND ${sql[combine](tokens.map((t) => sql`search LIKE ${`%${t}%`}`))}` : sql``}
       ORDER BY type, name`
     // Every word first; if nothing has them all, any word, best matches first.
@@ -141,6 +143,16 @@ export const makeEntityOps = Effect.fn("makeEntityOps")(function*(lookup: Effect
             : `Every matching record has "${key}".`
       }
     })
+    if (params.completedMission) {
+      coverage.push({
+        key: "completedMission",
+        known: missionCh === undefined ? 0 : 1,
+        unknown: missionCh === undefined ? 1 : 0,
+        note: missionCh === undefined
+          ? `No mission matches "${params.completedMission}", so no chapter filter was applied. List missions with type=mission.`
+          : `"${params.completedMission}" is in Chapter ${missionCh}: results are limited to what is available by Chapter ${missionCh}.`
+      })
+    }
     if (params.sort) {
       const dir = params.order === "asc" ? 1 : -1
       list = [...list].sort((a, b) => {
@@ -152,7 +164,9 @@ export const makeEntityOps = Effect.fn("makeEntityOps")(function*(lookup: Effect
     }
     const offset = params.offset ?? 0
     const limit = params.limit ?? 20
-    const items = list.slice(offset, offset + limit)
+    const keep = params.fields ? new Set(params.fields.split(",").map((f) => f.trim()).filter(Boolean)) : undefined
+    const slim = (e: Entity): Entity => keep ? { ...e, facts: e.facts.filter((f) => keep.has(f.key)), relations: [] } : e
+    const items = list.slice(offset, offset + limit).map(slim)
     return {
       total: list.length,
       offset,

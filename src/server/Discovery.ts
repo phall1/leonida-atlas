@@ -31,7 +31,7 @@ const EXAMPLES = [
   ["Trucks (Truck spawn group) by seats; cargo capacity is reported as unknown", "/api/entities?type=vehicle&where=mapGroups=Truck&sort=seats"],
   ["Garages by vehicle capacity, with price", "/api/entities?type=property&sort=vehicleCapacity"],
   ["Robbery targets by maximum take", "/api/entities?type=robbery&sort=payoutMax&limit=10"],
-  ["Chapter 3 missions in story order", "/api/entities?type=mission&chapter=3&strictChapter=true&sort=order&order=asc&limit=30"],
+  ["Chapter 3 missions in story order", "/api/entities?type=mission&inChapter=3&sort=order&order=asc&limit=30"],
   ["What is open after a given mission", "/api/entities?completedMission=mission:credit-check&type=robbery&sort=payoutMax"],
   ["One record with relations, reverse relations and citations", "/api/entities/vehicle:thrax"],
   ["Everything known about Chapter 3", "/api/entities/chapter:3"],
@@ -70,6 +70,8 @@ ${tools().map((t) => `- \`${t.name}\`: ${t.description.split(". ")[0]}.`).join("
 3. \`/api/entities?type=robbery&sort=payoutMax\` for targets with security level and take value; equipment and prerequisites are unknown.
 4. \`/api/entities?type=property&sort=vehicleCapacity\` for garages with price and slots.
 5. Cite each record's \`url\`, and keep unknowns unknown.
+
+Chapter filters: \`chapter=N\` means "available by Chapter N" (Chapters 1..N, plus records whose chapter no source gives, flagged in \`coverage\`); \`strictChapter=true\` drops those unknowns; \`inChapter=N\` means "in exactly Chapter N". Robbery targets, properties and most vehicles have no sourced chapter, so a chapter filter cannot rule them in or out: say availability is unknown. Add \`fields=key1,key2\` to return only those facts.
 
 ## Data
 Sources and licences: ${SITE}/api/overview. ${overview.sources.map((s) => `${s.name} (${s.license})`).join("; ")}. Code: ${REPO} (MIT).

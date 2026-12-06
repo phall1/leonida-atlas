@@ -68,7 +68,7 @@ export const entityDoc = (detail: EntityDetail, spec: TypeSpec): Doc => {
     })
   }
   if (detail.referencedBy.length > 0) {
-    blocks.push({ h2: "Referenced by" }, { ul: detail.referencedBy.map((r) => `${r.rel} ← ${link(r.from.name, r.from.url)} (${r.from.type})`) })
+    blocks.push({ h2: "Referenced by" }, { ul: detail.referencedBy.map((r) => `${link(r.from.name, r.from.url)} (${r.from.type}) ${r.rel} this`) })
   }
   blocks.push({ h2: "Citations" }, { ul: detail.citations.map((c) => `[${c.name}](${c.url}), ${c.license}, retrieved ${c.retrievedAt}`) })
   return {
