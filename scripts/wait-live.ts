@@ -21,3 +21,5 @@ for (;;) {
   }
   await Bun.sleep(10_000)
 }
+
+export {}
