@@ -186,6 +186,13 @@ describe("Pages and discovery", () => {
     expect((await get("/sitemaps/entities.xml")).body).toContain("https://gta.phall.io/robberies/")
   })
 
+  test("the MCP Registry entry matches the served version", async () => {
+    const server = (await Bun.file(`${root}server.json`).json()) as { version: string; remotes: Array<{ url: string }> }
+    const card = JSON.parse((await get("/.well-known/mcp/server-card.json")).body) as { serverInfo: { version: string } }
+    expect(server.version).toBe(card.serverInfo.version)
+    expect(server.remotes[0]!.url).toBe("https://gta.phall.io/mcp")
+  })
+
   test("the skill digest matches the served file", async () => {
     const index = JSON.parse((await get("/.well-known/agent-skills/index.json")).body) as { skills: Array<{ url: string; digest: string }> }
     const skill = await get(index.skills[0]!.url)
