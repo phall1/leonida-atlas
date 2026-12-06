@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>About · Leonida Atlas</title>
+<style>
+  :root { font: 16px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; color: #d6e0e6; background: #0b1d2a; }
+  main { max-width: 44rem; margin: 0 auto; padding: 3rem 1.5rem 5rem; }
+  h1 { font-size: 2rem; letter-spacing: -.02em; margin: 0 0 .25rem; color: #fff; }
+  h2 { font-size: 1.05rem; margin-top: 2.5rem; color: #fff; }
+  a { color: #7dd3fc; }
+  code, pre { font: .85rem/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  pre { background: #0d151c; border: 1px solid #ffffff1a; border-radius: .75rem; padding: 1rem; overflow-x: auto; }
+  li { margin: .3rem 0; }
+  .muted { color: #8ba0ad; }
+</style>
+<main>
+  <p><a href="/">← Back to the map</a></p>
+  <h1>Leonida Atlas</h1>
+  <p class="muted">Every known place in GTA VI's state of Leonida on one map, with an open HTTP API and an MCP server over the same data.</p>
+
+  <h2>Use it</h2>
+  <ul>
+    <li>Type what you want to do in the search box, e.g. <em>I want a fast car</em>, <em>rob a store</em> or <em>lose the cops</em>. You get options with the nearest places, or plain search results for names like <em>Starfish Island</em>.</li>
+    <li>Press 📍 and click the map to set your position. Results are then sorted by distance, and <strong>Route here</strong> draws a driving route over the game's road network.</li>
+    <li>Mark collectibles as found. That is kept in this browser.</li>
+    <li>Keyboard: <code>/</code> focuses search, <code>Esc</code> goes back.</li>
+  </ul>
+
+  <h2>API</h2>
+  <p>Read-only JSON over HTTP, no key needed. There is an interactive reference at <a href="/api/docs">/api/docs</a> and the OpenAPI document is at <a href="/api/openapi.json">/api/openapi.json</a>. Coordinates are game-world metres: x grows east, y grows north.</p>
+<pre>curl 'https://gta.phall.io/api/suggest?goal=fast+car&amp;x=1400&amp;y=2800'
+curl 'https://gta.phall.io/api/search?q=gun+store'
+curl 'https://gta.phall.io/api/route?fromX=1400&amp;fromY=2800&amp;toX=-6500&amp;toY=3967'</pre>
+
+  <h2>MCP server</h2>
+  <p>The same operations are available as MCP tools at <code>https://gta.phall.io/mcp</code>, over Streamable HTTP with no authentication. It supports protocol revisions 2026-07-28, 2025-11-25, 2025-06-18 and 2025-03-26. Add it to Claude Code with:</p>
+<pre>claude mcp add --transport http leonida-atlas https://gta.phall.io/mcp</pre>
+  <p>Tools: <code>suggest</code>, <code>search_places</code>, <code>nearby</code>, <code>get_place</code>, <code>find_vehicles</code>, <code>find_weapons</code>, <code>find_wildlife</code>, <code>describe_area</code>, <code>find_regions</code>, <code>plan_route</code>, <code>overview</code> and <code>list_categories</code>. There is a summary for agents at <a href="/llms.txt">/llms.txt</a>.</p>
+
+  <h2>Data and credits</h2>
+  <p>This site rehosts no Rockstar map imagery or icons. The basemap is vector shapes traced from community map tiles. Places are names, categories and positions compiled from:</p>
+  <ul>
+    <li><a href="https://gtavimap.com">GTAVIMap</a> by jeanropke: positions read from the game files, the road graph, and wildlife.</li>
+    <li><a href="https://gtadb.org">gtadb.org</a> by rolux: landmarks and their real-world counterparts, under CC BY 4.0.</li>
+    <li><a href="https://github.com/DurtyFree">DurtyFree</a>'s GTA VI data dumps: the vehicle and weapon catalogues.</li>
+    <li>gta6help: weapons and stores, under CC BY 4.0.</li>
+  </ul>
+  <p>Each place records its sources and a confidence level (<code>game-files</code>, <code>community</code> or <code>estimated</code>). <a href="/api/overview">/api/overview</a> lists every source with its licence.</p>
+
+  <h2>Add to it</h2>
+  <p>Hand-curated places live in <code>data/curated/*.json</code> in the repository, and <code>data/curated/schema.json</code> checks them in your editor. A rebuild validates every file. Each place needs an existing category id, which you can find at <a href="/api/catalog">/api/catalog</a>.</p>
+
+  <p class="muted">A fan project, not affiliated with or endorsed by Rockstar Games or Take-Two Interactive. Grand Theft Auto and related names are their trademarks.</p>
+</main>
+</html>

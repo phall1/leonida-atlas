@@ -1,0 +1,207 @@
+import { Effect, Schema } from "effect"
+import { Tool, Toolkit } from "effect/ai"
+import { Region } from "../domain/Atlas.ts"
+import {
+  AtlasUnavailable,
+  AreaParams,
+  AreaReport,
+  Catalog,
+  NearbyParams,
+  NoRoute,
+  Overview,
+  PlaceDetail,
+  PlaceHit,
+  PlaceNotFound,
+  Route,
+  RouteParams,
+  SearchParams,
+  SearchResult,
+  SpeciesParams,
+  SpeciesResult,
+  SuggestParams,
+  SuggestResult,
+  VehicleParams,
+  VehicleResult,
+  WeaponParams,
+  WeaponResult
+} from "../domain/Queries.ts"
+import { Atlas } from "../atlas/Atlas.ts"
+
+/** Every tool only reads the atlas. */
+const annotate = <T extends Tool.Any>(tool: T, title: string): T =>
+  tool
+    .annotate(Tool.Title, title)
+    .annotate(Tool.Readonly, true)
+    .annotate(Tool.Destructive, false)
+    .annotate(Tool.Idempotent, true)
+    .annotate(Tool.OpenWorld, false) as T
+
+export const Suggest = annotate(
+  Tool.make("suggest", {
+    description:
+      "Turn a player's goal into concrete options on the map. Use this first for open requests such as 'I want a car', 'I need to do a robbery', 'lose the cops', 'make money', 'something fun nearby'. Returns ranked categories with the nearest places and matching vehicles.",
+    parameters: SuggestParams,
+    success: SuggestResult,
+    failure: AtlasUnavailable,
+    failureMode: "return"
+  }),
+  "Suggest options for a goal"
+)
+
+export const Search = annotate(
+  Tool.make("search_places", {
+    description:
+      "Full-text search over every place in Leonida: names, categories, areas, vehicle models, codes and real-world counterparts. Optionally restrict by layer or category and rank by distance from a point.",
+    parameters: SearchParams,
+    success: SearchResult,
+    failure: AtlasUnavailable,
+    failureMode: "return"
+  }),
+  "Search places"
+)
+
+export const Nearby = annotate(
+  Tool.make("nearby", {
+    description: "List places within a radius of a point (game metres), nearest first, optionally filtered by layer or category.",
+    parameters: NearbyParams,
+    success: Schema.Array(PlaceHit),
+    failure: AtlasUnavailable,
+    failureMode: "return"
+  }),
+  "Places near a point"
+)
+
+export const GetPlace = annotate(
+  Tool.make("get_place", {
+    description: "Full detail for one place by id: description, hint, codes, challenges, linked vehicle, sources, and what else is nearby.",
+    parameters: Schema.Struct({ id: Schema.String }),
+    success: PlaceDetail,
+    failure: Schema.Union([PlaceNotFound, AtlasUnavailable]),
+    failureMode: "return"
+  }),
+  "Place detail"
+)
+
+export const FindVehicles = annotate(
+  Tool.make("find_vehicles", {
+    description:
+      "Look up vehicles by name, make, model or class and see where each one spawns (game-file spawn points), nearest first when a point is given.",
+    parameters: VehicleParams,
+    success: VehicleResult,
+    failure: AtlasUnavailable,
+    failureMode: "return"
+  }),
+  "Find vehicles"
+)
+
+export const FindWeapons = annotate(
+  Tool.make("find_weapons", {
+    description: "List GTA VI weapons by name, manufacturer or class, with the nearest gun stores and ranges.",
+    parameters: WeaponParams,
+    success: WeaponResult,
+    failure: AtlasUnavailable,
+    failureMode: "return"
+  }),
+  "Find weapons"
+)
+
+export const FindWildlife = annotate(
+  Tool.make("find_wildlife", {
+    description: "Find animal species (hunting, fishing, photography, legendary animals) and the habitats where they spawn.",
+    parameters: SpeciesParams,
+    success: SpeciesResult,
+    failure: AtlasUnavailable,
+    failureMode: "return"
+  }),
+  "Find wildlife"
+)
+
+export const DescribeArea = annotate(
+  Tool.make("describe_area", {
+    description: "What is around a point: the area's name, nearby regions, counts of every kind of place and the notable ones.",
+    parameters: AreaParams,
+    success: AreaReport,
+    failure: AtlasUnavailable,
+    failureMode: "return"
+  }),
+  "Describe an area"
+)
+
+export const FindRegions = annotate(
+  Tool.make("find_regions", {
+    description: "Find counties, cities, districts, neighbourhoods and islands of Leonida by name, with their coordinates.",
+    parameters: Schema.Struct({ q: Schema.optionalKey(Schema.String) }),
+    success: Schema.Array(Region),
+    failure: AtlasUnavailable,
+    failureMode: "return"
+  }),
+  "Find regions"
+)
+
+export const PlanRoute = annotate(
+  Tool.make("plan_route", {
+    description: "Driving route between two points over the game's road network: distance, drive time, path and the areas it passes through.",
+    parameters: RouteParams,
+    success: Route,
+    failure: Schema.Union([NoRoute, AtlasUnavailable]),
+    failureMode: "return"
+  }),
+  "Plan a route"
+)
+
+export const GetOverview = annotate(
+  Tool.make("overview", {
+    description: "What this atlas contains: counts per layer, data sources and licences.",
+    parameters: Tool.EmptyParams,
+    success: Overview,
+    failure: AtlasUnavailable,
+    failureMode: "return"
+  }),
+  "Atlas overview"
+)
+
+export const ListCatalog = annotate(
+  Tool.make("list_categories", {
+    description: "Every layer and category id (with counts), for filtering other tools.",
+    parameters: Tool.EmptyParams,
+    success: Catalog,
+    failure: AtlasUnavailable,
+    failureMode: "return"
+  }),
+  "List layers and categories"
+)
+
+export const AtlasToolkit = Toolkit.make(
+  Suggest,
+  Search,
+  Nearby,
+  GetPlace,
+  FindVehicles,
+  FindWeapons,
+  FindWildlife,
+  DescribeArea,
+  FindRegions,
+  PlanRoute,
+  GetOverview,
+  ListCatalog
+)
+
+export const AtlasToolkitLayer = AtlasToolkit.toLayer(
+  Effect.gen(function*() {
+    const atlas = yield* Atlas
+    return AtlasToolkit.of({
+      suggest: atlas.suggest,
+      search_places: atlas.search,
+      nearby: atlas.nearby,
+      get_place: ({ id }) => atlas.place(id),
+      find_vehicles: atlas.vehicles,
+      find_weapons: atlas.weapons,
+      find_wildlife: atlas.wildlife,
+      describe_area: atlas.area,
+      find_regions: ({ q }) => atlas.regions(q),
+      plan_route: atlas.route,
+      overview: () => atlas.overview,
+      list_categories: () => atlas.catalog
+    })
+  })
+)

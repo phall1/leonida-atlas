@@ -1,0 +1,9 @@
+node_modules
+.alchemy
+dist
+.env*
+*.log
+public/data
+.cache
+data/atlas.sql
+data/atlas.db

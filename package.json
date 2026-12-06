@@ -1,0 +1,52 @@
+{
+  "name": "leonida-atlas",
+  "private": true,
+  "type": "module",
+  "imports": {
+    "#domain/*": "./src/domain/*",
+    "#atlas/*": "./src/atlas/*",
+    "#api/*": "./src/api/*",
+    "#server/*": "./src/server/*",
+    "#web/*": "./src/web/*"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "bun run assets && vite build",
+    "check": "tsc --noEmit && oxlint --type-aware . && bun test",
+    "test": "bun test",
+    "data:fetch": "bun scripts/fetch-sources.ts",
+    "data:build": "bun scripts/build-data.ts",
+    "basemap:build": "bun scripts/build-basemap.ts --no-pmtiles",
+    "deploy": "bun run data:sql && bun run assets && alchemy deploy --stage prod --profile ${ALCHEMY_PROFILE:-phux} --yes && curl -fsS -o /dev/null --max-time 60 https://gta.phall.io/api/health && echo 'store warm'",
+    "plan": "bun run data:sql && bun run assets && alchemy plan --stage prod --profile ${ALCHEMY_PROFILE:-phux}",
+    "prepare": "effect-tsgo patch --typescript --oxlint",
+    "serve": "bun run db:local && bun src/local.ts",
+    "data:sql": "bun scripts/emit-sql.ts",
+    "db:local": "bun scripts/local-db.ts",
+    "assets": "mkdir -p public/data && cp data/roads.json public/data/roads.json",
+    "data:schema": "bun scripts/emit-schema.ts"
+  },
+  "dependencies": {
+    "@effect/sql-sqlite-do": "4.2.1",
+    "effect": "4.2.1",
+    "maplibre-gl": "6.21.0"
+  },
+  "devDependencies": {
+    "@alchemy.run/cloudflare": "2.0.0-beta.88",
+    "@alchemy.run/frontend-frameworks": "2.0.0-beta.88",
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "@effect/platform-bun": "4.2.1",
+    "@effect/sql-sqlite-bun": "4.2.1",
+    "@effect/tsgo": "0.76.0",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/bun": "^1.4.5",
+    "@types/geojson": "^7946.0.16",
+    "alchemy": "2.0.0-beta.88",
+    "jpeg-js": "^0.4.4",
+    "oxlint": "1.96.0",
+    "oxlint-tsgolint": "7.0.2009",
+    "tailwindcss": "4.3.5",
+    "typescript": "7.0.2",
+    "vite": "8.4.1"
+  }
+}
