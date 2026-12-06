@@ -25,7 +25,7 @@ import {
   urlset
 } from "./Discovery.ts"
 import { categoriesDoc, categoryDoc, entityDoc, entityIndexDoc, formatValue, placeDoc, typesDoc } from "./Pages.ts"
-import { type Doc, toHtml, toMarkdown, tokenEstimate } from "./Render.ts"
+import { type Doc, FRONT_MATTER, toHtml, toMarkdown, tokenEstimate } from "./Render.ts"
 
 type AtlasApi = Parameters<typeof Atlas.of>[0]
 
@@ -186,7 +186,8 @@ const handlePage = Effect.fn("handlePage")(function*(atlas: AtlasApi, request: H
 
   if (path === "" || path === "/" || path === "/index") {
     const [overview, types] = yield* Effect.all([atlas.overview, atlas.types])
-    return text(llmsTxt(overview, types), "text/markdown; charset=utf-8", { vary: "Accept" })
+    const body = FRONT_MATTER + llmsTxt(overview, types)
+    return text(body, "text/markdown; charset=utf-8", { vary: "Accept", "x-markdown-tokens": String(tokenEstimate(body)) })
   }
   if (path === "/types") return page(request, rawPath, typesDoc(yield* atlas.types))
   if (path === "/categories") return page(request, rawPath, categoriesDoc(yield* atlas.catalog))

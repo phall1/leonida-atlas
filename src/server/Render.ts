@@ -52,7 +52,7 @@ const AGENT_META = [
   `<meta name="agent:method" content="GET">`,
   `<meta name="agent:documentation" content="https://gta.phall.io/llms.txt">`
 ].join("\n")
-const FRONT_MATTER = `---
+export const FRONT_MATTER = `---
 agent:
   instructions: "${SEARCH_INSTRUCTIONS}"
   endpoint: "${SEARCH_ENDPOINT}"

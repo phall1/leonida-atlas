@@ -26,7 +26,7 @@ There is no key, no cookies and no rate-limit sign-up, and CORS is open (`Access
 claude mcp add --transport http leonida-atlas https://gta.phall.io/mcp
 ```
 
-For any other client, point it at `https://gta.phall.io/mcp`. The tools are `list_entity_types`, `find_entities`, `get_entity`, `search_places`, `get_place`, `nearby`, `plan_route`, `suggest` and more. The [server card](https://gta.phall.io/.well-known/mcp/server-card.json) lists them all.
+It is listed in the official MCP Registry as `io.github.phall1/leonida-atlas`. For any other client, point it at `https://gta.phall.io/mcp`. The tools are `list_entity_types`, `find_entities`, `get_entity`, `search_places`, `get_place`, `nearby`, `plan_route`, `suggest` and more. The [server card](https://gta.phall.io/.well-known/mcp/server-card.json) lists them all.
 
 ## Data model
 
