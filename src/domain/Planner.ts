@@ -20,9 +20,11 @@ export const PlayerState = Schema.Struct({
 })
 export type PlayerState = typeof PlayerState.Type
 
+const Availability = Schema.Literals(["available", "completed", "blocked", "unknown"])
 export const PlannerParams = Schema.Struct({
   goal: PlannerGoal,
   state: Schema.optionalKey(PlayerState),
+  access: Schema.optionalKey(Availability.annotate({ description: "Only candidates with this evaluated access verdict. Applied before ranking or paging; unknown does not count as available." })),
   target: Schema.optionalKey(Id.annotate({ description: "Exact entity ID or name. For collectibles, restrict to this set." })),
   offset: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1000000 })).annotate({ description: "Availability page offset (default 0)." })),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 })).annotate({ description: "Maximum candidates per section (default 3)." }))
@@ -30,6 +32,9 @@ export const PlannerParams = Schema.Struct({
 export type PlannerParams = typeof PlannerParams.Type
 
 const Gate = Schema.Struct({
+  id: Schema.String.annotate({ description: "Record cited for this requirement." }),
+  requiredId: Schema.optionalKey(Schema.String),
+  requiredUrl: Schema.optionalKey(Schema.String),
   requirement: Schema.String,
   status: Schema.Literals(["met", "unmet", "unknown"]),
   verification: Verification,
@@ -42,7 +47,7 @@ const Candidate = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
   url: Schema.String,
-  availability: Schema.Literals(["available", "completed", "blocked", "unknown"]),
+  availability: Availability,
   scope: Schema.String,
   gates: Schema.Array(Gate),
   context: Schema.Array(Schema.Struct({ relation: Schema.String, id: Schema.String, name: Schema.String, url: Schema.String, verification: Verification, source: Schema.optionalKey(Schema.String) })).annotate({ description: "Related mission or character evidence. An association is not a prerequisite or guaranteed reward." }),

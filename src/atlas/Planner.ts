@@ -15,12 +15,20 @@ const group = (e: Entity, name: string) => {
   const groups = recorded(fact(e, "mapGroups"))
   return Array.isArray(groups) && groups.includes(name)
 }
-const matches = (e: Entity, ref: string) => e.id === ref || e.name.toLowerCase() === ref.trim().toLowerCase()
-const listed = (e: Entity, refs?: readonly string[]) => refs?.some((ref) => matches(e, ref)) === true
+const referenceSet = (refs?: readonly string[]) => refs && new Set(refs.map((ref) => ref.trim().toLowerCase()))
+function indexState(state: PlayerState = {}) {
+  const inventory: Partial<Record<EntityType, ReadonlySet<string> | undefined>> = {
+    vehicle: referenceSet(state.ownedVehicles), property: referenceSet(state.ownedProperties),
+    mission: referenceSet(state.completedMissions), equipment: referenceSet(state.equipment)
+  }
+  return { ...state, inventory }
+}
+type IndexedState = ReturnType<typeof indexState>
+const listed = (e: Entity, refs?: ReadonlySet<string>) => refs?.has(e.id) === true || refs?.has(e.name.toLowerCase()) === true
 const descending = (key: string) => (a: Entity, b: Entity) =>
   (numeric(b, key) ?? -Infinity) - (numeric(a, key) ?? -Infinity) || a.id.localeCompare(b.id)
 const gate = (e: Entity, requirement: string, status: PlannerGate["status"], f?: Fact): PlannerGate => ({
-  requirement, status, verification: f?.status ?? "unknown", url: e.url, ...(f?.source ? { source: f.source } : {})
+  id: e.id, requirement, status, verification: f?.status ?? "unknown", url: e.url, ...(f?.source ? { source: f.source } : {})
 })
 const check = (met: boolean | undefined): PlannerGate["status"] => met === undefined ? "unknown" : met ? "met" : "unmet"
 const chapterFact = (e: Entity) => fact(e, e.type === "mission" ? "chapter" : "availableFromChapter")
@@ -35,21 +43,18 @@ function chapterGate(e: Entity, state: PlayerState) {
   return gate(e, `Chapter ${number} or later`, check(state.chapter === undefined ? undefined : state.chapter >= number), f)
 }
 
-const inventory = (e: Entity, state: PlayerState) => ({
-  vehicle: state.ownedVehicles, property: state.ownedProperties, mission: state.completedMissions, equipment: state.equipment
-} as Partial<Record<EntityType, readonly string[] | undefined>>)[e.type]
 const prerequisiteRels = ["requires", "prerequisite", "requires-mission", "requires-equipment", "unlocked-by"]
 const prerequisite = (r: Relation) => prerequisiteRels.includes(r.rel)
 
-function dependencyGates(e: Entity, state: PlayerState, linked: ReadonlyMap<string, Entity>, path: readonly string[]): PlannerGate[] {
+function dependencyGates(e: Entity, state: IndexedState, linked: ReadonlyMap<string, Entity>, path: readonly string[]): PlannerGate[] {
   return e.relations.filter(prerequisite).flatMap((edge): PlannerGate[] => {
     const dep = linked.get(edge.target)
-    const evidence = { url: e.url, verification: edge.status, ...(edge.source ? { source: edge.source } : {}) }
+    const evidence = { id: e.id, url: e.url, requiredId: edge.target, requiredUrl: edge.targetUrl, verification: edge.status, ...(edge.source ? { source: edge.source } : {}) }
     const label = `${e.name} requires ${edge.targetName}`
     if (!dep || !credible(edge)) return [{ ...evidence, requirement: `${label}: unverified prerequisite`, status: "unknown" }]
     if (path.includes(dep.id)) return [{ ...evidence, requirement: `${label}: cyclic prerequisite`, status: "unknown" }]
-    const items = inventory(dep, state)
-    const status = check(items?.some((ref) => matches(dep, ref)))
+    const items = state.inventory[dep.type]
+    const status = check(items && listed(dep, items))
     const current = { ...evidence, requirement: label, status }
     if (status === "met") return [current]
     return [current, chapterGate(dep, state), ...dependencyGates(dep, state, linked, [...path, dep.id])]
@@ -62,7 +67,7 @@ function randyEquipment(e: Entity, state: PlayerState): PlannerGate[] {
   return [{
     requirement: "Key Cloner for the documented Randy job spawn",
     status: check(state.equipment?.some((id) => ["key cloner", "equipment:key-cloner"].includes(id.toLowerCase()))),
-    url: route.targetUrl, verification: route.status, source: route.source
+    id: route.target, url: route.targetUrl, verification: route.status, source: route.source
   }]
 }
 
@@ -83,8 +88,8 @@ function garageGate(e: Entity, state: PlayerState) {
   return gate(e, "Complete the No Flusher investigation", check(done), f)
 }
 
-function accessGates(e: Entity, state: PlayerState, linked: ReadonlyMap<string, Entity>): PlannerGate[] {
-  if (listed(e, inventory(e, state))) return [{ requirement: e.type === "mission" ? "Already completed" : "Already owned", status: "met", verification: "confirmed", source: "player-state", url: e.url }]
+function accessGates(e: Entity, state: IndexedState, linked: ReadonlyMap<string, Entity>): PlannerGate[] {
+  if (listed(e, state.inventory[e.type])) return [{ id: e.id, requirement: e.type === "mission" ? "Already completed" : "Already owned", status: "met", verification: "confirmed", source: "player-state", url: e.url }]
   const gates = [chapterGate(e, state)]
   gates.push(...dependencyGates(e, state, linked, [e.id]))
   // This is the documented Andrew Node acquisition path. A tag, the tag set,
@@ -110,17 +115,22 @@ function mappedPlaces(e: Entity, found: ReadonlySet<string>, distances: Readonly
   }))
 }
 
-function candidate(e: Entity, state: PlayerState, keys: readonly string[], places: PlannerCandidate["places"], linked: ReadonlyMap<string, Entity>): PlannerCandidate {
+function verdict(e: Entity, state: IndexedState, gates: readonly PlannerGate[]): PlannerCandidate["availability"] {
+  if (e.type === "mission" && listed(e, state.inventory.mission)) return "completed"
+  if (gates.some((g) => g.status === "unmet")) return "blocked"
+  return gates.every((g) => g.status === "met") ? "available" : "unknown"
+}
+
+function candidate(e: Entity, state: IndexedState, keys: readonly string[], places: PlannerCandidate["places"], linked: ReadonlyMap<string, Entity>): PlannerCandidate {
   const gates = accessGates(e, state, linked)
-  const availability = gates.some((g) => g.status === "unmet") ? "blocked" : gates.every((g) => g.status === "met") ? "available" : "unknown"
   const routeScope: Record<string, string> = {
     "vehicle:thrax": "Andrew Node garage acquisition only; other spawns are unverified.",
     "vehicle:zorrusso": "Randy job spawn only; other spawns are unverified."
   }
   return {
     id: e.id, name: e.name, url: e.url, gates,
-    availability: e.type === "mission" && listed(e, state.completedMissions) ? "completed" : availability,
-    scope: listed(e, state.ownedVehicles) ? "Owned vehicle" : routeScope[e.id] ?? "Entity",
+    availability: verdict(e, state, gates),
+    scope: e.type === "vehicle" && listed(e, state.inventory.vehicle) ? "Owned vehicle" : routeScope[e.id] ?? "Entity",
     context: e.relations.filter((r) => ["named-in-mission", "offered-by"].includes(r.rel)).map((r) => ({
       relation: r.rel, id: r.target, name: r.targetName, url: r.targetUrl, verification: r.status, ...(r.source ? { source: r.source } : {})
     })),
@@ -147,8 +157,7 @@ const unknowns = {
   availability: ["Missing access evidence is unknown. Published mission order is not a prerequisite chain."]
 }
 
-function planRows(es: readonly Entity[], params: PlannerParams, distances: ReadonlyMap<string, number>, linked: ReadonlyMap<string, Entity>, availabilityTotal: number): PlannerResult {
-  const state = params.state ?? {}
+function planRows(es: readonly Entity[], params: PlannerParams, distances: ReadonlyMap<string, number>, linked: ReadonlyMap<string, Entity>, availabilityTotal: number, state: IndexedState): PlannerResult {
   const sections: Array<PlannerResult["sections"][number]> = []
   const found = new Set(state.collected?.map((id) => `place:${id.replace(/^place:/, "")}`))
   const locations = new Map<string, PlannerCandidate["places"]>()
@@ -212,6 +221,7 @@ export const makePlanner = Effect.fn("makePlanner")(function*() {
   })
   return Effect.fn("Atlas.plan")(function*(params: PlannerParams) {
     const scope = types[params.goal]
+    const pageInSql = params.goal === "availability" && !params.access
     const target = params.target?.trim()
     const targetFilter = target ? sql`AND (id = ${target} OR lower(name) = ${target.toLowerCase()})` : sql``
     const rows = yield* sql<{ json: string }>`
@@ -219,14 +229,17 @@ export const makePlanner = Effect.fn("makePlanner")(function*() {
       ${scope.length ? sql`AND type IN ${sql.in(scope)}` : sql``}
       ${targetFilter}
       ORDER BY chapter IS NULL, chapter, id
-      ${params.goal === "availability" ? sql`LIMIT ${params.limit ?? 3} OFFSET ${params.offset ?? 0}` : sql``}
+      ${pageInSql ? sql`LIMIT ${params.limit ?? 3} OFFSET ${params.offset ?? 0}` : sql``}
     `
     const selected = rows.map((r) => JSON.parse(r.json) as Entity)
     const { entities, distances } = params.goal === "collectibles"
       ? yield* collectibleLocations(sql, selected, params.state?.position)
       : { entities: selected, distances: new Map<string, number>() }
     const linked = yield* loadPrerequisites(entities)
-    const counts = params.goal === "availability" ? yield* sql<{ n: number }>`SELECT count(*) AS n FROM entities WHERE 1 = 1 ${targetFilter}` : []
-    return planRows(entities, params, distances, linked, counts[0]?.n ?? 0)
+    const state = indexState(params.state)
+    const matching = params.access ? entities.filter((e) => verdict(e, state, accessGates(e, state, linked)) === params.access) : entities
+    const counts = pageInSql ? yield* sql<{ n: number }>`SELECT count(*) AS n FROM entities WHERE 1 = 1 ${targetFilter}` : []
+    const page = params.goal === "availability" && !pageInSql ? matching.slice(params.offset ?? 0) : matching
+    return planRows(page, params, distances, linked, counts[0]?.n ?? matching.length, state)
   }, Effect.mapError((err) => new AtlasUnavailable({ reason: err.message })))
 })

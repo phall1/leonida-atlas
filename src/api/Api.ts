@@ -40,6 +40,7 @@ export class AtlasGroup extends HttpApiGroup.make("atlas")
     HttpApiEndpoint.get("plan", "/plan", {
       query: {
         goal: PlannerGoal,
+        access: Schema.optional(PlannerParams.fields.access.schema),
         chapter: Schema.optional(Schema.fromJsonString(PlayerState.fields.chapter.schema)),
         target: Schema.optional(PlannerParams.fields.target.schema),
         offset: Schema.optional(Schema.fromJsonString(PlannerParams.fields.offset.schema)),

@@ -59,6 +59,7 @@ Grounding rules: every fact has \`status\` (confirmed, community-reported, estim
 - \`GET /api/plan?goal=availability&target=vehicle:thrax&chapter=3\` checks the documented acquisition path. A chapter alone does not prove completion of an activity.
 - \`POST /api/plan\` with \`{"goal":"availability","target":"vehicle:thrax","state":{"chapter":3,"completedMissions":[]}}\` explicitly reports no completed missions. Omit unknown inventory or progress instead of supplying empty lists.
 - Goals: \`availability\`, \`fastest-car\`, \`money-per-hour\`, \`collectibles\`, \`chapter-plan\`. Sourced speed ratings are not top speeds; gross takes do not establish net income per hour.
+- Set \`access=available\` to rank only options with satisfied documented gates, or \`access=blocked\` to see unmet gates. Filters run before pagination. An empty available ranking means Atlas could not establish one from the supplied state.
 - \`POST /api/plan/tour\` with \`{"from":{"x":1400,"y":2800},"stopIds":["gtavimap:mural_1010_01","gtavimap:mural_1010_02"],"roundTrip":true}\`. Supply up to eight place IDs and optional \`foundIds\`. Optimality is for those stops on the mapped road graph. The result includes leg paths, distance in metres and estimated seconds.
 
 ## Entity pages (HTML, cite these)

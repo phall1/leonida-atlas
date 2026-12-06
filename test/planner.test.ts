@@ -124,6 +124,7 @@ test("availability resolves explicit chains, stops at cycles and ignores narrati
   const mission = async (name: string, completedMissions?: readonly string[]) =>
     (await run({ goal: "availability", target: `mission:test-${name}`, state: completedMissions ? { completedMissions } : {} })).sections[0]!.candidates[0]!
   const cyclic = await mission("a")
+  expect(cyclic.gates.find((g) => g.requiredId === "mission:test-c")?.id).toBe("mission:test-b")
   expect(cyclic.gates.some((g) => g.requirement.includes("cyclic") && g.status === "unknown")).toBe(true)
   expect(cyclic.availability).toBe("unknown")
   expect((await mission("a", ["mission:test-a"])).availability).toBe("completed")
@@ -134,4 +135,16 @@ test("availability resolves explicit chains, stops at cycles and ignores narrati
   expect(first.total).toBeGreaterThan(1000)
   expect(first.total).toEqual(second.total)
   expect(first.candidates[0]?.id).not.toBe(second.candidates[0]?.id)
+})
+
+test("an access filter evaluates inventory before paging and ranking", async () => {
+  const state = { chapter: 2, ownedVehicles: ["vehicle:thrax", "vehicle:mule"] }
+  const available = await run({ goal: "availability", state, access: "available", offset: 1, limit: 1 })
+  expect(available.sections[0]!.total).toBe(2)
+  expect(available.sections[0]!.candidates).toHaveLength(1)
+  const fromChapter = await run({ goal: "chapter-plan", state, access: "available" })
+  expect(fromChapter.sections.find((s) => s.kind === "hypercar")!.candidates.map((e) => e.id)).toEqual(["vehicle:thrax"])
+  expect(fromChapter.sections.find((s) => s.kind === "gross-takes")!.candidates).toEqual([])
+  const blocked = await run({ goal: "availability", target: "vehicle:thrax", state: { chapter: 2 }, access: "blocked" })
+  expect(blocked.sections[0]!.candidates[0]!.gates.some((g) => g.status === "unmet")).toBe(true)
 })
