@@ -3,7 +3,7 @@ import { SqlClient } from "effect/sql"
 import type { Entity, EntityType, Fact, Relation } from "../domain/Knowledge.ts"
 import type { PlannerCandidate, PlannerGate, PlannerParams, PlannerResult, PlayerState } from "../domain/Planner.ts"
 import { AtlasUnavailable } from "../domain/Queries.ts"
-import { distance2d } from "../domain/World.ts"
+import { collectibleLocations } from "./PlannerCollectibles.ts"
 
 const fact = (e: Entity, key: string) => e.facts.find((f) => f.key === key)
 const recorded = (f: Fact | undefined) => f?.source && f.status !== "unknown" ? f.value : null
@@ -56,34 +56,41 @@ function dependencyGates(e: Entity, state: PlayerState, linked: ReadonlyMap<stri
   })
 }
 
-function routeRequirements(e: Entity, state: PlayerState): PlannerGate[] {
-  const f = chapterFact(e)
-  if (e.id === "vehicle:furia" && f?.note?.includes("moving into the Y Hotel"))
-    return [gate(e, "Story move into the Y Hotel is unverified.", "unknown", f)]
-  if (e.id === "vehicle:kayak" && f?.note?.includes("Ultimate Edition"))
-    return [gate(e, "Ultimate Edition entitlement is unverified.", "unknown", f)]
-  if (e.id !== "vehicle:zorrusso") return []
+function randyEquipment(e: Entity, state: PlayerState): PlannerGate[] {
   const route = e.relations.find((r) => r.rel === "spawns-at" && r.note?.includes("Requires the Key Cloner"))
-  if (!route || !credible(route)) return []
+  if (!route?.source || !credible(route)) return []
   return [{
     requirement: "Key Cloner for the documented Randy job spawn",
     status: check(state.equipment?.some((id) => ["key cloner", "equipment:key-cloner"].includes(id.toLowerCase()))),
-    url: route.targetUrl, verification: route.status, ...(route.source ? { source: route.source } : {})
+    url: route.targetUrl, verification: route.status, source: route.source
   }]
+}
+
+function routeRequirements(e: Entity, state: PlayerState): PlannerGate[] {
+  const f = chapterFact(e)
+  const note = f?.note ?? ""
+  if (e.id === "vehicle:furia" && note.includes("moving into the Y Hotel"))
+    return [gate(e, "Story move into the Y Hotel is unverified.", "unknown", f)]
+  if (e.id === "vehicle:kayak" && note.includes("Ultimate Edition"))
+    return [gate(e, "Ultimate Edition entitlement is unverified.", "unknown", f)]
+  return e.id === "vehicle:zorrusso" ? randyEquipment(e, state) : []
+}
+
+function garageGate(e: Entity, state: PlayerState) {
+  const f = chapterFact(e)
+  if (e.id !== "vehicle:thrax" || !credible(f) || !/complete the no flusher investigation/i.test(f?.note ?? "")) return
+  const done = state.completedMissions?.some((ref) => ["no flusher investigation", "activity:no-flusher-investigation"].includes(ref.trim().toLowerCase()))
+  return gate(e, "Complete the No Flusher investigation", check(done), f)
 }
 
 function accessGates(e: Entity, state: PlayerState, linked: ReadonlyMap<string, Entity>): PlannerGate[] {
   if (listed(e, inventory(e, state))) return [{ requirement: e.type === "mission" ? "Already completed" : "Already owned", status: "met", verification: "confirmed", source: "player-state", url: e.url }]
   const gates = [chapterGate(e, state)]
   gates.push(...dependencyGates(e, state, linked, [e.id]))
-  const f = chapterFact(e)
   // This is the documented Andrew Node acquisition path. A tag, the tag set,
   // a spawn or an unrelated mission in Chapter 3 does not complete it.
-  if (e.id === "vehicle:thrax" && credible(f) && /complete the no flusher investigation/i.test(f?.note ?? "")) {
-    const done = state.completedMissions?.some((ref) => ["no flusher investigation", "activity:no-flusher-investigation"].includes(ref.trim().toLowerCase()))
-    gates.push(gate(e, "Complete the No Flusher investigation", check(done), f))
-    return gates
-  }
+  const garage = garageGate(e, state)
+  if (garage) return [...gates, garage]
   if (e.type === "property") {
     const price = numeric(e, "price")
     if (price !== undefined) gates.push(gate(e, `Purchase price: $${price}`, check(state.cash === undefined ? undefined : state.cash >= price), fact(e, "price")))
@@ -151,6 +158,7 @@ function planRows(es: readonly Entity[], params: PlannerParams, distances: Reado
   }
   const ofType = (type: EntityType) => es.filter((e) => e.type === type)
   const vehicles = ofType("vehicle")
+  let progress: PlannerResult["collectibleProgress"]
   if (params.goal === "chapter-plan") {
     const hypercars = vehicles.filter((e) => group(e, "Hyper")).sort((a, b) => Number(!!recorded(chapterFact(b))) - Number(!!recorded(chapterFact(a))))
     add("hypercar", "Documented chapter gates first. Hyper is a map group, not a measured speed.", hypercars, carKeys)
@@ -168,7 +176,9 @@ function planRows(es: readonly Entity[], params: PlannerParams, distances: Reado
     add("cars", key === "speedRating" ? "Top speeds are unknown. Showing sourced speed ratings as a proxy." : "Highest sourced top speeds first.", cars.filter((e) => numeric(e, key) !== undefined).sort(descending(key)), carKeys)
   }
   if (params.goal === "collectibles") {
-    const sets = ofType("collectible").filter((e) => {
+    const collectibles = ofType("collectible")
+    progress = collectibleProgress(collectibles, found, state.collected !== undefined)
+    const sets = collectibles.filter((e) => {
       const remaining = mappedPlaces(e, found, distances)
       locations.set(e.id, remaining)
       return remaining.length > 0
@@ -179,7 +189,7 @@ function planRows(es: readonly Entity[], params: PlannerParams, distances: Reado
   if (params.goal === "availability") add("availability", `Page offset ${params.offset ?? 0}. Check each documented gate against supplied state.`, es, ["availableFromChapter", "chapter", "prerequisites", "unlockRequirement"], availabilityTotal)
   return {
     goal: params.goal, sections, unknowns: unknowns[params.goal],
-    ...(params.goal === "collectibles" ? { collectibleProgress: collectibleProgress(ofType("collectible"), found, state.collected !== undefined) } : {})
+    ...(progress ? { collectibleProgress: progress } : {})
   }
 }
 
@@ -189,6 +199,17 @@ export const makePlanner = Effect.fn("makePlanner")(function*() {
     "fastest-car": ["vehicle"], collectibles: ["collectible"], "money-per-hour": ["robbery"],
     "chapter-plan": ["vehicle", "property", "robbery", "mission"], availability: []
   }
+  const loadPrerequisites = (entities: readonly Entity[]) => Effect.gen(function*() {
+    const linked = new Map(entities.map((e) => [e.id, e]))
+    if (!entities.some((e) => e.relations.some(prerequisite))) return linked
+    const deps = yield* sql<{ json: string }>`SELECT json FROM entities WHERE id IN
+      (SELECT dst FROM entity_links WHERE rel IN ${sql.in(prerequisiteRels)})`
+    for (const row of deps) {
+      const entity = JSON.parse(row.json) as Entity
+      linked.set(entity.id, entity)
+    }
+    return linked
+  })
   return Effect.fn("Atlas.plan")(function*(params: PlannerParams) {
     const scope = types[params.goal]
     const target = params.target?.trim()
@@ -200,23 +221,11 @@ export const makePlanner = Effect.fn("makePlanner")(function*() {
       ORDER BY chapter IS NULL, chapter, id
       ${params.goal === "availability" ? sql`LIMIT ${params.limit ?? 3} OFFSET ${params.offset ?? 0}` : sql``}
     `
-    const distances = new Map<string, number>()
-    const position = params.state?.position
-    if (params.goal === "collectibles" && position) {
-      const places = yield* sql<{ id: string; x: number; y: number }>`SELECT DISTINCT p.id, p.x, p.y FROM entity_links l
-        JOIN places p ON p.id = substr(l.dst, 7) WHERE l.src LIKE 'collectible:%' AND l.rel = 'located-at'`
-      for (const p of places) distances.set(`place:${p.id}`, distance2d(p, position))
-    }
-    const entities = rows.map((r) => JSON.parse(r.json) as Entity)
-    const linked = new Map(entities.map((e) => [e.id, e]))
-    if (entities.some((e) => e.relations.some(prerequisite))) {
-      const deps = yield* sql<{ json: string }>`SELECT json FROM entities WHERE id IN
-        (SELECT dst FROM entity_links WHERE rel IN ${sql.in(prerequisiteRels)})`
-      for (const row of deps) {
-        const entity = JSON.parse(row.json) as Entity
-        linked.set(entity.id, entity)
-      }
-    }
+    const selected = rows.map((r) => JSON.parse(r.json) as Entity)
+    const { entities, distances } = params.goal === "collectibles"
+      ? yield* collectibleLocations(sql, selected, params.state?.position)
+      : { entities: selected, distances: new Map<string, number>() }
+    const linked = yield* loadPrerequisites(entities)
     const counts = params.goal === "availability" ? yield* sql<{ n: number }>`SELECT count(*) AS n FROM entities WHERE 1 = 1 ${targetFilter}` : []
     return planRows(entities, params, distances, linked, counts[0]?.n ?? 0)
   }, Effect.mapError((err) => new AtlasUnavailable({ reason: err.message })))

@@ -96,6 +96,17 @@ test("mapped completion counts distinct overlapping input IDs, including fully c
   expect(none.collectibleProgress?.remaining).toBe(0)
 })
 
+test("collectible progress and next stop cover locations beyond the 40 entity links", async () => {
+  const data = await Bun.file(new URL("../data/atlas.json", import.meta.url)).json() as AtlasData
+  const target = "collectible:scoop-containers"
+  const sampled = data.entities.find((e) => e.id === target)!.relations.map((r) => r.target)
+  const places = data.places.filter((p) => p.category === "scoop-containers")
+  const next = places.find((p) => !sampled.includes(`place:${p.id}`))!
+  const result = await run({ goal: "collectibles", target, state: { collected: sampled, position: next.position } })
+  expect(result.collectibleProgress).toMatchObject({ mapped: places.length, remaining: places.length - sampled.length })
+  expect(result.sections[0]!.candidates[0]!.places[0]).toMatchObject({ id: `place:${next.id}`, straightLineMetres: 0 })
+})
+
 test("conditionally associated missions and equipment are not guarantees of vehicle ownership", async () => {
   const available = (params: Partial<PlannerParams>) => run({ goal: "availability", target: "vehicle:zorrusso", ...params })
   const unknown = (await available({ state: { chapter: 3, equipment: ["Key Cloner"], completedMissions: ["mission:steal-the-zorruso-for-randy"] } })).sections[0]!.candidates[0]!
