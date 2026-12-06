@@ -53,11 +53,12 @@ test("chapter-plan distinguishes vehicle slots, passengers, unknown cargo, gross
   const first = (kind: string) => result.sections.find((s) => s.kind === kind)!.candidates[0]!
   expect(first("hypercar").id).toBe("vehicle:thrax")
   expect(first("truck").facts.find((f) => f.key === "cargoCapacity")?.value).toBeNull()
-  expect(first("storage").facts.find((f) => f.key === "vehicleCapacity")?.value).toBe(3)
-  expect(first("missions").facts.find((f) => f.key === "rewards")?.status).toBe("unknown")
+  expect(first("storage").facts.find((f) => f.key === "vehicleCapacity")?.value).toBe(1)
+  expect(first("missions").facts.find((f) => f.key === "cashReward")).toMatchObject({ value: 120000, source: "powerpyx-vi" })
   const gross = first("gross-takes")
-  expect(gross.availability).toBe("blocked")
-  expect(gross.facts.find((f) => f.key === "availableFromChapter")).toMatchObject({ value: 4, source: "powerpyx-vi" })
+  expect(gross.availability).toBe("unknown")
+  expect(gross.facts.find((f) => f.key === "availableFromChapter")).toMatchObject({ value: 3, source: "powerpyx-vi" })
+  expect(gross.gates.some((g) => g.requiredId === "mission:credit-check")).toBe(true)
   expect(gross.places[0]?.url).toContain("/places/")
   expect(gross.facts.map((f) => f.key)).not.toContain("code")
 })
@@ -67,8 +68,18 @@ test("fastest and hourly ranking explain the missing measurements", async () => 
   expect(cars.note).toContain("proxy")
   expect(cars.candidates.every((c) => c.facts.find((f) => f.key === "topSpeed")?.value === null)).toBe(true)
   const money = (await run({ goal: "money-per-hour" })).sections[0]!
-  expect(money.note).toContain("gross")
+  expect(money.note.toLowerCase()).toContain("gross")
   expect(money.candidates.every((c) => c.availability === "unknown")).toBe(true)
+})
+
+test("a chapter-three bank unlock follows Credit Check without inferring a Chapter 4 vault unlock", async () => {
+  const state = { chapter: 3, completedMissions: ["mission:credit-check"] }
+  const plan = await run({ goal: "chapter-plan", state })
+  const stages = plan.sections.find((s) => s.kind === "gross-takes")!.candidates
+  expect(stages[0]?.availability).toBe("available")
+  expect(stages[0]?.facts.find((f) => f.key === "lootEquipment")?.source).toBe("powerpyx-vi")
+  const vault = await run({ goal: "availability", target: "robbery:native_big_bank_4e0ef11d", state })
+  expect(vault.sections[0]?.candidates[0]?.availability).toBe("blocked")
 })
 
 test("collectibles use straight-line distance and skip both collected ID forms", async () => {

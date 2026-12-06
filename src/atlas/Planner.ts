@@ -88,6 +88,16 @@ function garageGate(e: Entity, state: PlayerState) {
   return gate(e, "Complete the No Flusher investigation", check(done), f)
 }
 
+// Only collapse a prose prerequisite when the entire claim is accounted for
+// by a verified graph edge. "Finish X and the other missions" is not just X.
+function singleMissionUnlock(e: Entity) {
+  if (e.type !== "mission" && e.type !== "robbery") return false
+  const requirement = fact(e, "prerequisites")
+  if (!credible(requirement) || !Array.isArray(requirement?.value) || requirement.value.length !== 1) return false
+  const claim = requirement.value[0]
+  return e.relations.some((r) => r.rel === "requires-mission" && credible(r) && claim === `Finish ${r.targetName}.`)
+}
+
 function accessGates(e: Entity, state: IndexedState, linked: ReadonlyMap<string, Entity>): PlannerGate[] {
   if (listed(e, state.inventory[e.type])) return [{ id: e.id, requirement: e.type === "mission" ? "Already completed" : "Already owned", status: "met", verification: "confirmed", source: "player-state", url: e.url }]
   const gates = [chapterGate(e, state)]
@@ -96,12 +106,13 @@ function accessGates(e: Entity, state: IndexedState, linked: ReadonlyMap<string,
   // a spawn or an unrelated mission in Chapter 3 does not complete it.
   const garage = garageGate(e, state)
   if (garage) return [...gates, garage]
+  if (singleMissionUnlock(e)) return gates
   if (e.type === "property") {
     const price = numeric(e, "price")
     if (price !== undefined) gates.push(gate(e, `Purchase price: $${price}`, check(state.cash === undefined ? undefined : state.cash >= price), fact(e, "price")))
   }
   gates.push(...routeRequirements(e, state))
-  gates.push(gate(e, e.type === "robbery" ? "Equipment, prerequisites and repeatability are unverified." : "Full access requirements are unverified.", "unknown"))
+  gates.push(gate(e, "The available evidence does not establish all conditions for this activity or acquisition.", "unknown"))
   return gates
 }
 
@@ -130,7 +141,9 @@ function candidate(e: Entity, state: IndexedState, keys: readonly string[], plac
   return {
     id: e.id, name: e.name, url: e.url, gates,
     availability: verdict(e, state, gates),
-    scope: e.type === "vehicle" && listed(e, state.inventory.vehicle) ? "Owned vehicle" : routeScope[e.id] ?? "Entity",
+    scope: listed(e, state.inventory[e.type]) ? "Player-reported ownership or completion"
+      : singleMissionUnlock(e) ? "Documented chapter and mission unlock only; equipment and rewards are separate."
+      : routeScope[e.id] ?? "Entity",
     context: e.relations.filter((r) => ["named-in-mission", "offered-by"].includes(r.rel)).map((r) => ({
       relation: r.rel, id: r.target, name: r.targetName, url: r.targetUrl, verification: r.status, ...(r.source ? { source: r.source } : {})
     })),
@@ -138,8 +151,8 @@ function candidate(e: Entity, state: IndexedState, keys: readonly string[], plac
   }
 }
 
-const grossKeys = ["payoutMin", "payoutMax", "availableFromChapter", "prerequisites", "requiredEquipment"]
-const grossNote = "Fictional in-game gross take ranges, ordered by reported maximum. Access, costs, net profit and payout per hour are unverified."
+const grossKeys = ["payoutMin", "payoutMax", "availableFromChapter", "prerequisites", "requiredEquipment", "lootEquipment"]
+const grossNote = "Gross in-game takes, highest reported maximum first. With a chapter, only records with a sourced chapter at or below it and no known unmet gates are shortlisted. Unknown progress is conditional. Equipment used for loot is not necessarily an entry prerequisite."
 const carKeys = ["topSpeed", "speedRating", "mapGroups", "storyDependent", "price", "availableFromChapter"]
 function collectibleProgress(sets: readonly Entity[], found: ReadonlySet<string>, supplied: boolean) {
   const mapped = new Set(sets.flatMap((e) => e.relations.filter((r) => r.rel === "located-at" && r.target.startsWith("place:")).map((r) => r.target)))
@@ -152,7 +165,7 @@ function collectibleProgress(sets: readonly Entity[], found: ReadonlySet<string>
 const unknowns = {
   "fastest-car": ["Speed ratings are not measured top speeds. Missing speeds prevent a definitive fastest-car ranking."],
   "money-per-hour": ["No sourced activity cycle times, costs or repeatability establish net money per hour."],
-  "chapter-plan": ["No verified truck cargo ranking, net or hourly profit, equipment list, mission prerequisite chain or repeatable campaign.", "Vehicle bays measure storage slots, not cargo volume or guaranteed free space."],
+  "chapter-plan": ["Unknown cargo capacity prevents a definitive truck ranking. Gross takes and story rewards do not establish net profit or income per hour.", "Vehicle bays measure storage slots, not cargo volume or guaranteed free space."],
   collectibles: ["Mapped places may cover only part of a set; a location is not proof of chapter access."],
   availability: ["Missing access evidence is unknown. Published mission order is not a prerequisite chain."]
 }
@@ -166,6 +179,13 @@ function planRows(es: readonly Entity[], params: PlannerParams, distances: Reado
     sections.push({ kind, note, total, candidates: rows.slice(0, params.limit ?? 3).map((e) => candidate(e, state, keys, places(e), linked)) })
   }
   const ofType = (type: EntityType) => es.filter((e) => e.type === type)
+  const usableByChapter = (e: Entity) => {
+    if (listed(e, state.inventory[e.type])) return true
+    if (state.chapter === undefined) return true
+    const chapter = chapterFact(e)
+    if (!credible(chapter) || typeof chapter?.value !== "number" || chapter.value > state.chapter) return false
+    return !accessGates(e, state, linked).some((g) => g.status === "unmet")
+  }
   const vehicles = ofType("vehicle")
   let progress: PlannerResult["collectibleProgress"]
   if (params.goal === "chapter-plan") {
@@ -173,11 +193,11 @@ function planRows(es: readonly Entity[], params: PlannerParams, distances: Reado
     add("hypercar", "Documented chapter gates first. Hyper is a map group, not a measured speed.", hypercars, carKeys)
     const trucks = vehicles.filter((e) => group(e, "Truck")).sort((a, b) => (numeric(b, "cargoCapacity") ?? -Infinity) - (numeric(a, "cargoCapacity") ?? -Infinity) || descending("seats")(a, b))
     add("truck", "Mapped Truck group. Ties use passenger seats for passenger capacity only; cargo capacity remains unknown.", trucks, ["mapGroups", "cargoCapacity", "seats", "price"])
-    add("storage", "Largest documented vehicle bay counts first.", ofType("property").filter((e) => numeric(e, "vehicleCapacity") !== undefined).sort(descending("vehicleCapacity")), ["vehicleCapacity", "price", "unlockRequirement"])
-    add("missions", "Missions in the supplied chapter; story order does not prove availability.", ofType("mission").filter((e) => e.chapter === state.chapter), ["chapter", "prerequisites", "rewards"])
+    add("storage", "Known vehicle bay counts, limited to owned or chapter-compatible properties when a chapter is supplied.", ofType("property").filter((e) => numeric(e, "vehicleCapacity") !== undefined && usableByChapter(e)).sort(descending("vehicleCapacity")), ["vehicleCapacity", "price", "unlockRequirement", "availableFromChapter"])
+    add("missions", "Missions in this chapter, highest documented cash reward first. Rewards are conditional; story order does not prove access.", ofType("mission").filter((e) => e.chapter === state.chapter).sort(descending("cashReward")), ["chapter", "prerequisites", "rewards", "cashReward", "requiredEquipment", "crew"])
   }
   if (params.goal === "chapter-plan" || params.goal === "money-per-hour") {
-    add("gross-takes", grossNote, ofType("robbery").filter((e) => numeric(e, "payoutMin") !== undefined && numeric(e, "payoutMax") !== undefined).sort(descending("payoutMax")), grossKeys)
+    add("gross-takes", grossNote, ofType("robbery").filter((e) => numeric(e, "payoutMin") !== undefined && numeric(e, "payoutMax") !== undefined && usableByChapter(e)).sort(descending("payoutMax")), grossKeys)
   }
   if (params.goal === "fastest-car") {
     const cars = vehicles.filter((e) => recorded(fact(e, "type")) === "car")

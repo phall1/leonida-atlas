@@ -76,11 +76,11 @@ ${tools().map((t) => `- \`${t.name}\`: ${t.description.split(". ")[0]}.`).join("
 Start with [the Chapter 3 plan](${SITE}/api/plan?goal=chapter-plan&chapter=3). For a specific save, POST JSON to \`/api/plan\` (MCP: \`plan_player_state\`). For an optimal order of mapped stops, POST JSON to \`/api/plan/tour\` (MCP: \`plan_tour\`), or pass the same body as the URL-encoded \`request\` query parameter on GET. Route times are estimates; missing unlock conditions or payout rates stay unknown. For the underlying records:
 1. \`/api/entities/chapter:3\` for the chapter's missions in order and what sources say unlocks in it.
 2. \`/api/entities?type=vehicle&where=mapGroups=Hyper\` and \`...&where=mapGroups=Truck\`; read \`coverage\`: top speed and cargo capacity are unknown in every source, so say so.
-3. \`/api/entities?type=robbery&sort=payoutMax\` for targets with security level and take value; equipment and prerequisites are unknown.
+3. \`/api/entities?type=robbery&sort=payoutMax\` for gross take ranges. Check the individual chapter, mission and equipment evidence: map visibility and free-roam access can unlock at different times.
 4. \`/api/entities?type=property&sort=vehicleCapacity\` for garages with price and slots.
 5. Cite each record's \`url\`, and keep unknowns unknown.
 
-Chapter filters: \`chapter=N\` means "available by Chapter N" (Chapters 1..N, plus records whose chapter no source gives, flagged in \`coverage\`); \`strictChapter=true\` drops those unknowns; \`inChapter=N\` means "in exactly Chapter N". Robbery targets, properties and most vehicles have no sourced chapter, so a chapter filter cannot rule them in or out: say availability is unknown. Add \`fields=key1,key2\` to return only those facts.
+Chapter filters: \`chapter=N\` means "available by Chapter N" (Chapters 1..N, plus records whose chapter no source gives, flagged in \`coverage\`); \`strictChapter=true\` drops those unknowns; \`inChapter=N\` means "in exactly Chapter N". Chapter eligibility alone does not establish completion of a prerequisite mission. Add \`fields=key1,key2\` to return only those facts.
 
 ## Data
 Sources and licences: ${SITE}/api/overview. ${overview.sources.map((s) => `${s.name} (${s.license})`).join("; ")}. Code: ${REPO} (MIT).

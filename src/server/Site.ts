@@ -95,13 +95,13 @@ const llmsFull = Effect.fn("llmsFull")(function*(atlas: AtlasApi) {
       `- ${t.name} (${t.count}): ${t.attributes.map((a) => `${a.key} ${a.known}/${t.count}`).join(", ")}`)),
     ...section("Known gaps", "Types with no or thin data, and why.", missingTypes.map((t) => `- ${t.name}: ${t.gap ?? "no records yet."}`)),
     ...section("Story chapters", "From GTA Atlas (CC BY-SA 4.0); order follows PC Gamer's published list.", chapters.items.map((c) => factLine(c, ["title", "missionCount"]))),
-    ...section("Missions in story order", "Prerequisites beyond story order, rewards and loadouts are unknown in every source.", missions.items.map((m) => factLine(m, ["chapter", "order"]))),
+    ...section("Missions in story order", "A published order does not imply a prerequisite. Read each mission's sourced requirements and rewards.", missions.items.map((m) => factLine(m, ["chapter", "order", "prerequisites", "cashReward"]))),
     ...section("Hypercars (GTAVIMap 'Hyper' spawn group)", "Top speed is unknown in every source; swankness is a desirability rating, not speed.", hyper.items.map((v) => factLine(v, vehicleKeys))),
     ...section("Super class (game files)", "", superCars.items.map((v) => factLine(v, vehicleKeys))),
     ...section("Vehicles with a published speed rating", "GTABase 0-10 ratings via GTA Atlas.", rated.items.map((v) => factLine(v, ["vehicleClass", "speedRating", "accelerationRating", "seats"]))),
     ...section("Trucks (GTAVIMap 'Truck' spawn group)", "Cargo capacity is unknown in every source.", trucks.items.map((v) => factLine(v, vehicleKeys))),
     ...section("Properties (garages and safehouses)", "Price and vehicle capacity from GTA Atlas.", properties.items.map((p) => factLine(p, ["propertyType", "price", "vehicleCapacity", "unlockRequirement"]))),
-    ...section(`Robbery targets by maximum take (top ${robberies.items.length} of ${robberies.total} with a take value)`, "Security, take and valuables from GTAVIMap. Required equipment, prerequisites and crew size are unknown in every source.", robberies.items.map((r) =>
+    ...section(`Robbery targets by maximum take (top ${robberies.items.length} of ${robberies.total} with a take value)`, "Gross takes are conditional. Check chapter and mission prerequisites on the linked record before including a target in a plan.", robberies.items.map((r) =>
       factLine(r, ["targetKind", "securityLevel", "payoutMin", "payoutMax", "vaults", "safes", "valuables"]))),
     ...section("Named valuables (rewards)", "", rewards.items.map((r) => factLine(r, ["kind", "foundIn"]))),
     ...section("Weapons with a published price", "", weapons.items.map((w) => factLine(w, ["weaponClass", "price"]))),
