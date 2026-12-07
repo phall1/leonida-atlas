@@ -101,6 +101,13 @@ const controls = (node: HTMLElement, engine: MapEngine) => {
     set(on)
   })
   node.appendChild(tilt)
+  // The cinematic world (/3d/): a sibling page, so a plain link.
+  const world = document.createElement("a")
+  world.className = "hud-btn atlas-world"
+  world.href = "/3d/"
+  world.textContent = "World"
+  world.setAttribute("aria-label", "Fly over Leonida in the 3D world")
+  node.appendChild(world)
   // Two-finger tilts flip it too.
   node.addEventListener("pointerup", () => setTimeout(() => set(engine.tilted), 0))
   return { syncTilt: () => set(engine.tilted) }

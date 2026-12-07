@@ -16,6 +16,8 @@ body {
 .map-wait .atlas-gl, .map-wait .atlas-overlay { opacity: 0; }
 .atlas-tilt { position: absolute; z-index: 5; right: calc(12px + env(safe-area-inset-right)); top: max(12px, env(safe-area-inset-top)); transition: background .2s, color .2s, transform .15s; }
 .atlas-tilt:active { transform: scale(.94); }
+.hud-btn.atlas-world { position: absolute; z-index: 5; width: auto; padding: 0 14px; display: flex; align-items: center; justify-content: center; box-sizing: border-box; text-decoration: none; right: calc(68px + env(safe-area-inset-right)); top: max(12px, env(safe-area-inset-top)); transition: transform .15s; }
+.atlas-world:active { transform: scale(.94); }
 @media (min-width: 640px) { .atlas-zoom { top: 64px; } }
 @media (prefers-reduced-motion: reduce) { .atlas-gl, .atlas-overlay, .atlas-tilt { transition: none; } }
 /* With the app up, the page underneath (the server-rendered summary) doesn't scroll. */
