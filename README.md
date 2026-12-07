@@ -48,7 +48,7 @@ bun run check    # types, lint, tests
 bun run deploy
 ```
 
-Data: `bun run data:fetch`, then `bun run data:build`. Sources are registered in `scripts/sources.ts`. Hand-curated places go in `data/curated/*.json`, validated by CI. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Data: `bun run data:fetch`, then `bun run data:build`. Sources are registered in `scripts/sources.ts`. Hand-curated places go in `data/curated/*.json` and building footprints in `data/buildings/*.json` (`bun run buildings:import`), both validated by CI. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Stack: Effect 4, Bun, a custom WebGL2 map engine, Cloudflare Workers with a SQLite Durable Object, deployed by Alchemy. `src/domain` is the single contract for the API, MCP and web client.
 

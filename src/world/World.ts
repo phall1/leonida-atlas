@@ -27,7 +27,7 @@ import {
   terrainMaterial,
   vegetationMaterial
 } from "./materials.ts"
-import { buildingInstances, occupancy, palmGeometry, plantMatrices, plants, roadGeometry, terrainGeometry, treeGeometry } from "./meshes.ts"
+import { buildingGeometry, occupancy, palmGeometry, plantMatrices, plants, roadGeometry, terrainGeometry, treeGeometry } from "./meshes.ts"
 import { toGame, toScene } from "./scene.ts"
 import { TileQueue } from "./stream.ts"
 
@@ -299,12 +299,8 @@ export class World extends Group {
         features.add(mesh)
       }
       if (tile.buildings.length > 0) {
-        const { geometry, matrices, count } = buildingInstances(tile.buildings)
-        const mesh = new InstancedMesh(geometry, this.materials.building, count)
-        mesh.instanceMatrix.array.set(matrices)
-        mesh.instanceMatrix.needsUpdate = true
+        const mesh = new Mesh(buildingGeometry(tile.buildings), this.materials.building)
         mesh.matrixAutoUpdate = false
-        mesh.computeBoundingSphere()
         features.add(mesh)
       }
       node.features = features

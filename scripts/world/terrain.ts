@@ -4,7 +4,7 @@ import { ORIGIN } from "../../src/world/format.ts"
  * basemap, and a heightfield interpolated from sparse heights (road z, place z,
  * the coast at sea level).
  */
-import { blurField, distanceTo, fillPolygon, type Grid, pushPull, type Ring, signedDistance, strokeLine, toCell, worldGrid } from "./raster.ts"
+import { blurField, distanceTo, fillPolygon, type Grid, pushPull, type Ring, signedDistance, toCell, worldGrid } from "./raster.ts"
 
 export type Polygon = ReadonlyArray<Ring>
 export type Line = { readonly cls: "major" | "minor" | "track"; readonly z: number; readonly pts: ReadonlyArray<readonly [number, number]> }
@@ -266,13 +266,6 @@ export const heightfield = (
   const smooth = blurField(grid, h, 1, 1)
   for (let i = 0; i < n; i++) if (lake[i]! < 0) h[i] = smooth[i]!
   return { grid, heights: h, lake, levels }
-}
-
-/** Marks road surfaces (with a margin) on a mask: where buildings may not stand. */
-export const roadMask = (grid: Grid, lines: ReadonlyArray<Line>): Uint8Array => {
-  const m = new Uint8Array(grid.w * grid.h)
-  for (const l of lines) strokeLine(grid, m, l.pts, l.cls === "major" ? 10 : l.cls === "minor" ? 5.5 : 3)
-  return m
 }
 
 export { distanceTo }

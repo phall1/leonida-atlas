@@ -1,17 +1,17 @@
 /**
  * Geometry built in the browser from decoded tiles: terrain grids with
- * skirts, road ribbons with elevated decks and pillars, building instances
+ * skirts, road ribbons with elevated decks and pillars, recorded buildings
  * and vegetation instances. Plain three.js buffers; materials come from
  * `materials.ts`.
  */
 import {
-  BoxGeometry,
   BufferAttribute,
   BufferGeometry,
   Float32BufferAttribute,
-  InstancedBufferAttribute,
   Matrix4,
   Quaternion,
+  ShapeUtils,
+  Vector2,
   Vector3
 } from "three"
 import { type Building, fieldAt, FIELD, FIELDS, fieldRange, heightAt, type Tile, tileOrigin, tileSize } from "./format.ts"
@@ -217,40 +217,70 @@ export const roadGeometry = (tile: Tile, ground: (x: number, y: number) => numbe
   return g
 }
 
-/** A unit box standing on y = 0, shared by every building tile. */
-const unitBox = (() => {
-  const box = new BoxGeometry(1, 1, 1)
-  box.translate(0, 0.5, 0)
-  return box
-})()
-
 /** Sinks a building into the ground so it never floats over a coarser terrain. */
 const SINK = 4
 
-/** Per-tile building instances: matrices and (width, depth, height, style + seed / 2). */
-export const buildingInstances = (buildings: ReadonlyArray<Building>) => {
-  const geometry = new BufferGeometry()
-  geometry.setIndex(unitBox.getIndex())
-  geometry.setAttribute("position", unitBox.getAttribute("position"))
-  geometry.setAttribute("normal", unitBox.getAttribute("normal"))
-  const data = new Float32Array(buildings.length * 4)
-  const matrices = new Float32Array(buildings.length * 16)
-  const m = new Matrix4()
-  const q = new Quaternion()
-  const up = new Vector3(0, 1, 0)
-  const s = new Vector3()
-  const p = new Vector3()
-  buildings.forEach((b, i) => {
-    const [x, y, z] = toScene(b.x, b.y, b.z - SINK)
-    p.set(x, y, z)
-    q.setFromAxisAngle(up, b.angle)
-    s.set(b.width, b.height + SINK, b.depth)
-    m.compose(p, q, s).toArray(matrices, i * 16)
-    const seed = (Math.sin(b.x * 12.9898 + b.y * 78.233) * 43758.5453) % 1
-    data.set([b.width, b.depth, b.height + SINK, b.style + Math.abs(seed) * 0.5], i * 4)
-  })
-  geometry.setAttribute("building", new InstancedBufferAttribute(data, 4))
-  return { geometry, matrices, count: buildings.length }
+/** Whether game-metre (x, y) is inside a footprint ring (x, y pairs). */
+export const insideFootprint = (ring: Float32Array, x: number, y: number) => {
+  let inside = false
+  const n = ring.length / 2
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const [xi, yi, xj, yj] = [ring[i * 2]!, ring[i * 2 + 1]!, ring[j * 2]!, ring[j * 2 + 1]!]
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside
+  }
+  return inside
+}
+
+/**
+ * A tile's recorded buildings as one mesh: each footprint extruded from its
+ * base to its roof, walls and a flat roof. `building` is (metres along the
+ * wall, metres above the base, height, 1 when a source records the height).
+ */
+export const buildingGeometry = (buildings: ReadonlyArray<Building>): BufferGeometry => {
+  const position: Array<number> = []
+  const normal: Array<number> = []
+  const data: Array<number> = []
+  const index: Array<number> = []
+  const vertex = (x: number, y: number, z: number, n: readonly [number, number, number], u: number, up: number, b: Building) => {
+    position.push(...toScene(x, y, z))
+    normal.push(...n)
+    data.push(u, up, b.height, b.known ? 1 : 0)
+    return position.length / 3 - 1
+  }
+  for (const b of buildings) {
+    const ring = b.footprint
+    const count = ring.length / 2
+    if (count < 3) continue
+    const bottom = b.z - SINK
+    const top = b.z + b.height
+    // Walls: one quad per edge, normals outward (the ring is counter-clockwise).
+    let u = 0
+    for (let i = 0; i < count; i++) {
+      const [ax, ay] = [ring[i * 2]!, ring[i * 2 + 1]!]
+      const [bx, by] = [ring[((i + 1) % count) * 2]!, ring[((i + 1) % count) * 2 + 1]!]
+      const len = Math.hypot(bx - ax, by - ay) || 1
+      // Game (dy, −dx) outward; scene z is −north.
+      const n = [(by - ay) / len, 0, (bx - ax) / len] as const
+      const a0 = vertex(ax, ay, bottom, n, u, -SINK, b)
+      const b0 = vertex(bx, by, bottom, n, u + len, -SINK, b)
+      const a1 = vertex(ax, ay, top, n, u, b.height, b)
+      const b1 = vertex(bx, by, top, n, u + len, b.height, b)
+      index.push(a0, b0, a1, a1, b0, b1)
+      u += len
+    }
+    // Roof: the footprint triangulated.
+    const contour = Array.from({ length: count }, (_, i) => new Vector2(ring[i * 2]!, ring[i * 2 + 1]!))
+    const first = position.length / 3
+    for (const p of contour) vertex(p.x, p.y, top, [0, 1, 0], 0, b.height, b)
+    for (const [i, j, k] of ShapeUtils.triangulateShape(contour, [])) index.push(first + i!, first + j!, first + k!)
+  }
+  const g = new BufferGeometry()
+  g.setAttribute("position", new Float32BufferAttribute(position, 3))
+  g.setAttribute("normal", new Float32BufferAttribute(normal, 3))
+  g.setAttribute("building", new Float32BufferAttribute(data, 4))
+  g.setIndex(index)
+  g.computeBoundingSphere()
+  return g
 }
 
 // ---- Vegetation ----
@@ -449,7 +479,19 @@ export const plantMatrices = (list: ReadonlyArray<Plant>): Float32Array => {
   return out
 }
 
-/** A coarse occupancy grid of a tile's area: its roads, for placing plants. */
+/** Marks every grid cell inside a footprint. */
+const markFootprint = (ring: Float32Array, mark: (x: number, y: number) => void, res: number) => {
+  let [minX, minY, maxX, maxY] = [Infinity, Infinity, -Infinity, -Infinity]
+  for (let i = 0; i < ring.length; i += 2) {
+    minX = Math.min(minX, ring[i]!)
+    maxX = Math.max(maxX, ring[i]!)
+    minY = Math.min(minY, ring[i + 1]!)
+    maxY = Math.max(maxY, ring[i + 1]!)
+  }
+  for (let x = minX - 2; x <= maxX + 2; x += res) for (let y = minY - 2; y <= maxY + 2; y += res) if (insideFootprint(ring, x, y)) mark(x, y)
+}
+
+/** A coarse occupancy grid of a tile's area: its roads and buildings, for placing plants. */
 export const occupancy = (tile: Tile, roadsFrom: ReadonlyArray<Tile>) => {
   const size = tileSize(tile.level)
   const { x: ox, y: oy } = tileOrigin(tile.level, tile.col, tile.row)
@@ -462,6 +504,7 @@ export const occupancy = (tile: Tile, roadsFrom: ReadonlyArray<Tile>) => {
     if (i >= 0 && j >= 0 && i < n && j < n) grid[j * n + i] = 1
   }
   for (const t of roadsFrom) {
+    for (const b of t.buildings) markFootprint(b.footprint, mark, res)
     for (const r of t.roads) {
       const half = (HALF_WIDTH[r.cls] ?? 3) + 1
       const p = r.points

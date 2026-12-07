@@ -40,6 +40,16 @@ Open an issue with the **Data correction** or **New place** template. Say how yo
 
 By opening a pull request with data, you agree to license that data under CC BY 4.0 (see `DATA-LICENSE.md`).
 
+## Add buildings
+
+The 3D world draws only buildings recorded in `data/buildings/`. Nothing is generated.
+
+1. Trace footprints as polygons in any GIS tool (QGIS works) over the basemap (`public/basemap/*.geojson`), where lng = x / 111319.49 and lat = y / 111319.49. Give a feature `height` in metres and `height_status` when you know it, and `name` or `place` (a place id) when it is one.
+2. Convert and check: `bun run buildings:import traced.geojson --source community`. This writes `data/buildings/community.json`. Pass `--status` to give every height the same status. A height with no status is refused.
+3. `bun run world:build`, then look at `/3d/`. `bun run check` (`test/buildings.test.ts`) validates every file as CI does: schema, ids, sources, places, footprints inside Leonida, not self-crossing, and a height that agrees with its status.
+
+A footprint without a height is fine: it is drawn as a flat plate, and its height stays `unknown`. Trace footprints yourself or take them from a source that allows reuse. Do not use models or collision meshes taken from the game files.
+
 ## Rules for facts
 
 - **Never guess.** A missing fact stays missing, and the atlas shows it as `unknown`. A guess presented as a fact is worse than a gap.

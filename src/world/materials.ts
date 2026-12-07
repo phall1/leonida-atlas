@@ -187,97 +187,25 @@ export const skyMaterial = () => {
 }
 
 /**
- * Buildings: unit boxes (x, z in −0.5 … 0.5, y in 0 … 1) scaled per instance.
- * `building` is (width, depth, height, style + seed / 2) per instance.
+ * Recorded buildings, drawn as a plain massing model: no invented facades.
+ * `building` is (metres along the wall, metres above the base, height, known).
+ * A footprint whose height no source records is a darker low plate.
  */
 export const buildingMaterial = () => {
-  const material = new MeshBasicNodeMaterial()
+  const material = new MeshBasicNodeMaterial({ side: DoubleSide })
   const b = attribute("building", "vec4")
   material.colorNode = Fn(() => {
-    const width = b.x
-    const depth = b.y
-    const height = b.z
-    const style = floor(b.w)
-    const seed = fract(b.w).mul(2)
-    const local = positionLocal
+    const up = b.y
+    const known = b.w
     const n = normalize(normalWorld)
-    const v = viewDir()
     const roof = step(0.5, n.y)
-    // Facade coordinates in metres: along the face and up it.
-    const onX = step(0.5, abs(attribute("normal", "vec3").x))
-    const u = mix(local.x.mul(width), local.z.mul(depth), onX)
-    const y = local.y.mul(height)
-    const isDeco = step(-0.5, style).mul(step(style, 0.5))
-    const isHouse = step(0.5, style).mul(step(style, 1.5))
-    const isConcrete = step(1.5, style).mul(step(style, 2.5))
-    const isGlass = step(2.5, style).mul(step(style, 3.5))
-    const isCondo = step(3.5, style).mul(step(style, 4.5))
-    const isShed = step(4.5, style)
-    const floorHeight = mix(float(3.6), float(4.1), isGlass).mul(mix(float(1), float(1.25), isShed))
-    const bay = mix(float(3.2), float(1.9), isGlass)
-    const fu = fract(u.div(bay))
-    const fv = fract(y.div(floorHeight))
-    const floorId = floor(y.div(floorHeight))
-    const bayId = floor(u.div(bay))
-    // Window openings: wide glazing on towers, punched windows on stucco.
-    const ww = mix(float(0.34), float(0.44), isGlass.add(isCondo).min(1))
-    const sharp = smoothstep(ww.add(0.04), ww, abs(fu.sub(0.5))).mul(smoothstep(0.24, 0.3, fv)).mul(smoothstep(0.9, 0.84, fv))
-    // Where a pixel covers most of a window bay, draw the average instead of aliasing into moiré.
-    const footprint = max(fwidth(u).div(bay), fwidth(y).div(floorHeight))
-    const window = mix(sharp, ww.mul(2).mul(0.6), smoothstep(0.25, 0.7, footprint))
-    const groundFloor = step(y, 0.4)
-    const hasWindows = float(1).sub(isShed).mul(float(1).sub(roof)).mul(float(1).sub(groundFloor))
-    const glazing = window.mul(hasWindows)
-    // Wall colours by style; deco picks a pastel from the seed.
-    const pastel = mix(
-      mix(rgb(0.85, 0.42, 0.52), rgb(0.42, 0.78, 0.66), step(0.33, seed)),
-      mix(rgb(0.95, 0.66, 0.45), rgb(0.62, 0.58, 0.86), step(0.5, fract(seed.mul(7.3)))),
-      step(0.66, seed)
-    )
-    const pastelSoft = mix(pastel, rgb(0.92, 0.88, 0.78), step(0.8, fract(seed.mul(3.7))).mul(0.8))
-    let wall: N = rgb(0.5, 0.5, 0.48)
-    wall = mix(wall, pastelSoft, isDeco)
-    wall = mix(wall, mix(rgb(0.82, 0.79, 0.72), rgb(0.9, 0.86, 0.74), seed), isHouse)
-    wall = mix(wall, mix(rgb(0.42, 0.42, 0.4), rgb(0.6, 0.58, 0.54), seed), isConcrete)
-    wall = mix(wall, mix(rgb(0.16, 0.2, 0.22), rgb(0.3, 0.32, 0.34), seed), isGlass)
-    wall = mix(wall, rgb(0.86, 0.86, 0.84), isCondo)
-    wall = mix(wall, mix(rgb(0.4, 0.4, 0.37), rgb(0.55, 0.5, 0.44), seed), isShed)
-    // Condo balconies: white slab edges every floor.
-    const slab = smoothstep(0.08, 0.02, fv).mul(isCondo.add(isGlass.mul(0.5)))
-    wall = mix(wall, rgb(0.9, 0.9, 0.88), slab)
-    const roofColor = mix(
-      mix(rgb(0.34, 0.33, 0.31), rgb(0.5, 0.49, 0.47), seed),
-      mix(rgb(0.42, 0.15, 0.07), rgb(0.55, 0.24, 0.12), seed),
-      isHouse
-    )
-    const albedo = mix(wall, roofColor, roof)
-    // Contact shadow at the foot, darker corners.
-    const ao = mix(float(0.55), float(1), smoothstep(0, 7, y)).mul(mix(float(1), float(0.85), roof.mul(0)))
-    const wallLit = lit(albedo, n, float(1)).mul(ao)
-    // Glass: the sky in reflection, a dark interior behind it.
-    const f = fresnel(n, v, float(0.06))
-    const r = reflect(v.negate(), n)
-    const sky = skyColor(normalize(vec3(r.x, max(r.y, -0.2), r.z)))
-    const glassTint = mix(rgb(0.02, 0.035, 0.045), rgb(0.03, 0.07, 0.08), isGlass)
-    const half = normalize(Sky.lightDir.add(v))
-    const glint = Sky.light.mul(pow(max(dot(n, half), 0), 220).mul(3))
-    const glass = mix(glassTint.mul(Sky.ambient.add(0.15)), sky, f.mul(1.3).min(1)).add(glint)
-    // Night: some windows lit, warm or cool, more in the evening.
-    const roll = hash2(vec2(floorId.add(seed.mul(97)), bayId.add(seed.mul(331))))
-    const share = mix(float(0.22), float(0.34), isGlass.add(isCondo).min(1))
-    const on = mix(step(float(1).sub(share), roll), share.mul(0.55), smoothstep(0.25, 0.7, footprint)).mul(Sky.night)
-    const lamp = mix(rgb(1, 0.62, 0.3), rgb(0.75, 0.85, 1), step(0.7, hash2(vec2(roll, seed))))
-    const lit2 = lamp.mul(on).mul(hash2(vec2(bayId, floorId)).mul(1.1).add(0.7))
-    const glassColor = glass.add(lit2)
-    // Tower crowns glow at night: the Vice City skyline's neon tops.
-    const tall = step(55, height).mul(isGlass.add(isCondo).min(1))
-    const crownBand = smoothstep(height.sub(5), height.sub(3.5), y).mul(smoothstep(height, height.sub(0.6), y)).mul(float(1).sub(roof))
-    const neon = mix(mix(rgb(1, 0.1, 0.55), rgb(0.1, 0.85, 1), step(0.4, seed)), rgb(0.6, 0.25, 1), step(0.75, seed))
-    const crown = neon.mul(crownBand).mul(tall).mul(Sky.night).mul(7)
-    // Street level glows at night: shopfronts.
-    const shops = rgb(1, 0.7, 0.4).mul(smoothstep(4.2, 1.2, y).mul(smoothstep(0.2, 1, y))).mul(float(1).sub(roof)).mul(float(1).sub(isHouse)).mul(Sky.night).mul(0.8)
-    const color = mix(wallLit, glassColor, glazing).add(crown).add(shops)
-    return haze(color, positionWorld)
+    const wall = rgb(0.74, 0.72, 0.68)
+    const top = rgb(0.8, 0.79, 0.76)
+    const plate = rgb(0.36, 0.35, 0.33)
+    const albedo = mix(plate, mix(wall, top, roof), known)
+    // Contact shadow at the foot of the walls.
+    const ao = mix(float(0.6), float(1), smoothstep(0, 6, up).max(roof))
+    return haze(lit(albedo, n, float(1)).mul(ao), positionWorld)
   })()
   return material
 }

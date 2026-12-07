@@ -45,22 +45,6 @@ export const tileOrigin = (level: number, col: number, row: number) => ({
 export const RoadClass = { major: 0, minor: 1, track: 2 } as const
 export type RoadClass = (typeof RoadClass)[keyof typeof RoadClass]
 
-/** Building styles, chosen at build time from the district and height. */
-export const Style = {
-  /** Pastel art-deco low-rise: the beachfront. */
-  deco: 0,
-  /** White stucco houses with tiled roofs: suburbs. */
-  house: 1,
-  /** Concrete mid-rise. */
-  concrete: 2,
-  /** Blue-green glass towers: downtown. */
-  glass: 3,
-  /** White condo towers with balconies: the beach towers. */
-  condo: 4,
-  /** Warehouses and sheds. */
-  industrial: 5
-} as const
-
 export type Road = {
   readonly cls: number
   readonly elevated: boolean
@@ -68,18 +52,20 @@ export type Road = {
   readonly points: Float32Array
 }
 
+/** A recorded building (see `src/domain/Buildings.ts`): a footprint extruded from its base. */
 export type Building = {
-  readonly x: number
-  readonly y: number
-  /** Ground height at the footprint's lowest corner. */
+  /** Ground height under the building, metres. */
   readonly z: number
-  readonly width: number
-  readonly depth: number
+  /** Metres from base to roof. A building of unknown height is drawn as a low plate. */
   readonly height: number
-  /** Radians, counter-clockwise from east. */
-  readonly angle: number
-  readonly style: number
+  /** Whether a source records the height. */
+  readonly known: boolean
+  /** The outer ring, x, y per vertex, game metres, counter-clockwise. */
+  readonly footprint: Float32Array
 }
+
+/** The plate height drawn for a footprint whose height no source records. */
+export const UNKNOWN_HEIGHT = 1.2
 
 export type Tile = {
   readonly level: number
@@ -96,7 +82,7 @@ export type Tile = {
 }
 
 const MAGIC = 0x4c574c44 // "LWLD"
-const VERSION = 1
+const VERSION = 2
 
 /** Little-endian byte writer that grows as needed. */
 class Writer {
@@ -141,8 +127,8 @@ const TAU = Math.PI * 2
 
 /**
  * Encodes a tile. Heights are 16-bit steps between the tile's min and max;
- * road and building positions are 16-bit steps across the tile (plus a margin,
- * since roads and buildings may overhang it by up to half a tile).
+ * road and footprint vertices are 16-bit steps across the tile (plus a margin,
+ * since roads and buildings may overhang it by up to half a tile): 6 cm or finer.
  */
 export const encodeTile = (tile: Tile): Uint8Array<ArrayBuffer> => {
   const w = new Writer()
@@ -174,14 +160,15 @@ export const encodeTile = (tile: Tile): Uint8Array<ArrayBuffer> => {
   }
   w.u32(tile.buildings.length)
   for (const b of tile.buildings) {
-    w.u16(px(b.x))
-    w.u16(py(b.y))
+    const n = b.footprint.length / 2
     w.i16(clampInt(b.z * 10, -32768, 32767))
-    w.u8(clampInt(b.width * 2, 1, 255))
-    w.u8(clampInt(b.depth * 2, 1, 255))
     w.u16(clampInt(b.height * 10, 1, 65535))
-    w.u8(clampInt((((b.angle % Math.PI) + Math.PI) % Math.PI) / Math.PI * 256, 0, 255) % 256)
-    w.u8(b.style)
+    w.u8(b.known ? 1 : 0)
+    w.u16(n)
+    for (let i = 0; i < n; i++) {
+      w.u16(px(b.footprint[i * 2]!))
+      w.u16(py(b.footprint[i * 2 + 1]!))
+    }
   }
   return w.done()
 }
@@ -220,15 +207,16 @@ export const decodeTile = (bytes: Uint8Array): Tile => {
   const buildingCount = r.u32()
   const buildings: Array<Building> = []
   for (let k = 0; k < buildingCount; k++) {
-    const x = ux(r.u16())
-    const y = uy(r.u16())
     const z = r.i16() / 10
-    const width = r.u8() / 2
-    const depth = r.u8() / 2
     const height = r.u16() / 10
-    const angle = (r.u8() / 256) * Math.PI
-    const style = r.u8()
-    buildings.push({ x, y, z, width, depth, height, angle, style })
+    const known = r.u8() === 1
+    const n = r.u16()
+    const footprint = new Float32Array(n * 2)
+    for (let i = 0; i < n; i++) {
+      footprint[i * 2] = ux(r.u16())
+      footprint[i * 2 + 1] = uy(r.u16())
+    }
+    buildings.push({ z, height, known, footprint })
   }
   return { level, col, row, heights, minHeight, maxHeight, fields, roads, buildings }
 }
@@ -268,9 +256,6 @@ export const fieldAt = (tile: Tile, k: number, x: number, y: number): number => 
   const v = (at(ix, iy) * (1 - tx) + at(ix + 1, iy) * tx) * (1 - ty) + (at(ix, iy + 1) * (1 - tx) + at(ix + 1, iy + 1) * tx) * ty
   return (v / 127) * fieldRange(tile.level)
 }
-
-/** Normalises an angle to [0, π): buildings are symmetric under a half turn. */
-export const halfTurn = (a: number) => ((a % Math.PI) + Math.PI) % Math.PI
 
 /** The world manifest (`public/3d/world.json`). */
 export type Manifest = {

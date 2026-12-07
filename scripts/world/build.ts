@@ -2,8 +2,8 @@
  * Builds the 3D world's streaming tiles into `public/3d/` from our own data:
  * the traced basemap (land, landcover, roads with heights) and the places'
  * recorded heights. Nothing here comes from Rockstar's assets; terrain, coast,
- * and roads are interpolated from it. There are no buildings: no source we
- * may use records their footprints or heights, and we do not invent them.
+ * and roads are interpolated from it. Buildings are only those recorded in
+ * `data/buildings/` (see `src/domain/Buildings.ts`); none are invented.
  *
  *   bun scripts/world/build.ts            # build (skips when inputs are unchanged)
  *   bun scripts/world/build.ts --force    # rebuild
@@ -16,6 +16,7 @@
  */
 import { mkdir, rm } from "node:fs/promises"
 import {
+  type Building,
   encodeTile,
   FIELD,
   FIELDS,
@@ -35,8 +36,9 @@ import {
   tileOrigin,
   tileSize
 } from "../../src/world/format.ts"
-import { cellAt, type Grid, sample, worldGrid } from "./raster.ts"
-import { fields as distanceFields, type HeightSample, heightfield, type Line, type Polygon, rasterMasks, roadMask } from "./terrain.ts"
+import { buildingFiles, centreOf, loadBuildings, toWorldBuilding } from "./buildings.ts"
+import { type Grid, sample } from "./raster.ts"
+import { fields as distanceFields, type HeightSample, heightfield, type Line, type Polygon, rasterMasks } from "./terrain.ts"
 
 const args = new Set(process.argv.slice(2))
 const OUT = "public/3d"
@@ -57,6 +59,7 @@ type Atlas = {
   readonly categories: ReadonlyArray<{ readonly id: string; readonly layer: string; readonly name?: string }>
   readonly regions: ReadonlyArray<{ readonly name: string; readonly kind: string; readonly position: { x: number; y: number }; readonly importance: number }>
   readonly places: ReadonlyArray<Place>
+  readonly sources: ReadonlyArray<{ readonly id: string }>
 }
 
 const INPUTS = [
@@ -67,7 +70,10 @@ const INPUTS = [
   "scripts/world/build.ts",
   "scripts/world/terrain.ts",
   "scripts/world/raster.ts",
-  "src/world/format.ts"
+  "src/world/format.ts",
+  "scripts/world/buildings.ts",
+  "src/domain/Buildings.ts",
+  ...buildingFiles()
 ]
 
 /** A hash of every input, so an unchanged world is not rebuilt. */
@@ -111,7 +117,6 @@ log(`loaded ${land.length} land polygons, ${cover.length} cover polygons, ${line
 
 // 1. Class masks and distance fields at 4 m.
 const masks = rasterMasks(4, land, cover)
-const roadsMask = roadMask(masks.grid, lines)
 const sdf = distanceFields(masks)
 log("masks and distance fields")
 const coastAt = (x: number, y: number) => sample(masks.grid, sdf.land, x, y)
@@ -331,6 +336,27 @@ for (const { level, classes, tolerance } of ROAD_LEVELS) {
   }
 }
 
+/** Recorded buildings: level 2 owns all; level 1 the tall or large; level 0 the towers. */
+const recorded = await loadBuildings({ sources: new Set(atlas.sources.map((s) => s.id)), places: new Set(atlas.places.map((p) => p.id)) })
+const buildings = recorded.flatMap((file) => file.buildings.map((b) => toWorldBuilding(b, groundAt)))
+const knownHeights = buildings.filter((b) => b.known).length
+log(`${buildings.length} recorded buildings, ${knownHeights} with a known height`)
+const BUILDING_LEVELS: ReadonlyArray<{ level: number; keep: (b: Building) => boolean }> = [
+  { level: 0, keep: (b) => b.known && b.height >= 100 },
+  { level: 1, keep: (b) => b.known && b.height >= 30 },
+  { level: 2, keep: () => true }
+]
+const buildingsByTile = new Map<string, Array<Building>>()
+for (const { level, keep } of BUILDING_LEVELS) {
+  for (const b of buildings) {
+    if (!keep(b)) continue
+    const key = `${level}/${ownerOf(level, ...centreOf(b))}`
+    const list = buildingsByTile.get(key) ?? []
+    list.push(b)
+    buildingsByTile.set(key, list)
+  }
+}
+
 // 7. Encode tiles.
 await rm(`${OUT}/t`, { recursive: true, force: true })
 await rm(`${OUT}/p`, { recursive: true, force: true })
@@ -384,7 +410,7 @@ for (let level = 0; level <= MAX_LEVEL; level++) {
       maxHeight,
       fields,
       roads: roadsByTile.get(key) ?? [],
-      buildings: []
+      buildings: buildingsByTile.get(key) ?? []
     }
     const gz = Bun.gzipSync(encodeTile(tile), { level: 9 })
     bytes += gz.length
@@ -438,7 +464,7 @@ const manifest: Manifest = {
   bounds: { minX: -9600, minY: -7936, maxX: 2432, maxY: 9472 },
   regions: atlas.regions.map((r) => ({ name: r.name, kind: r.kind, x: Math.round(r.position.x), y: Math.round(r.position.y), importance: r.importance })),
   heights: { min: Math.round(worldMin * 10) / 10, max: Math.round(worldMax * 10) / 10 },
-  counts: { buildings: 0, roads: worldRoads.length, pois: poiCount, tiles: tileKeys.flat().length, bytes }
+  counts: { buildings: buildings.length, buildingHeights: knownHeights, roads: worldRoads.length, pois: poiCount, tiles: tileKeys.flat().length, bytes }
 }
 await Bun.write(`${OUT}/world.json`, JSON.stringify(manifest))
 log(`wrote ${tileKeys.flat().length} tiles, ${(bytes / 1e6).toFixed(1)} MB gzipped`)
