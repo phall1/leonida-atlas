@@ -156,8 +156,9 @@ void main() {
   float fade = clamp((zoom - minz) / 0.7, 0.0, 1.0);
   if (fade <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   bool found = (a_state.x & 1u) == 1u;
-  float icon = (tier == 0u || zoom > 15.6) ? 1.0 : 0.0;
-  float r = tier == 0u ? mix(6.5, 12.5, clamp((zoom - 10.5) / 4.5, 0.0, 1.0))
+  // Highlights are small dots over the whole island and become glyph blips from zoom 12, a district's view.
+  float icon = ((tier == 0u && zoom > 12.0) || zoom > 15.6) ? 1.0 : 0.0;
+  float r = tier == 0u ? (icon > 0.5 ? mix(7.5, 12.5, clamp((zoom - 12.0) / 3.5, 0.0, 1.0)) : mix(2.6, 4.4, clamp((zoom - 9.5) / 2.5, 0.0, 1.0)))
     : icon > 0.5 ? mix(8.0, 11.0, clamp((zoom - 15.6) / 2.5, 0.0, 1.0))
     : mix(2.6, 6.0, clamp((zoom - 12.0) / 3.6, 0.0, 1.0));
   vec2 corner = vec2(VID % 2 == 0 ? -1.0 : 1.0, VID < 2 ? -1.0 : 1.0);

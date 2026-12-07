@@ -1,24 +1,12 @@
 /**
- * What the static first paint (`shell.svg`, inlined by Vite) and the live map
- * share, so the map takes over without a jump: the island's bounds, where it
- * sits on screen, and the palette.
+ * The first paint, written into index.html at build time (vite.config.ts):
+ * the landing (a golden-hour render of Vice City from our own 3D world, the
+ * wordmark, one search field and four things to do) and, for deep links, a
+ * quiet placeholder of the map's panel. Everything here works before any
+ * script: tiles are links (`/?intent=cars`) and the search is a GET form
+ * (`/?q=…`), so a tap during start-up still lands where it meant to. Once
+ * the app is up, `AttachLanding` (Landing.ts) takes the same elements over.
  */
-
-/** Things players come here for, in their words. Each runs as a search. */
-export const CHIPS: ReadonlyArray<{ readonly label: string; readonly query: string }> = [
-  { label: "fast car", query: "fast car" },
-  { label: "rob a store", query: "rob a store" },
-  { label: "flamingos", query: "flamingos" },
-  { label: "gun store", query: "gun store" },
-  { label: "bank job", query: "bank" },
-  { label: "treasure", query: "treasure" },
-  { label: "legendary animals", query: "legendary" },
-  { label: "UFO", query: "ufo" },
-  { label: "stunt jumps", query: "stunt jumps" },
-  { label: "mod shop", query: "mod shop" },
-  { label: "luxury watches", query: "watches" },
-  { label: "safehouse", query: "safehouse" }
-]
 
 /** The traced island's extent in game metres (public/basemap/meta.json). */
 export const SHELL_BOUNDS = { minX: -9600, minY: -7936, maxX: 2432, maxY: 9472 } as const
@@ -29,47 +17,119 @@ export const MAP_BOUNDS = { minX: SHELL_BOUNDS.minX - 2000, minY: SHELL_BOUNDS.m
 /** Breakpoint between the phone bottom sheet and the desktop side panel (Tailwind `sm`). */
 export const DESKTOP_MIN_WIDTH = 640
 
-/** Space kept clear around the island in the first view: beside the panel on desktop, above the sheet on phones. */
+/** Space kept clear around the island in the first map view: beside the panel on desktop, between the HUD and the sheet on phones. */
 export const FIT_PADDING = {
   desktop: { top: 28, right: 72, bottom: 28, left: 440 },
-  phone: { top: 20, right: 16, bottom: 132, left: 16 }
+  phone: { top: 64, right: 6, bottom: 150, left: 6 }
 } as const
 
-export const SHELL_COLORS = {
-  water: "#0a1822",
-  land: "#1a242b",
-  urban: "#222d36",
-  green: "#172b22",
-  sand: "#34322a",
-  wetland: "#16302c",
-  road: "#c39a55",
-  minor: "#3d4b54",
-  path: "#334149"
+/** The map at dusk: harbour-blue water, warm land, amber highways. */
+export const MAP_COLORS = {
+  water: "#0b1727",
+  land: "#1b232e",
+  urban: "#232c3a",
+  green: "#18291f",
+  sand: "#3a3529",
+  wetland: "#152c2c",
+  road: "#b88d63",
+  minor: "#3f4a58",
+  path: "#36414f"
 } as const
 
-/** The CSS that places the inline SVG exactly where the map will fit the island. */
-export const shellCss = () => {
-  const box = (p: { top: number; right: number; bottom: number; left: number }) =>
-    `top:${p.top}px;right:${p.right}px;bottom:${p.bottom}px;left:${p.left}px`
-  return [
-    `#shell{position:fixed;inset:0;z-index:1;pointer-events:none;background:${SHELL_COLORS.water}}`,
-    `#shell svg{position:absolute;${box(FIT_PADDING.phone)};width:calc(100% - ${FIT_PADDING.phone.left + FIT_PADDING.phone.right}px);height:calc(100% - ${FIT_PADDING.phone.top + FIT_PADDING.phone.bottom}px)}`,
-    `@media (min-width:${DESKTOP_MIN_WIDTH}px){#shell svg{${box(FIT_PADDING.desktop)};width:calc(100% - ${FIT_PADDING.desktop.left + FIT_PADDING.desktop.right}px);height:calc(100% - ${FIT_PADDING.desktop.top + FIT_PADDING.desktop.bottom}px)}}`,
-    // The panel, drawn where the app's panel will be (the sheet at peek, or the side panel), so nothing moves when it arrives.
-    `.sp{position:absolute;left:0;right:0;bottom:0;height:calc(136px + env(safe-area-inset-bottom));box-sizing:border-box;padding:28px 12px 0;background:linear-gradient(180deg,#142230 0,#0c161e 150px);box-shadow:inset 0 1px 0 rgba(255,255,255,.09),0 -18px 48px rgba(0,0,0,.55);border-radius:22px 22px 0 0;font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}`,
-    `.sp:before{content:"";position:absolute;left:50%;top:9px;width:38px;height:5px;margin-left:-19px;border-radius:3px;background:rgba(255,255,255,.26)}`,
-    `.sp-h{display:none}`,
-    `.sp-r{display:flex;gap:8px}.sp-b{flex:none;width:48px;box-sizing:border-box;border:1.5px solid rgba(255,255,255,.1);border-radius:14px;background:rgba(255,255,255,.04)}`,
-    `.sp-i{flex:1;height:48px;box-sizing:border-box;display:flex;align-items:center;padding:0 14px 0 44px;border:1.5px solid rgba(255,255,255,.1);border-radius:14px;background:rgba(0,0,0,.32);color:#6b7b88;font-size:16px}`,
-    `.sp-c{display:flex;gap:6px;margin-top:11px;overflow:hidden}`,
-    `.sp-c span{flex:none;display:flex;align-items:center;height:34px;box-sizing:border-box;padding:0 14px;border:1px solid rgba(255,255,255,.1);border-radius:999px;background:rgba(255,255,255,.045);color:#cfd8df;font-size:14px}`,
-    `@media (min-width:${DESKTOP_MIN_WIDTH}px){.sp{left:12px;top:12px;bottom:12px;width:400px;height:auto;padding:12px;border:1px solid rgba(255,255,255,.08);border-radius:20px}.sp:before{display:none}` +
-    `.sp-h{display:flex;align-items:center;gap:10px;height:20px;margin:0 4px 12px;color:#fff;font-size:13px;font-weight:700;letter-spacing:.2em;text-transform:uppercase}` +
-    `.sp-h i{width:9px;height:9px;transform:rotate(45deg);background:linear-gradient(135deg,#ff4fa3,#3ad6ff)}.sp-i{font-size:14px;height:44px}.sp-b{width:44px}}`
-  ].join("")
+/** The 3D world (/3d/) at the hero's exact view and hour, so "Fly over" continues the picture. */
+export const FLY_HREF = "/3d/#3900,600,1300,1.05,1.32,18.70"
+
+/** The flamingo hunt the landing offers; its total comes from the catalog once the app is up. */
+export const FLAMINGOS = { category: "cocaine-flamingos", total: 125 } as const
+
+export type IntentId = "cars" | "scores" | "flamingos" | "plan"
+
+/** Line icons (24-unit, stroked), drawn for the landing and the chips. */
+const ICON: Record<IntentId | "map" | "fly", string> = {
+  // A speedometer with the needle near the top.
+  cars: `<path d="M4.2 17.5a8.6 8.6 0 1 1 15.6 0"/><path d="M12 14.2l4.6-4.9"/><circle cx="12" cy="14.6" r="1.4" fill="currentColor" stroke="none"/>`,
+  // A vault door: body, dial and handle spokes.
+  scores: `<rect x="3.5" y="4.5" width="17" height="14.5" rx="2.6"/><circle cx="12" cy="11.7" r="3.6"/><path d="M12 8.1v1.4M12 14v1.3M8.4 11.7h1.4M14.2 11.7h1.4M7 19v1.5M17 19v1.5"/>`,
+  // A flamingo on one leg.
+  flamingos: `<path d="M15.6 4.8c-1.7-1.4-4.2-.3-4 1.9.2 1.8 2.3 2.7 2.3 4.7 0 1.6-1.3 2.4-2.9 2.4"/><path d="M15.6 4.8l2 1.6-1.3.6"/><path d="M11 13.8c-2.7 0-5-1.2-6-3.2 2.4 0 4.6-.5 6.8.4 1.9.8 2.7 2.4 2 3.6-.5.8-1.6 1.2-2.8 1.2"/><path d="M11 15.8v5M11 18l2.2-1.4"/>`,
+  // A compass: what to do next.
+  plan: `<circle cx="12" cy="12" r="8.6"/><path d="M14.9 9.1l-1.6 4.2-4.2 1.6 1.6-4.2z" fill="currentColor"/>`,
+  // A folded map.
+  map: `<path d="M3.5 6.2l5.4-2 6.2 2 5.4-2v13.6l-5.4 2-6.2-2-5.4 2z"/><path d="M8.9 4.2v13.6M15.1 6.2v13.6"/>`,
+  // Play.
+  fly: `<path d="M8.5 6.2v11.6l9.4-5.8z" fill="currentColor"/>`
 }
 
-/** The static first paint: the island and an empty panel. */
-export const shellHtml = (svg: string, hint: string, chips: ReadonlyArray<string>) =>
-  `<div id="shell" aria-hidden="true">${svg}<div class="sp"><div class="sp-h"><i></i>Leonida Atlas</div>` +
-  `<div class="sp-r"><div class="sp-i">Try “${hint}”</div><div class="sp-b"></div></div><div class="sp-c">${chips.map((c) => `<span>${c}</span>`).join("")}</div></div></div>`
+export const icon = (name: keyof typeof ICON, size = 24) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[name]}</svg>`
+
+/** The same icon as a CSS mask (`.ico`), so it takes the text colour where markup can't be injected. */
+export const iconMask = (name: keyof typeof ICON) => `--ico:url("data:image/svg+xml,${encodeURIComponent(icon(name))}")`
+
+/** The four things players come for, in their words. `sub` is the static line; the app makes some live. */
+export const INTENTS: ReadonlyArray<{ readonly id: IntentId; readonly title: string; readonly sub: string; readonly color: string }> = [
+  { id: "cars", title: "Fastest cars", sub: "Ranked by speed", color: "#ffb05c" },
+  { id: "scores", title: "Biggest scores", sub: "Banks, vaults, safes", color: "#ff6a6a" },
+  { id: "flamingos", title: "Cocaine flamingos", sub: `${FLAMINGOS.total} to find`, color: "#ff7cc3" },
+  { id: "plan", title: "What can I do?", sub: "Plan by chapter", color: "#5ad7ff" }
+]
+
+/** Other searches offered as chips under the map's search field. */
+export const CHIPS: ReadonlyArray<{ readonly label: string; readonly query: string }> = [
+  { label: "gun store", query: "gun store" },
+  { label: "treasure", query: "treasure" },
+  { label: "legendary animals", query: "legendary" },
+  { label: "UFO", query: "ufo" },
+  { label: "stunt jumps", query: "stunt jumps" },
+  { label: "mod shop", query: "mod shop" },
+  { label: "luxury watches", query: "watches" },
+  { label: "safehouse", query: "safehouse" }
+]
+
+/** Query parameters that open the map directly, skipping the landing. */
+export const DEEP_PARAMS = ["place", "q", "intent", "map"] as const
+
+const escape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;")
+
+/** The landing. `hero` holds the built image URLs. */
+export const landingHtml = (hero: { readonly tall: string; readonly wide: string }) =>
+  `<section id="landing" class="landing" data-state="open" aria-label="Leonida Atlas">` +
+  `<picture class="hero"><source media="(min-width:${DESKTOP_MIN_WIDTH}px)" srcset="${hero.wide}" />` +
+  `<img src="${hero.tall}" alt="" fetchpriority="high" decoding="async" /></picture>` +
+  `<div class="ld">` +
+  `<header class="ld-top"><p class="wm">Leonida Atlas</p><p class="ld-sub">Every known place in GTA VI</p></header>` +
+  `<div class="ld-main">` +
+  `<a class="fly" href="${FLY_HREF}">${icon("fly", 14)}<span>Fly over Vice City</span></a>` +
+  `<form class="ld-search" action="/" method="get" role="search">` +
+  `<input name="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="Search places, cars, scores" aria-label="Search Leonida" />` +
+  `</form>` +
+  `<nav class="tiles" aria-label="Start here">` +
+  INTENTS.map((t) =>
+    `<a class="tile" href="/?intent=${t.id}" data-intent="${t.id}" style="--c:${t.color}">` +
+    `<i>${icon(t.id)}</i><b>${escape(t.title)}</b><span data-sub="${t.id}">${escape(t.sub)}</span></a>`
+  ).join("") +
+  `</nav>` +
+  `<a class="explore" href="/?map" data-intent="map">${icon("map", 20)}<span>Explore the map</span></a>` +
+  `<p class="ld-foot"><a href="/about">About</a><a href="/api/docs">API</a><a href="/llms.txt">For AI agents</a></p>` +
+  `</div></div></section>`
+
+/** Before the body paints: a deep link (`?place=`, `?q=`…) goes straight to the map, so the landing never flashes. */
+export const deepLinkScript = () =>
+  `<script>if(/[?&](${DEEP_PARAMS.join("|")})(=|&|$)/.test(location.search))document.documentElement.classList.add("deep")</script>`
+
+/** The map's panel as it will arrive (sheet at peek, or the side panel), shown under deep links until the map draws. */
+export const shellHtml = () =>
+  `<div id="shell" aria-hidden="true"><div class="sp"><div class="sp-r"><div class="sp-i"></div><div class="sp-b"></div></div></div></div>`
+
+/** First-paint CSS for the deep-link placeholder; the landing's own CSS is in style.css (inlined with it). */
+export const shellCss = () =>
+  [
+    `#shell{position:fixed;inset:0;z-index:1;pointer-events:none;background:radial-gradient(120% 70% at 50% 35%,#13203a 0,${MAP_COLORS.water} 70%)}`,
+    `html:not(.deep) #shell{display:none}html.deep #landing{display:none}`,
+    // Under the open landing nothing shows, so nothing there is painted: on a slow GPU that is most of the first frame.
+    `html:not(.deep) #landing[data-state=open]~#about,html:not(.deep) #landing[data-state=open]~#app{visibility:hidden}`,
+    `.sp{position:absolute;left:0;right:0;bottom:0;height:calc(136px + env(safe-area-inset-bottom));box-sizing:border-box;padding:28px 12px 0;background:#121a2c;box-shadow:inset 0 1px 0 rgba(255,255,255,.09);border-radius:24px 24px 0 0}`,
+    `.sp-r{display:flex;gap:8px}.sp-b{flex:none;width:48px;height:48px;border-radius:15px;background:rgba(255,255,255,.05)}`,
+    `.sp-i{flex:1;height:48px;border-radius:15px;background:rgba(255,255,255,.06)}`,
+    `@media (min-width:${DESKTOP_MIN_WIDTH}px){.sp{left:12px;top:12px;bottom:12px;width:400px;height:auto;padding:12px;border-radius:22px}}`
+  ].join("")

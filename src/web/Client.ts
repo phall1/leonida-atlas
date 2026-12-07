@@ -24,6 +24,8 @@ export class PlanRoute extends UiHttpApi.CommandService<PlanRoute>()("atlas/Plan
 export class Nearby extends UiHttpApi.CommandService<Nearby>()("atlas/Nearby", { ...target, endpoint: "nearby", mode: "switch" }) {}
 /** The knowledge layer: entities matching the search, and one entity in full (several at once for a place card). */
 export class FindEntities extends UiHttpApi.CommandService<FindEntities>()("atlas/FindEntities", { ...target, endpoint: "entities", mode: "switch" }) {}
+/** The player-state planner: what a chapter opens up, ranked. */
+export class Plan extends UiHttpApi.CommandService<Plan>()("atlas/Plan", { ...target, endpoint: "plan", mode: "switch" }) {}
 export class GetEntity extends UiHttpApi.CommandService<GetEntity>()("atlas/GetEntity", { ...target, endpoint: "entity", mode: "concurrent" }) {}
 
 export const ClientLayer = Layer.mergeAll(
@@ -34,7 +36,8 @@ export const ClientLayer = Layer.mergeAll(
   PlanRoute.layer,
   Nearby.layer,
   FindEntities.layer,
-  GetEntity.layer
+  GetEntity.layer,
+  Plan.layer
 ).pipe(
   Layer.provideMerge(AtlasClient.layer)
 )

@@ -54,7 +54,8 @@ export const factValue = (fact: Fact): string => {
   if (Array.isArray(v)) return v.join(", ")
   if (typeof v === "number") {
     if (fact.unit === "$") return money(v)
-    return fact.unit ? `${v.toLocaleString("en-US")} ${fact.unit}` : v.toLocaleString("en-US")
+    if (!fact.unit) return v.toLocaleString("en-US")
+    return `${v.toLocaleString("en-US")}${fact.unit.startsWith("/") ? "" : " "}${fact.unit}`
   }
   return String(v)
 }
@@ -107,11 +108,11 @@ export const TYPE_NAME: Record<string, string> = {
   place: "Place"
 }
 
-/** Places an entity points at on the map (spawns, sites, habitats), as `{ id, name }` with the bare place id. */
+/** Places an entity points at on the map (spawns, sites, habitats), as `{ id, name, area }` with the bare place id. */
 export const placesOf = (detail: EntityDetail) =>
   detail.related
     .filter((r) => r.type === "place" && r.position)
-    .map((r) => ({ id: r.id.replace(/^place:/, ""), name: r.name, x: r.position!.x, y: r.position!.y }))
+    .map((r) => ({ id: r.id.replace(/^place:/, ""), name: r.name, area: r.area?.[0] ?? null, x: r.position!.x, y: r.position!.y }))
 
 /** Other entities it is linked to, either way round, without duplicates or places. */
 export const linkedEntities = (detail: EntityDetail) => {

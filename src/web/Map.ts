@@ -3,7 +3,7 @@ import { Mount } from "effect/ui"
 import { type Hit, MapEngine, type Padding } from "./engine/index.ts"
 import { glyphAtlas } from "./icons.ts"
 import { MAP_STYLE } from "./mapStyle.ts"
-import { DESKTOP_MIN_WIDTH, FIT_PADDING, SHELL_BOUNDS, MAP_BOUNDS } from "./shell.ts"
+import { DESKTOP_MIN_WIDTH, FIT_PADDING, FLY_HREF, iconMask, SHELL_BOUNDS, MAP_BOUNDS } from "./shell.ts"
 import world from "./world.json"
 
 /** What the map reports back to the app. */
@@ -13,7 +13,8 @@ export type MapEvent =
 
 const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
 const MapLayer = Schema.Struct({ id: Schema.String, visible: Schema.Boolean })
-const Marker = Schema.Struct({ id: Schema.String, name: Schema.String, x: Schema.Finite, y: Schema.Finite, color: Schema.String })
+/** A highlighted place; `label` false draws it unnamed (a car's other spawns, after the first). */
+const Marker = Schema.Struct({ id: Schema.String, name: Schema.String, x: Schema.Finite, y: Schema.Finite, color: Schema.String, label: Schema.Boolean })
 
 const isPhone = () => globalThis.innerWidth < DESKTOP_MIN_WIDTH
 
@@ -104,9 +105,13 @@ const controls = (node: HTMLElement, engine: MapEngine) => {
   // The cinematic world (/3d/): a sibling page, so a plain link.
   const world = document.createElement("a")
   world.className = "hud-btn atlas-world"
-  world.href = "/3d/"
-  world.textContent = "World"
-  world.setAttribute("aria-label", "Fly over Leonida in the 3D world")
+  world.href = FLY_HREF
+  world.title = "Fly over Vice City"
+  world.setAttribute("aria-label", "Fly over Vice City in the 3D world")
+  const glyph = document.createElement("i")
+  glyph.className = "ico"
+  glyph.setAttribute("style", iconMask("fly"))
+  world.appendChild(glyph)
   node.appendChild(world)
   // Two-finger tilts flip it too.
   node.addEventListener("pointerup", () => setTimeout(() => set(engine.tilted), 0))
@@ -201,7 +206,7 @@ export const AttachMap = Mount.makeStream(
         if (moved && args.focus) {
           revealMap(node)
           engine.flyTo(args.focus, Math.max(engine.camera.zoom, 15), focusPadding())
-        } else if (args.markers.length > 1 && JSON.stringify(args.markers.map((m) => m.id)) !== JSON.stringify(previous?.markers.map((m) => m.id))) {
+        } else if (args.markers.length > 0 && JSON.stringify(args.markers.map((m) => m.id)) !== JSON.stringify(previous?.markers.map((m) => m.id))) {
           revealMap(node)
           engine.fitPoints([...args.markers, ...(args.me ? [args.me] : [])], focusPadding(), 15, 700)
         }

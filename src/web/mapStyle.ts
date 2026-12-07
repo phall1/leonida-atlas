@@ -1,6 +1,6 @@
 /** How the engine draws the island: the static shell's colours, line widths by zoom. */
 import type { Style } from "./engine/gl.ts"
-import { SHELL_COLORS as C } from "./shell.ts"
+import { MAP_COLORS as C } from "./shell.ts"
 
 /** Line width by zoom, growing exponentially between stops like a road on a real map. */
 const widths = (...stops: Array<[number, number]>) => (zoom: number) => {
@@ -22,6 +22,6 @@ export const MAP_STYLE: Style = {
     path: { color: C.path, alpha: 0.9, width: widths([14, 1], [18, 2]), minZoom: 14.5, dash: 6 },
     track: { color: "#4a4936", alpha: 0.9, width: widths([13, 0.7], [16, 1.6], [19, 4]), minZoom: 13 },
     minor: { color: C.minor, alpha: 1, width: widths([12, 0.5], [15, 1.8], [18, 7], [19.5, 12]), minZoom: 12.2 },
-    major: { color: C.road, alpha: 0.95, width: widths([9, 0.6], [12, 1.3], [15, 2.8], [18, 8], [19.5, 14]), minZoom: 0 }
+    major: { color: C.road, alpha: 0.8, width: widths([9, 0.45], [12, 0.95], [15, 2.4], [18, 8], [19.5, 14]), minZoom: 0 }
   }
 }

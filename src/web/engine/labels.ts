@@ -19,13 +19,17 @@ export type LabelStyle = "city" | "area" | "minor" | "place" | "result"
 
 const FONT = `system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`
 
+/** Map type in sentence case, the way a good road atlas sets it: weight and size carry the hierarchy, not tracking. */
 const STYLES: Record<LabelStyle, { font: string; color: string; halo: string; haloWidth: number; upper: boolean; spacing: number; maxWidth: number }> = {
-  city: { font: `700 15px ${FONT}`, color: "#f1f5f9", halo: "rgba(5,9,12,0.85)", haloWidth: 3.5, upper: true, spacing: 3, maxWidth: 220 },
-  area: { font: `650 11px ${FONT}`, color: "#cbd5e1", halo: "rgba(5,9,12,0.8)", haloWidth: 3, upper: true, spacing: 2.2, maxWidth: 160 },
-  minor: { font: `600 10px ${FONT}`, color: "#94a3b8", halo: "rgba(5,9,12,0.75)", haloWidth: 2.6, upper: true, spacing: 1.6, maxWidth: 140 },
-  place: { font: `600 11.5px ${FONT}`, color: "#e2e8f0", halo: "rgba(5,9,12,0.9)", haloWidth: 3, upper: false, spacing: 0, maxWidth: 150 },
-  result: { font: `700 12.5px ${FONT}`, color: "#ffffff", halo: "rgba(5,9,12,0.95)", haloWidth: 3.5, upper: false, spacing: 0, maxWidth: 170 }
+  city: { font: `650 16px ${FONT}`, color: "#fff7ef", halo: "rgba(9,14,26,0.82)", haloWidth: 3.5, upper: false, spacing: 0.2, maxWidth: 220 },
+  area: { font: `550 12.5px ${FONT}`, color: "#d3d9e4", halo: "rgba(9,14,26,0.78)", haloWidth: 3, upper: false, spacing: 0.1, maxWidth: 150 },
+  minor: { font: `500 11px ${FONT}`, color: "#9aa6b8", halo: "rgba(9,14,26,0.72)", haloWidth: 2.6, upper: false, spacing: 0.1, maxWidth: 130 },
+  place: { font: `600 11.5px ${FONT}`, color: "#eef1f6", halo: "rgba(9,14,26,0.9)", haloWidth: 3, upper: false, spacing: 0, maxWidth: 150 },
+  result: { font: `650 12.5px ${FONT}`, color: "#ffffff", halo: "rgba(9,14,26,0.95)", haloWidth: 3.5, upper: false, spacing: 0, maxWidth: 170 }
 }
+
+/** Labels keep this far from the screen's edges; a name that would be cut off is not drawn. */
+const EDGE = 4
 
 /** Labels are rasterised into one shared canvas: no canvas per label. */
 const ATLAS = 2048
@@ -169,9 +173,13 @@ export class Overlay {
     const size = Number.parseFloat(st.font.split(" ")[1]!)
     const w = cached?.w ?? Math.min(st.maxWidth, l.text.length * size * (st.upper ? 0.72 : 0.56) + st.spacing * l.text.length) + st.haloWidth * 2
     const h = cached?.h ?? size * 1.2 * (l.text.length * size * 0.56 > st.maxWidth ? 2 : 1) + st.haloWidth * 2
-    const x0 = l.x - w / 2
+    // A forced label (a result's name) slides along to stay whole at the screen's edge.
+    const slide = force ? Math.max(0, EDGE - (l.x - w / 2)) + Math.min(0, this.width - EDGE - (l.x + w / 2)) : 0
+    const x = l.x + slide
+    const x0 = x - w / 2
     const y0 = l.dy === undefined ? l.y - h / 2 : l.y + l.dy
     if (x0 > this.width || y0 > this.height || x0 + w < 0 || y0 + h < 0) return false
+    if (!force && (x0 < EDGE || x0 + w > this.width - EDGE || y0 < EDGE || y0 + h > this.height - EDGE)) return false
     const pad = 2
     if (!force && !this.free(x0 + pad, y0 + pad, x0 + w - pad, y0 + h - pad)) return false
     if (!cached && this.budget <= 0) {
@@ -183,28 +191,32 @@ export class Overlay {
     this.placed.push(x0 + pad, y0 + pad, x0 + w - pad, y0 + h - pad)
     const ctx = this.ctx
     ctx.globalAlpha = l.alpha ?? 1
-    ctx.drawImage(this.atlas, s.sx, s.sy, s.sw, s.sh, l.x - s.w / 2, l.dy === undefined ? l.y - s.h / 2 : y0, s.w, s.h)
+    ctx.drawImage(this.atlas, s.sx, s.sy, s.sw, s.sh, x - s.w / 2, l.dy === undefined ? l.y - s.h / 2 : y0, s.w, s.h)
     ctx.globalAlpha = 1
     return true
   }
 
-  /** A result pin: soft glow, coloured disc, white rim. */
+  /** A result pin: a soft glow, a coloured disc and a white rim, with a shadow so it sits on the map. */
   marker(x: number, y: number, color: string, selected: boolean, t: number) {
     const ctx = this.ctx
-    const r = selected ? 10 : 8
+    const r = selected ? 9 : 7
     const pulse = selected ? 1 + 0.25 * Math.sin(t / 260) : 1
-    const glow = ctx.createRadialGradient(x, y, r * 0.5, x, y, r * 2.6 * pulse)
-    glow.addColorStop(0, `${color}66`)
+    const glow = ctx.createRadialGradient(x, y, r * 0.5, x, y, r * 2.4 * pulse)
+    glow.addColorStop(0, `${color}55`)
     glow.addColorStop(1, `${color}00`)
     ctx.fillStyle = glow
     ctx.beginPath()
-    ctx.arc(x, y, r * 2.6 * pulse, 0, Math.PI * 2)
+    ctx.arc(x, y, r * 2.4 * pulse, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.beginPath()
+    ctx.arc(x, y + 1.5, r + 1.5, 0, Math.PI * 2)
+    ctx.fillStyle = "rgba(4,8,16,0.45)"
     ctx.fill()
     ctx.beginPath()
     ctx.arc(x, y, r, 0, Math.PI * 2)
     ctx.fillStyle = color
     ctx.fill()
-    ctx.lineWidth = selected ? 3 : 2.5
+    ctx.lineWidth = 2.25
     ctx.strokeStyle = "#ffffff"
     ctx.stroke()
     this.reserve(x, y, r + 2)

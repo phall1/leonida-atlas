@@ -26,7 +26,7 @@ export type Hit = {
   readonly marker: boolean
   readonly id?: string
 }
-export type Marker = { readonly id: string; readonly name: string; readonly x: number; readonly y: number; readonly color: string }
+export type Marker = { readonly id: string; readonly name: string; readonly x: number; readonly y: number; readonly color: string; readonly label?: boolean }
 
 export type EngineOptions = {
   readonly lo: string
@@ -556,7 +556,7 @@ export class MapEngine {
   private draw() {
     const { style } = this.options
     const r = this.renderer
-    const f: Frame = { camera: this.camera, dpr: this.dpr, tilt: this.tilt(), mask: this.mask, dim: this.dim ? 0.32 : 1 }
+    const f: Frame = { camera: this.camera, dpr: this.dpr, tilt: this.tilt(), mask: this.mask, dim: this.dim ? 0.16 : 1 }
     const zoom = this.camera.zoom
     const geo = zoom >= HI_ZOOM && this.hi ? this.hi : this.lo!
     const box = this.camera.footprint(80)
@@ -646,7 +646,7 @@ export class MapEngine {
       if (p) o.ring(p[0], p[1], 15, this.hovered.color)
     }
     // Only the top result may overlap; the rest give way to each other.
-    shownMarkers.forEach(({ m, p }, i) => o.label({ text: m.name, x: p[0], y: p[1], dy: 12, style: "result" }, i === 0))
+    shownMarkers.forEach(({ m, p }, i) => m.label !== false && o.label({ text: m.name, x: p[0], y: p[1], dy: 12, style: "result" }, i === 0))
     // Area names, biggest first.
     const regions = [...header.regions].sort((a, b) => a.k - b.k || b.r - a.r)
     for (const r of regions) {

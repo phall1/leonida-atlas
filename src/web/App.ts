@@ -4,19 +4,23 @@ import { Command, Mount, Subscription, UiSchema } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"
 import type { Category, Layer as AtlasLayer } from "../domain/Atlas.ts"
 import { EntityDetail, EntityPage, type Verification } from "../domain/Knowledge.ts"
+import { PlannerResult } from "../domain/Planner.ts"
 import { PlaceDetail, PlaceHit, Route, SearchResult, SuggestResult } from "../domain/Queries.ts"
-import { FindEntities, GetEntity, GetPlace, LoadCatalog, Nearby, PlanRoute, Search, Suggest } from "./Client.ts"
+import { FindEntities, GetEntity, GetPlace, LoadCatalog, Nearby, Plan, PlanRoute, Search, Suggest } from "./Client.ts"
 import { chapterOf, entityIdsFor, linkedEntities, mergedFacts, placesOf, STATUS_COLOR, STATUS_NAME, TYPE_NAME } from "./Entities.ts"
 import { blipDataUrl, glyphFor } from "./icons.ts"
+import { candidateValue, INTENT_TITLE, intentFor, PLAN_SECTION, RATING_KEYS, ratingsOf, scoreRow, uniqueByName, vehicleRow } from "./Intents.ts"
+import { AttachLanding, type LandingEvent } from "./Landing.ts"
 import { AttachMap, type MapEvent } from "./Map.ts"
 import { AttachSheet, Snap } from "./Sheet.ts"
-import { CHIPS, SHELL_BOUNDS } from "./shell.ts"
+import { CHIPS, DEEP_PARAMS, FLAMINGOS, iconMask, INTENTS, type IntentId, SHELL_BOUNDS } from "./shell.ts"
 
 
 const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
 type Xy = { readonly x: number; readonly y: number }
 const FOUND_KEY = "leonida-atlas:found:v2"
 const ME_KEY = "leonida-atlas:me"
+const CHAPTER_KEY = "leonida-atlas:chapter"
 
 /** Found collectibles are stored as `category|id`, so progress can be counted per category. */
 const foundEntry = (category: string, id: string) => `${category}|${id}`
@@ -28,14 +32,29 @@ const foundIds = (found: ReadonlyArray<string>) => found.map((f) => f.slice(f.in
 const CENTRE = { x: (SHELL_BOUNDS.minX + SHELL_BOUNDS.maxX) / 2, y: (SHELL_BOUNDS.minY + SHELL_BOUNDS.maxY) / 2 }
 const NEAR_ME = /\s*\bnear me\b\s*/i
 
-/** The place in the address bar, so a link opens straight to it. */
-const placeFromUrl = () => {
+/** What the address bar asks for: a place, a search or an intent opens the map straight away. */
+const linkFromUrl = () => {
   try {
-    return new URL(globalThis.location.href).searchParams.get("place")
+    const params = new URL(globalThis.location.href).searchParams
+    return {
+      place: params.get("place"),
+      query: params.get("q"),
+      intent: params.get("intent"),
+      deep: DEEP_PARAMS.some((key) => params.has(key))
+    }
   } catch {
-    return null
+    return { place: null, query: null, intent: null, deep: false }
   }
 }
+
+/** The intents that list results in the sheet (the flamingo hunt and the map have their own views). */
+const ListIntent = Schema.Literals(["cars", "scores", "plan"])
+type ListIntent = typeof ListIntent.Type
+const INTENT_IDS: ReadonlyArray<string> = ["cars", "scores", "flamingos", "plan", "map"]
+const asIntent = (value: string | null): IntentId | "map" | null => (value && INTENT_IDS.includes(value) ? (value as IntentId | "map") : null)
+const intentColor = (id: string) => INTENTS.find((i) => i.id === id)?.color ?? "#ff5a9e"
+/** How many of a ranking load in full, for their places on the map and an instant card. */
+const PREVIEWS: Record<"cars" | "scores", number> = { cars: 6, scores: 8 }
 
 const AppMessage = UiSchema.TaggedEnum({
   TypedQuery: { query: Schema.String },
@@ -71,7 +90,15 @@ const AppMessage = UiSchema.TaggedEnum({
   EndedHunt: {},
   ShowedHunt: {},
   SnappedSheet: { snap: Snap },
-  ToggledSheet: {}
+  ToggledSheet: {},
+  PickedIntent: { intent: Schema.String },
+  SearchedLanding: { query: Schema.String },
+  OpenedLanding: {},
+  PoppedHistory: { map: Schema.Boolean },
+  ReceivedIntent: { intent: ListIntent, page: EntityPage },
+  ReceivedPreview: { intent: ListIntent, detail: EntityDetail },
+  PickedChapter: { chapter: Schema.Finite },
+  ReceivedPlan: { chapter: Schema.Finite, plan: PlannerResult }
 })
 type AppMessage = typeof AppMessage.Type
 
@@ -103,6 +130,9 @@ const fmtDistance = (m: number) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 10
 const fmtTime = (s: number) => (s < 90 ? `${Math.round(s)} s` : `${Math.round(s / 60)} min`)
 const distance = (a: Xy, b: Xy) => Math.hypot(a.x - b.x, a.y - b.y)
 const near = (me: Xy | null) => (me ? { x: me.x, y: me.y } : {})
+
+const fromLanding = (event: LandingEvent): AppMessage =>
+  event._tag === "Intent" ? AppMessage.PickedIntent({ intent: event.intent }) : AppMessage.SearchedLanding({ query: event.query })
 
 const fromMap = (event: MapEvent): AppMessage =>
   event._tag === "ClickedPlace" ? AppMessage.ClickedMapPlace({ id: event.id, x: event.x, y: event.y }) : AppMessage.ClickedMap({ x: event.x, y: event.y })
@@ -170,7 +200,18 @@ const AppModel = Schema.Struct({
     huntTarget: Schema.NullOr(Schema.String),
     sheet: Snap,
     /** Which example the search box suggests right now. */
-    hint: Schema.Finite
+    hint: Schema.Finite,
+    /** The landing is up (over the map). */
+    landing: Schema.Boolean,
+    /** The map has started: from the first time the landing gives way, so the landing alone stays light. */
+    mapOn: Schema.Boolean,
+    /** A ranked intent in the sheet, its page, and the leaders in full (their places light the map). */
+    intent: Schema.NullOr(ListIntent),
+    intentPage: Schema.NullOr(EntityPage),
+    previews: Schema.Array(EntityDetail),
+    plan: Schema.NullOr(PlannerResult),
+    /** The story chapter the player says they are in, for the planner. */
+    chapter: Schema.Finite
   })
 type AppModel = typeof AppModel.Type
 
@@ -193,6 +234,10 @@ const searchPlan = (raw: string, me: Xy | null) => {
     search: null,
     suggest: null,
     things: null,
+    intent: null,
+    intentPage: null,
+    previews: [],
+    plan: null,
     sheet: "half"
   }
   const point = near(me)
@@ -235,6 +280,77 @@ const placedMePlan = (model: AppModel, me: Xy) => {
 const nearestUnfound = (hits: ReadonlyArray<PlaceHit>, found: ReadonlyArray<string>, from: Xy) =>
   hits.filter((h) => !isFound(found, h.place.id)).sort((a, b) => distance(a.place.position, from) - distance(b.place.position, from))[0]
 
+const loadPlan = (chapter: number) =>
+  Plan.make({ query: { goal: "chapter-plan", chapter, limit: 5 } }).pipe(Command.match({
+    onSuccess: (plan) => AppMessage.ReceivedPlan({ chapter, plan }),
+    onFailure: failed
+  }))
+
+const loadRanking = (intent: "cars" | "scores") =>
+  FindEntities.make({ query: intent === "cars" ? { type: "vehicle", sort: "speedRating", limit: 15 } : { type: "robbery", sort: "payoutMax", limit: 15 } }).pipe(
+    Command.match({ onSuccess: (page) => AppMessage.ReceivedIntent({ intent, page }), onFailure: failed })
+  )
+
+const loadPreview = (intent: ListIntent, id: string) =>
+  GetEntity.make({ params: { id } }).pipe(Command.match({
+    onSuccess: (detail) => AppMessage.ReceivedPreview({ intent, detail }),
+    onFailure: () => AppMessage.Ignored()
+  }))
+
+/** Fields that clear whatever the sheet showed, for a new intent. */
+const cleared: Partial<AppModel> = {
+  place: null,
+  placeEntities: [],
+  entity: null,
+  search: null,
+  suggest: null,
+  things: null,
+  searching: false,
+  error: null,
+  nearMe: false,
+  intentPage: null,
+  previews: [],
+  plan: null
+}
+
+/**
+ * What an intent needs: a ranking (cars, scores), the planner, the flamingo
+ * hunt, or just the map. Leaving the landing for the map is part of it.
+ */
+const intentPlan = (model: AppModel, intent: IntentId | "map") => {
+  const sync = SyncUrl.make({ place: null }).pipe(Command.asNoop)
+  switch (intent) {
+    case "map":
+      // A clean map: whatever the last visit left open would read as a stale answer.
+      return { fields: { ...cleared, landing: false, intent: null, query: "", hunt: null, huntHits: [], huntTarget: null, route: null, sheet: "peek" } satisfies Partial<AppModel>, commands: [sync] }
+    case "flamingos":
+      return {
+        fields: { ...cleared, landing: false, intent: null, query: "", hunt: FLAMINGOS.category, huntHits: [], huntTarget: null, route: null, sheet: "half" } satisfies Partial<AppModel>,
+        commands: [sync, loadHunt(FLAMINGOS.category, model.me ?? CENTRE, false)]
+      }
+    case "plan":
+      return {
+        fields: { ...cleared, landing: false, intent: "plan", query: INTENT_TITLE.plan, sheet: "half" } satisfies Partial<AppModel>,
+        commands: [sync, loadPlan(model.chapter)]
+      }
+    default:
+      return {
+        fields: { ...cleared, landing: false, intent, query: INTENT_TITLE[intent], sheet: "half" } satisfies Partial<AppModel>,
+        commands: [sync, loadRanking(intent)]
+      }
+  }
+}
+
+/** Typed words: an intent when they name one ("fast car"), otherwise a search. */
+const queryPlan = (model: AppModel, raw: string) => {
+  const intent = intentFor(raw)
+  if (intent) return intentPlan(model, intent)
+  const plan = searchPlan(raw, model.me)
+  return plan
+    ? { fields: { ...plan.fields, landing: false }, commands: plan.commands }
+    : { fields: { query: raw, pickingMe: true, pendingQuery: raw, sheet: "peek", landing: false } satisfies Partial<AppModel>, commands: [] }
+}
+
 export const App = Html.component({
   name: "App",
   model: AppModel,
@@ -265,10 +381,23 @@ export const App = Html.component({
       huntHits: [],
       huntTarget: null,
       sheet: "peek",
-      hint: 0
+      hint: 0,
+      landing: true,
+      mapOn: false,
+      intent: null,
+      intentPage: null,
+      previews: [],
+      plan: null,
+      chapter: readStored<number>(CHAPTER_KEY, 1)
     })
-    const linked = placeFromUrl()
-    return linked ? start.run(getPlace(linked)) : start
+    const link = linkFromUrl()
+    const sync = SyncUrl.make({ place: link.place }).pipe(Command.asNoop)
+    const intent = asIntent(link.intent)
+    const opened = link.place ? start.evolve({ landing: false }).run(getPlace(link.place))
+      : intent ? start.evolve(intentPlan(start.model, intent).fields).run(...intentPlan(start.model, intent).commands)
+      : link.query ? start.evolve(queryPlan(start.model, link.query).fields).run(...queryPlan(start.model, link.query).commands)
+      : start.evolve({ landing: !link.deep })
+    return opened.evolve({ mapOn: !opened.model.landing }).run(sync)
   },
   update: {
       TypedQuery: ($, { query }) => $.evolve({ query }),
@@ -280,21 +409,46 @@ export const App = Html.component({
         if (first && $.model.search && ($.model.search.query === q || $.model.search.query === q.replace(NEAR_ME, " ").trim())) {
           return $.run(getPlace(first.place.id))
         }
-        const plan = searchPlan(q, $.model.me)
-        return plan ? $.evolve(plan.fields).run(...plan.commands) : $.evolve({ query: q, pickingMe: true, pendingQuery: q, sheet: "peek" })
+        const plan = queryPlan($.model, q)
+        return $.evolve(plan.fields).run(...plan.commands)
       },
       PickedChip: ($, { query }) => {
-        const plan = searchPlan(query, $.model.me)
-        return plan ? $.evolve(plan.fields).run(...plan.commands) : $.evolve({ query, pickingMe: true, pendingQuery: query, sheet: "peek" })
+        const plan = queryPlan($.model, query)
+        return $.evolve(plan.fields).run(...plan.commands)
       },
+      PickedIntent: ($, { intent }) => {
+        const id = asIntent(intent)
+        if (!id) return $
+        const plan = intentPlan($.model, id)
+        return $.evolve({ ...plan.fields, mapOn: true }).run(...plan.commands, SyncHistory.make({ map: true }).pipe(Command.asNoop))
+      },
+      SearchedLanding: ($, { query }) => {
+        const plan = queryPlan($.model, query)
+        return $.evolve({ ...plan.fields, mapOn: true }).run(...plan.commands, SyncHistory.make({ map: true }).pipe(Command.asNoop))
+      },
+      OpenedLanding: ($) => $.evolve({ landing: true }).run(SyncHistory.make({ map: false }).pipe(Command.asNoop)),
+      PoppedHistory: ($, { map }) => ($.model.landing === !map ? $ : $.evolve({ landing: !map, mapOn: true })),
+      ReceivedIntent: ($, { intent, page }) => {
+        if ($.model.intent !== intent || intent === "plan") return $
+        const ids = page.items.slice(0, PREVIEWS[intent]).map((e) => e.id)
+        return $.evolve({ intentPage: page, previews: [] }).run(...ids.map((id) => loadPreview(intent, id)))
+      },
+      ReceivedPreview: ($, { intent, detail }) =>
+        $.model.intent === intent && !$.model.previews.some((d) => d.entity.id === detail.entity.id)
+          ? $.evolve({ previews: (list) => [...list, detail] })
+          : $,
+      PickedChapter: ($, { chapter }) =>
+        $.evolve({ chapter, plan: $.model.chapter === chapter ? $.model.plan : null })
+          .run(StoreChapter.make({ chapter }).pipe(Command.asNoop), ...($.model.intent === "plan" ? [loadPlan(chapter)] : [])),
+      ReceivedPlan: ($, { chapter, plan }) => ($.model.intent === "plan" && $.model.chapter === chapter ? $.evolve({ plan }) : $),
       RotatedHint: ($) => $.evolve({ hint: (i) => i + 1 }),
-      ClearedQuery: ($) => $.evolve({ query: "", search: null, suggest: null, things: null, error: null, searching: false, nearMe: false }),
+      ClearedQuery: ($) => $.evolve({ query: "", search: null, suggest: null, things: null, error: null, searching: false, nearMe: false, intent: null, intentPage: null, previews: [], plan: null }),
       PressedFocusSearch: ($) => $.run(FocusSearch.make({}).pipe(Command.asNoop)),
       PressedEscape: ($) =>
         $.model.pickingMe ? $.evolve({ pickingMe: false, routeTo: null, pendingQuery: null, nearestAfterPick: false })
         : $.model.place ? $.evolve({ place: null, placeEntities: [] }).run(SyncUrl.make({ place: null }).pipe(Command.asNoop))
         : $.model.entity ? $.evolve({ entity: null })
-        : $.model.search || $.model.suggest || $.model.searching ? $.evolve({ query: "", search: null, suggest: null, things: null, searching: false, nearMe: false })
+        : $.model.search || $.model.suggest || $.model.searching || $.model.intent ? $.evolve({ query: "", search: null, suggest: null, things: null, searching: false, nearMe: false, intent: null, intentPage: null, previews: [], plan: null })
         : $.model.route ? $.evolve({ route: null, huntTarget: null })
         : $.model.hunt ? $.evolve({ hunt: null, huntHits: [], huntTarget: null })
         : $.evolve({ sheet: "peek" }),
@@ -318,7 +472,11 @@ export const App = Html.component({
           ? $.evolve({ placeEntities: (list) => [...list, detail] })
           : $,
       ClosedPlace: ($) => $.evolve({ place: null, placeEntities: [] }).run(SyncUrl.make({ place: null }).pipe(Command.asNoop)),
-      OpenedEntity: ($, { id }) => $.run(getEntity(id)),
+      OpenedEntity: ($, { id }) => {
+        // A ranking's leaders are already loaded: their card opens at once.
+        const known = $.model.previews.find((d) => d.entity.id === id)
+        return known ? $.evolve({ entity: known, place: null, placeEntities: [], sheet: $.model.sheet === "full" ? "full" : "half" }) : $.run(getEntity(id))
+      },
       ReceivedEntity: ($, { detail }) =>
         $.evolve({ entity: detail, place: null, placeEntities: [], sheet: $.model.sheet === "full" ? "full" : "half" }).run(SyncUrl.make({ place: null }).pipe(Command.asNoop)),
       ClosedEntity: ($) => $.evolve({ entity: null }),
@@ -351,7 +509,7 @@ export const App = Html.component({
         return !was && $.model.huntTarget === id ? next.evolve({ huntTarget: null, route: null }) : next
       },
       StartedHunt: ($, { category }) =>
-        $.evolve({ hunt: category, huntHits: [], huntTarget: null, route: null, place: null, placeEntities: [], entity: null, search: null, suggest: null, things: null, query: "", sheet: "half" })
+        $.evolve({ ...cleared, intent: null, hunt: category, huntHits: [], huntTarget: null, route: null, query: "", sheet: "half" })
           .run(SyncUrl.make({ place: null }).pipe(Command.asNoop))
           .run(loadHunt(category, $.model.me ?? CENTRE, false)),
       ReceivedHunt: ($, { category, hits, go }) => {
@@ -368,7 +526,7 @@ export const App = Html.component({
         return target ? $.evolve({ huntTarget: target.place.id }).run(planRoute(me, target.place.position)) : $
       },
       ShowedHunt: ($) =>
-        $.evolve({ place: null, placeEntities: [], entity: null, search: null, suggest: null, things: null, query: "", searching: false, sheet: "half" })
+        $.evolve({ ...cleared, intent: null, query: "", sheet: "half" })
           .run(SyncUrl.make({ place: null }).pipe(Command.asNoop)),
       EndedHunt: ($) => $.evolve({ hunt: null, huntHits: [], huntTarget: null, route: null })
   },
@@ -390,25 +548,32 @@ export const App = Html.component({
         .attr("role", "img")
         .attr("aria-label", `${found} of ${total}`)
 
-    // What the map highlights: the open place, an entity's places, results, or the hunt.
+    // What the map highlights: the open place, an entity's places, a ranking's leaders, results, or the hunt.
+    // A search with goal suggestions lights only those (what was meant), not every place whose name matched.
     const entityPlaces = model.entity ? placesOf(model.entity).slice(0, 60) : []
-    const resultHits = [...(model.suggest?.options.flatMap((o) => o.places.slice(0, 3)) ?? []), ...(model.search?.hits.slice(0, 20) ?? [])]
+    const suggested = model.suggest?.options.flatMap((o) => o.places.slice(0, 3)) ?? []
+    const resultHits = suggested.length > 0 ? suggested : model.search?.hits.slice(0, 20) ?? []
     const huntOpen = model.huntHits.filter((hit) => !isFound(model.found, hit.place.id))
-    const markers = model.place
+    const leaders = model.intent && model.intent !== "plan"
+      ? model.previews.flatMap((d) => placesOf(d).slice(0, 12).map((p, i) => ({ ...p, name: d.entity.name, color: intentColor(model.intent!), label: i === 0 })))
+      : []
+    const markers: ReadonlyArray<{ id: string; name: string; x: number; y: number; color: string; label?: boolean }> = model.place
       ? [{ id: model.place.hit.place.id, name: model.place.hit.place.name, ...model.place.hit.place.position, color: colorOf(model.place.hit) }]
       : model.entity
-      ? entityPlaces.map((p) => ({ ...p, color: "#f472b6" }))
+      ? entityPlaces.map((p, i) => ({ ...p, name: model.entity!.entity.name, color: intentColor(model.intent ?? ""), label: i === 0 }))
+      : model.intent
+      ? leaders
       : resultHits.length > 0
       ? resultHits.map((m) => ({ id: m.place.id, name: m.place.name, ...m.place.position, color: colorOf(m) }))
       : huntOpen.map((m) => ({ id: m.place.id, name: m.place.name, ...m.place.position, color: colorOf(m) }))
     const uniqueMarkers = markers
       .filter((m, i) => markers.findIndex((n) => n.id === m.id) === i)
-      .map((m) => ({ id: m.id, name: m.name, x: m.x, y: m.y, color: m.color }))
+      .map((m) => ({ id: m.id, name: m.name, x: m.x, y: m.y, color: m.color, label: m.label ?? true }))
 
     const StatusDot = (status: Verification) =>
       h.span.class("status-dot").attr("style", `--s:${STATUS_COLOR[status]}`).attr("title", STATUS_NAME[status]).attr("aria-label", STATUS_NAME[status])
 
-    const HitRow = (hit: PlaceHit, extra?: { readonly check?: boolean }) =>
+    const HitRow = (hit: PlaceHit, extra?: { readonly check?: boolean; readonly more?: number }) =>
       h.li.key(hit.place.id).class("flex items-center").children(
         h.button
           .class("row group min-w-0 flex-1")
@@ -417,7 +582,9 @@ export const App = Html.component({
             blip(hit.place.category, hit.layer, colorOf(hit)),
             h.span.class("min-w-0 flex-1").children(
               h.span.class("block truncate text-[15px] text-slate-100 group-hover:text-white").children(hit.place.name),
-              h.span.class("block truncate text-xs text-slate-400").children([hit.categoryName, hit.place.area[0]].filter(Boolean).join(", "))
+              h.span.class("block truncate text-xs text-slate-400").children(
+                [hit.categoryName, extra?.more ? `${extra.more + 1} places` : hit.place.area[0]].filter(Boolean).join(", ")
+              )
             ),
             model.me
               ? h.span.class("shrink-0 text-xs tabular-nums text-slate-400").children(fmtDistance(distance(hit.place.position, model.me)))
@@ -431,6 +598,18 @@ export const App = Html.component({
             .attr("aria-pressed", isFound(model.found, hit.place.id) ? "true" : "false")
             .on("click", AppMessage.ToggledFound({ id: hit.place.id, category: hit.place.category }))
       )
+
+    /** Places that share a name and category (one car's spawn points, say) read as one row. */
+    const GroupedHits = (hits: ReadonlyArray<PlaceHit>, limit: number) => {
+      const groups = new Map<string, { hit: PlaceHit; more: number }>()
+      for (const hit of hits) {
+        const key = `${hit.place.category}|${hit.place.name.toLowerCase()}`
+        const group = groups.get(key)
+        if (group) group.more++
+        else groups.set(key, { hit, more: 0 })
+      }
+      return [...groups.values()].slice(0, limit).map(({ hit, more }) => HitRow(hit, { more }))
+    }
 
     const Skeleton = () =>
       h.ul.class("flex flex-col gap-1 px-3").attr("aria-busy", "true").children(
@@ -472,7 +651,7 @@ export const App = Html.component({
               const color = layerById.get(option.category.layer)?.color ?? "#e2e8f0"
               return h.li.key(option.category.id).children(
                 GroupTitle(option.category.name, color, option.title !== option.category.name ? option.title : undefined),
-                h.ul.class("px-1").children(option.places.slice(0, 3).map((hit) => HitRow(hit)))
+                h.ul.class("px-1").children(GroupedHits(option.places, 3))
               )
             })
           ),
@@ -504,14 +683,14 @@ export const App = Html.component({
         model.search && model.search.hits.length > 0 &&
           h.section.children(
             GroupTitle(model.nearMe ? "Closest" : "Places", "#7dd3fc", model.search.total > model.search.hits.length ? `${model.search.total}` : undefined),
-            h.ul.class("px-1").children(model.search.hits.map((hit) => HitRow(hit)))
+            h.ul.class("px-1").children(GroupedHits(model.search.hits, 30))
           ),
-        nothing && h.p.class("px-4 py-6 text-center text-sm text-slate-400").children(`Nothing for “${model.query}”. Try a chip below the search.`)
+        nothing && h.p.class("px-4 py-6 text-center text-sm text-slate-400").children(`Nothing for “${model.query}”. Try one of the chips under the search.`)
       )
     }
 
-    const Facts = (details: ReadonlyArray<EntityDetail>) => {
-      const facts = details.flatMap((d) => mergedFacts(d.entity).map((f) => ({ ...f, key: `${d.entity.id}:${f.key}` })))
+    const Facts = (details: ReadonlyArray<EntityDetail>, skip?: ReadonlySet<string>) => {
+      const facts = details.flatMap((d) => mergedFacts(d.entity).filter((f) => !skip?.has(f.key)).map((f) => ({ ...f, key: `${d.entity.id}:${f.key}` })))
       if (facts.length === 0) return false
       return h.dl.class("facts mx-4").children(
         facts.slice(0, 12).map((f) =>
@@ -524,11 +703,11 @@ export const App = Html.component({
     }
 
     const Chapter = (details: ReadonlyArray<EntityDetail>) => {
-      const known = details.map((d) => chapterOf(d.entity)).find((c) => c.chapter !== null)
-      const c = known ?? (details.length > 0 ? { chapter: null, status: "unknown" as const } : null)
+      // An unknown chapter says nothing a player can use, so it is left out.
+      const c = details.map((d) => chapterOf(d.entity)).find((c) => c.chapter !== null)
       if (!c) return false
-      return h.span.class(`chapter ${c.chapter === null ? "muted" : ""}`).attr("title", STATUS_NAME[c.status]).children(
-        c.chapter === null ? "Chapter ?" : `Chapter ${c.chapter}`,
+      return h.span.class("chapter").attr("title", STATUS_NAME[c.status]).children(
+        `Chapter ${c.chapter}`,
         StatusDot(c.status)
       )
     }
@@ -601,37 +780,58 @@ export const App = Html.component({
       )
     }
 
+    /** A vehicle's 0–10 ratings as bars. */
+    const Ratings = (detail: EntityDetail) => {
+      const ratings = ratingsOf(detail.entity)
+      if (ratings.length === 0) return false
+      return h.dl.class("ratings mx-4").children(
+        ratings.map((r) =>
+          h.div.key(r.key).class("rating").children(
+            h.dt.children(r.label, StatusDot(r.status)),
+            h.dd.children(h.span.class("bar").attr("style", `--v:${Math.min(1, r.value / 10)}`), h.b.children(r.value.toFixed(1)))
+          )
+        )
+      )
+    }
+
     const EntityCard = (detail: EntityDetail) => {
       const e = detail.entity
       const places = placesOf(detail)
-      return h.article.class("rise flex flex-col gap-4 pb-2").attr("style", "--accent:#c4b5fd").children(
+      const isVehicle = e.type === "vehicle"
+      const accent = model.intent ? intentColor(model.intent) : "#c4b5fd"
+      const kind = isVehicle ? vehicleRow(e).kind : e.type === "robbery" ? scoreRow(e).kind : null
+      return h.article.class("rise flex flex-col gap-4 pb-2").attr("style", `--accent:${accent}`).children(
         h.header.class("card-head").children(
-          h.span.class("type-tag big").children(TYPE_NAME[e.type] ?? e.type),
           h.div.class("min-w-0 flex-1").children(
-            h.h2.class("text-[22px] font-semibold leading-tight tracking-[-0.01em] text-white").children(e.name),
+            h.p.class("card-kind").children(kind ?? TYPE_NAME[e.type] ?? e.type),
+            h.h2.class("text-[24px] font-semibold leading-tight tracking-[-0.015em] text-white").children(e.name),
             e.area && e.area.length > 0 && h.p.class("mt-0.5 truncate text-[13px] text-slate-400").children(e.area[0])
           ),
           h.button.class("close").attr("aria-label", "Close").on("click", AppMessage.ClosedEntity())
         ),
         h.div.class("flex flex-wrap items-center gap-2 px-4").children(
           places.length === 1 && h.button.class("btn primary").on("click", AppMessage.RequestedRoute({ x: places[0]!.x, y: places[0]!.y })).children("Route"),
-          places.length > 1 && h.button.class("btn primary").on("click", AppMessage.OpenedPlace({ id: places[0]!.id })).children(`${places.length} on the map`),
+          places.length > 1 &&
+            h.button.class("btn primary").on("click", AppMessage.SnappedSheet({ snap: "peek" })).children(
+              isVehicle ? `See ${places.length} spawns` : `See ${places.length} on the map`
+            ),
           e.type === "collectible" && categoryById.has(e.id.replace(/^collectible:/, "")) &&
             h.button.class("btn ghost").on("click", AppMessage.StartedHunt({ category: e.id.replace(/^collectible:/, "") })).children("Hunt"),
           Chapter([detail])
         ),
+        Ratings(detail),
         e.summary && h.p.class("px-4 text-[15px] leading-relaxed text-slate-200").children(e.summary),
-        Facts([detail]),
+        Facts([detail], isVehicle ? RATING_KEYS : undefined),
         Linked([detail], []),
         places.length > 0 &&
           h.section.children(
-            GroupTitle("On the map", "#f9a8d4", places.length > 8 ? `${places.length}` : undefined),
+            GroupTitle(isVehicle ? "Spawns" : "On the map", accent, places.length > 8 ? `${places.length}` : undefined),
             h.ul.class("px-1").children(
               places.slice(0, 8).map((p) =>
                 h.li.key(p.id).children(
                   h.button.class("row group w-full").on("click", AppMessage.OpenedPlace({ id: p.id })).children(
                     h.span.class("pin-dot"),
-                    h.span.class("min-w-0 flex-1 truncate text-[15px] text-slate-100").children(p.name),
+                    h.span.class("min-w-0 flex-1 truncate text-[15px] text-slate-100").children(p.name === e.name && p.area ? p.area : p.name),
                     model.me && h.span.class("shrink-0 text-xs tabular-nums text-slate-400").children(fmtDistance(distance(p, model.me)))
                   )
                 )
@@ -746,13 +946,144 @@ export const App = Html.component({
         h.ol.class("mt-2 flex flex-col gap-1 text-[13px] text-slate-300").children(route.steps.slice(0, 6).map((s, i) => h.li.key(String(i)).children(s)))
       )
 
+    const IntentHead = (intent: IntentId, aside?: string | false) =>
+      h.header.class("intent-head").attr("style", `--accent:${intentColor(intent)}`).children(
+        h.span.class("intent-icon").attr("aria-hidden", "true").children(h.i.class("ico").attr("style", iconMask(intent))),
+        h.div.class("min-w-0 flex-1").children(
+          h.h2.class("text-[22px] font-semibold leading-tight tracking-[-0.015em] text-white").children(INTENT_TITLE[intent]),
+          aside && h.p.class("mt-0.5 text-[13px] text-slate-400").children(aside)
+        )
+      )
+
+    /** The coverage line under a ranking: how many records know what it is ranked by. */
+    const Coverage = (page: EntityPage, noun: string, what: string) => {
+      const c = page.coverage[0]
+      return c && c.unknown > 0 && h.p.class("px-4 text-[12px] leading-relaxed text-slate-500").children(
+        `Ranked by ${what}. ${c.known} of ${c.known + c.unknown} ${noun} have one on record; the rest are unknown, not zero.`
+      )
+    }
+
+    const CarsList = (page: EntityPage) => {
+      const rows = uniqueByName(page.items.map(vehicleRow))
+      return h.ol.class("rank-list").children(
+        rows.map((v, i) =>
+          h.li.key(v.id).children(
+            h.button.class("rank-row").on("click", AppMessage.OpenedEntity({ id: v.id })).children(
+              h.span.class("rank-n").children(String(i + 1)),
+              h.span.class("min-w-0 flex-1").children(
+                h.span.class("rank-name").children(v.name),
+                h.span.class("rank-meta").children(
+                  [v.kind, v.spawns !== null ? `${v.spawns} ${v.spawns === 1 ? "spawn" : "spawns"}` : null].filter(Boolean).join(", "),
+                  v.chapter !== null && h.span.class("ch").children(`Ch ${v.chapter}`)
+                )
+              ),
+              v.speed !== null &&
+                h.span.class("rank-stat").attr("aria-label", `Speed rating ${v.speed.toFixed(1)} of 10`).children(
+                  h.b.children(v.speed.toFixed(1)),
+                  h.span.class("bar").attr("style", `--v:${Math.min(1, v.speed / 10)}`)
+                )
+            )
+          )
+        )
+      )
+    }
+
+    const ScoresList = (page: EntityPage) => {
+      const rows = page.items.map(scoreRow)
+      return h.ol.class("rank-list").children(
+        rows.map((r) =>
+          h.li.key(r.id).children(
+            h.button.class("rank-row").on("click", AppMessage.OpenedEntity({ id: r.id })).children(
+              h.span.class("min-w-0 flex-1").children(
+                h.span.class("rank-name").children(r.name),
+                h.span.class("rank-meta").children(
+                  r.security && h.span.class(`sec ${r.security}`).children(`${r.security[0]!.toUpperCase()}${r.security.slice(1)} security`),
+                  r.kind && h.span.children(r.kind),
+                  r.chapter !== null && h.span.class("ch").children(`Ch ${r.chapter}`)
+                )
+              ),
+              r.take && h.span.class("rank-take").children(r.take)
+            )
+          )
+        )
+      )
+    }
+
+    const RankingSkeleton = () =>
+      h.ul.class("flex flex-col gap-1 px-4").attr("aria-busy", "true").children(
+        [0, 1, 2, 3, 4, 5].map((i) =>
+          h.li.key(String(i)).class("flex items-center gap-4 py-3").children(
+            h.span.class("h-4 w-4 rounded bg-white/[0.07] animate-pulse"),
+            h.span.class("flex-1").children(
+              h.span.class("block h-3.5 w-1/2 rounded bg-white/[0.09] animate-pulse"),
+              h.span.class("mt-2 block h-2.5 w-1/3 rounded bg-white/[0.05] animate-pulse")
+            ),
+            h.span.class("h-5 w-10 rounded bg-white/[0.07] animate-pulse")
+          )
+        )
+      )
+
+    const Ranking = (intent: "cars" | "scores") =>
+      h.div.class("rise flex flex-col gap-3").children(
+        IntentHead(intent, intent === "cars" ? "Speed rating out of 10, and where they spawn" : "Highest reported take first"),
+        model.intentPage
+          ? intent === "cars" ? CarsList(model.intentPage) : ScoresList(model.intentPage)
+          : RankingSkeleton(),
+        model.intentPage && Coverage(model.intentPage, intent === "cars" ? "vehicles" : "targets", intent === "cars" ? "speed rating" : "reported take")
+      )
+
+    const Planner = () =>
+      h.div.class("rise flex flex-col gap-4").children(
+        IntentHead("plan", "What a chapter opens up, ranked"),
+        h.div.class("seg mx-4").attr("role", "radiogroup").attr("aria-label", "Your chapter").children(
+          h.span.class("seg-label").children("Chapter"),
+          [1, 2, 3, 4, 5].map((n) =>
+            h.button
+              .key(String(n))
+              .class(n === model.chapter ? "on" : "")
+              .attr("type", "button")
+              .attr("role", "radio")
+              .attr("aria-checked", n === model.chapter ? "true" : "false")
+              .on("click", AppMessage.PickedChapter({ chapter: n }))
+              .children(String(n))
+          )
+        ),
+        model.plan
+          ? h.div.class("flex flex-col gap-5").children(
+            model.plan.sections.filter((section) => section.candidates.length > 0).map((section) =>
+              h.section.key(section.kind).children(
+                GroupTitle(PLAN_SECTION[section.kind] ?? section.kind, "#5ad7ff", section.total > section.candidates.length ? `${section.total}` : undefined),
+                h.ul.class("px-1").children(
+                  section.candidates.map((c) =>
+                    h.li.key(c.id).children(
+                      h.button.class("row group w-full").on("click", AppMessage.OpenedEntity({ id: c.id })).children(
+                        h.span.class("min-w-0 flex-1 truncate text-[15px] text-slate-100 group-hover:text-white").children(c.name),
+                        candidateValue(section.kind, c) && h.span.class("shrink-0 text-[14px] font-semibold tabular-nums text-white").children(candidateValue(section.kind, c)!)
+                      )
+                    )
+                  )
+                )
+              )
+            )
+          )
+          : RankingSkeleton()
+      )
+
     const showingResults = model.searching || model.search !== null || model.suggest !== null
-    const chips = model.me ? [{ label: "near me", query: "near me" }, ...CHIPS] : CHIPS
     const hint = CHIPS[model.hint % CHIPS.length]!
 
     const Chips = () =>
       h.div.class("chip-row").children(
-        chips.map((chip) =>
+        INTENTS.map((intent) =>
+          h.button
+            .key(intent.id)
+            .class(`chip intent ${model.intent === intent.id || (intent.id === "flamingos" && model.hunt === FLAMINGOS.category) ? "on" : ""}`)
+            .attr("type", "button")
+            .attr("style", `--c:${intent.color}`)
+            .on("click", AppMessage.PickedIntent({ intent: intent.id }))
+            .children(h.span.children(h.i.class("ico").attr("aria-hidden", "true").attr("style", iconMask(intent.id)), INTENT_TITLE[intent.id]))
+        ),
+        (model.me ? [{ label: "near me", query: "near me" }, ...CHIPS] : CHIPS).map((chip) =>
           h.button
             .key(chip.label)
             .class(`chip ${model.query === chip.query ? "on" : ""}`)
@@ -766,17 +1097,33 @@ export const App = Html.component({
       ? PlaceCard(model.place)
       : model.entity
       ? EntityCard(model.entity)
+      : model.intent === "plan"
+      ? Planner()
+      : model.intent
+      ? Ranking(model.intent)
       : showingResults
       ? Results()
       : huntCategory
       ? HuntPanel(huntCategory)
       : h.div.class("flex flex-col gap-5").children(HuntShelf(), LayerList())
 
-    return h.div.class("relative h-dvh w-full overflow-hidden text-slate-200").children(
-      h.div.class("absolute inset-0").children(h.div.class("h-full w-full").onMount(
+    const flamingoSet = categoryById.get(FLAMINGOS.category)
+    const flamingosFound = foundIn(model.found, FLAMINGOS.category)
+    const flamingoTotal = flamingoSet ? totalOf(flamingoSet) : FLAMINGOS.total
+
+    return h.div.class("relative h-dvh w-full overflow-hidden text-slate-200").onMount(
+      AttachLanding({
+        open: model.landing,
+        subs: {
+          flamingos: flamingosFound > 0 ? `${flamingosFound} of ${flamingoTotal} found` : `${flamingoTotal} to find`,
+          plan: `Chapter ${model.chapter}, planned`
+        }
+      }).pipe(Mount.map(fromLanding))
+    ).children(
+      h.div.class("absolute inset-0").children(model.mapOn && h.div.class("h-full w-full").onMount(
         AttachMap({
           layers: layers.map((l) => ({ id: l.id, visible: isVisible(l) })),
-          dim: uniqueMarkers.length > 0 || model.route !== null,
+          dim: uniqueMarkers.length > 0 || model.route !== null || model.intent === "plan",
           markers: uniqueMarkers,
           focus: model.place ? { x: model.place.hit.place.position.x, y: model.place.hit.place.position.y } : null,
           selected: model.place ? model.place.hit.place.id : null,
@@ -784,15 +1131,22 @@ export const App = Html.component({
           route: model.route?.path ?? [],
           found: foundIds(model.found)
         }).pipe(Mount.map(fromMap))
-      )),
+      ), h.div.class("map-vignette")),
+      // Home: back to the landing. Phones only; the side panel's wordmark does it on desktop.
+      h.button
+        .class("hud-btn brand-btn absolute left-[calc(12px+env(safe-area-inset-left))] top-[max(12px,env(safe-area-inset-top))] z-[5] sm:hidden")
+        .attr("aria-label", "Leonida Atlas home")
+        .on("click", AppMessage.OpenedLanding())
+        .children(h.span.class("mark")),
       huntCategory &&
         h.button
-          .class("hud-pill absolute left-3 top-[max(12px,env(safe-area-inset-top))] z-[5] sm:left-[424px]")
+          // Between the home button and the right-hand buttons, never over them.
+          .class("hud-pill absolute left-[calc(64px+env(safe-area-inset-left))] top-[max(12px,env(safe-area-inset-top))] z-[5] max-w-[calc(100vw-180px)] sm:left-[424px] sm:max-w-none")
           .attr("style", `--accent:${layerById.get(huntCategory.layer)?.color ?? "#f5b942"}`)
           .on("click", AppMessage.ShowedHunt())
           .children(
             ring(foundIn(model.found, huntCategory.id), totalOf(huntCategory), layerById.get(huntCategory.layer)?.color ?? "#f5b942", 26),
-            h.span.class("max-w-[44vw] truncate").children(huntCategory.name),
+            h.span.class("min-w-0 truncate").children(huntCategory.name),
             h.span.class("tabular-nums text-slate-300").children(`${foundIn(model.found, huntCategory.id)}/${totalOf(huntCategory)}`)
           ),
       model.pickingMe &&
@@ -816,7 +1170,7 @@ export const App = Html.component({
             HuntTarget(),
             h.header.class("px-3 pb-3 sm:pt-3").children(
               h.div.class("mb-3 hidden items-center justify-between px-1 sm:flex").children(
-                h.h1.class("wordmark").children(h.span.class("mark"), "Leonida Atlas"),
+                h.button.class("wordmark").attr("aria-label", "Leonida Atlas home").on("click", AppMessage.OpenedLanding()).children(h.span.class("mark"), "Leonida Atlas"),
                 h.nav.class("flex gap-3 text-xs text-slate-500").children(
                   h.a.class("hover:text-white").attr("href", "/api/docs").children("API"),
                   h.a.class("hover:text-white").attr("href", "/llms.txt").children("MCP"),
@@ -846,7 +1200,7 @@ export const App = Html.component({
                   .attr("aria-pressed", model.pickingMe ? "true" : "false")
                   .on("click", AppMessage.ToggledPickMe())
               ),
-              !model.place && !model.entity && (showingResults || !huntCategory) && Chips(),
+              !model.place && !model.entity && Chips(),
               model.error && h.p.class("mt-2 px-1 text-xs text-rose-300").attr("role", "alert").children(model.error)
             )
           ),
@@ -869,8 +1223,12 @@ export const App = Html.component({
       { key: "/", message: AppMessage.PressedFocusSearch() },
       { key: "Escape", message: AppMessage.PressedEscape(), whileTyping: true }
     ]),
-    // The search box cycles through examples while it's empty.
-    $.model.query === "" && Subscription.make("hint", Stream.tick("2600 millis").pipe(Stream.drop(1), Stream.map(() => AppMessage.RotatedHint())))
+    // The search box cycles through examples while it's empty (and on screen).
+    $.model.query === "" && !$.model.landing && Subscription.make("hint", Stream.tick("2600 millis").pipe(Stream.drop(1), Stream.map(() => AppMessage.RotatedHint()))),
+    // Back and forward move between the landing and the map.
+    Subscription.make("history", Stream.fromEventListener<PopStateEvent>(globalThis, "popstate").pipe(
+      Stream.map(() => AppMessage.PoppedHistory({ map: onMap() }))
+    ))
   ]
 })
 
@@ -886,15 +1244,43 @@ class FocusSearch extends Command.Service<FocusSearch>()("atlas/FocusSearch", { 
     })))
 }
 
-/** Keeps `?place=` in the address bar in step with the open place. */
+/** Keeps `?place=` in the address bar in step with the open place; a consumed `?q=` or `?intent=` goes. */
 class SyncUrl extends Command.Service<SyncUrl>()("atlas/SyncUrl", { args: { place: Schema.NullOr(Schema.String) } }) {
   static readonly layer = this.toLayer(Effect.succeed(({ place }) =>
     Effect.sync(() => {
       const url = new URL(location.href)
       if (place) url.searchParams.set("place", place)
       else url.searchParams.delete("place")
-      history.replaceState(null, "", url)
+      for (const key of DEEP_PARAMS) if (key !== "place") url.searchParams.delete(key)
+      if (url.href !== location.href) history.replaceState(history.state, "", url)
     })))
 }
 
-export const AppLayers = Layer.mergeAll(Remember.layer, FocusSearch.layer, SyncUrl.layer)
+const MAP_STATE = "leonida-atlas:map"
+const onMap = () => (history.state as { readonly atlas?: string } | null)?.atlas === MAP_STATE
+
+/**
+ * Leaving the landing is a step in the browser's history, so Back (or the
+ * edge swipe) returns to it; opening the landing again steps back.
+ */
+class SyncHistory extends Command.Service<SyncHistory>()("atlas/SyncHistory", { args: { map: Schema.Boolean } }) {
+  static readonly layer = this.toLayer(Effect.succeed(({ map }) =>
+    Effect.sync(() => {
+      if (map && !onMap()) history.pushState({ atlas: MAP_STATE }, "", location.href)
+      else if (!map && onMap()) history.back()
+    })))
+}
+
+/** Remembers the player's chapter for the planner. */
+class StoreChapter extends Command.Service<StoreChapter>()("atlas/StoreChapter", { args: { chapter: Schema.Finite } }) {
+  static readonly layer = this.toLayer(Effect.succeed(({ chapter }) =>
+    Effect.sync(() => {
+      try {
+        localStorage.setItem(CHAPTER_KEY, JSON.stringify(chapter))
+      } catch {
+        // Storage can be full or disabled; the planner still works for this visit.
+      }
+    })))
+}
+
+export const AppLayers = Layer.mergeAll(Remember.layer, FocusSearch.layer, SyncUrl.layer, SyncHistory.layer, StoreChapter.layer)
