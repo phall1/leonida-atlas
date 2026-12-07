@@ -1,6 +1,8 @@
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
+# World packs are binary, but Cloudflare only compresses listed types and not
+# application/octet-stream; served as protobuf they travel brotli-compressed (about a third).
 /world/*
   Cache-Control: public, max-age=31536000, immutable
-  Content-Type: application/octet-stream
+  Content-Type: application/x-protobuf
