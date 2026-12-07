@@ -16,12 +16,33 @@ enum Intent: String, CaseIterable, Identifiable, Hashable, Sendable, Codable {
         }
     }
 
-    var subtitle: String {
+    /// The line under the title with no number to explain.
+    var fallbackSubtitle: String {
         switch self {
         case .cars: "Ranked by speed"
         case .scores: "Banks, vaults, safes"
         case .flamingos: "\(Hunt.flamingoTotal) to find"
         case .plan: "Plan by chapter"
+        }
+    }
+
+    /// The number the row leads with (`IntentFigure`).
+    var figure: Int? { IntentFigure.all[self] }
+
+    var subtitle: String { subtitle() }
+
+    /// The line under the title, saying what the number counts (`answerSub` in `src/web/shell.ts`).
+    func subtitle(found: Int = 0, chapter: Int? = nil) -> String {
+        Self.subtitle(self, figure: figure, found: found, chapter: chapter)
+    }
+
+    static func subtitle(_ intent: Intent, figure: Int?, found: Int = 0, chapter: Int? = nil) -> String {
+        guard let n = figure else { return intent.fallbackSubtitle }
+        switch intent {
+        case .cars: return "\(n) cars, ranked by speed"
+        case .scores: return "\(n) targets, ranked by take"
+        case .flamingos: return "Found \(found) of \(n)"
+        case .plan: return chapter.map { "Chapter \($0) of \(n), planned" } ?? "\(n) chapters, planned"
         }
     }
 

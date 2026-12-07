@@ -109,9 +109,7 @@ struct LandingView: View {
     }
 
     private func subtitle(_ intent: Intent) -> String {
-        guard intent == .flamingos else { return intent.subtitle }
-        let found = model.huntProgress.found
-        return found > 0 ? "\(found) found" : intent.subtitle
+        intent.subtitle(found: model.huntProgress.found)
     }
 }
 

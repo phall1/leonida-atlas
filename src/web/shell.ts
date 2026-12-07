@@ -78,6 +78,24 @@ export const INTENTS: ReadonlyArray<{ readonly id: IntentId; readonly title: str
   { id: "plan", title: "What can I do?", sub: "Plan by chapter", color: "#7fd1b9" }
 ]
 
+/**
+ * The line under an answer's title, saying what its number counts, so the
+ * number never stands alone ("441 cars, ranked by speed"). Without a number,
+ * the intent's static line. `found` is the flamingo hunt's progress; `chapter`
+ * the chapter the player has planned for, if any.
+ */
+export const answerSub = (id: IntentId, figure: number | undefined, progress: { readonly found?: number; readonly chapter?: number | null } = {}): string => {
+  const fallback = INTENTS.find((t) => t.id === id)?.sub ?? ""
+  if (figure === undefined) return fallback
+  const n = figure.toLocaleString("en-US")
+  switch (id) {
+    case "cars": return `${n} cars, ranked by speed`
+    case "scores": return `${n} targets, ranked by take`
+    case "flamingos": return `Found ${(progress.found ?? 0).toLocaleString("en-US")} of ${n}`
+    case "plan": return progress.chapter != null ? `Chapter ${progress.chapter} of ${n}, planned` : `${n} chapters, planned`
+  }
+}
+
 /** Other searches offered as chips under the map's search field. */
 export const CHIPS: ReadonlyArray<{ readonly label: string; readonly query: string }> = [
   { label: "gun store", query: "gun store" },
@@ -152,7 +170,7 @@ export const landingHtml = (assets: LandingAssets) =>
     const n = assets.figures?.[t.id]
     return `<a class="answer" href="/?intent=${t.id}" data-intent="${t.id}"${src ? ` data-src="${src}"` : ""} style="--c:${t.color}">` +
       `<span class="answer-n">${n === undefined ? "" : n.toLocaleString("en-US")}</span>` +
-      `<span class="answer-t"><b>${escape(t.title)}</b><span data-sub="${t.id}">${escape(t.sub)}</span></span></a>`
+      `<span class="answer-t"><b>${escape(t.title)}</b><span data-sub="${t.id}">${escape(answerSub(t.id, n))}</span></span></a>`
   }).join("") +
   `</nav>` +
   `<a class="go" href="/?map" data-intent="map">Open the map</a>` +

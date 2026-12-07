@@ -90,7 +90,7 @@ struct SheetHome: View {
     @ViewBuilder private var startHere: some View {
         Section {
             ForEach(Intent.allCases) { intent in
-                IntentRow(intent: intent, figure: IntentFigure.all[intent], subtitle: intent.subtitle) { model.open(intent: intent) }
+                IntentRow(intent: intent, figure: intent.figure, subtitle: intent.subtitle(found: model.huntProgress.found)) { model.open(intent: intent) }
                     .cardSource(.intent(intent), in: cards)
                     .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
             }

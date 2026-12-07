@@ -17,7 +17,7 @@ import { AttachLanding, type LandingEvent } from "./Landing.ts"
 import { AttachMap, type MapEvent } from "./Map.ts"
 import { fetchJson, findIndex, intentUrl } from "./Prefetch.ts"
 import { AttachSheet, Snap } from "./Sheet.ts"
-import { CHIPS, DEEP_PARAMS, FLAMINGOS, iconMask, INTENTS, type IntentId } from "./shell.ts"
+import { answerSub, CHIPS, DEEP_PARAMS, FLAMINGOS, iconMask, INTENTS, type IntentId } from "./shell.ts"
 import { AttachEdgeSwipe, AttachSwipe } from "./Swipe.ts"
 
 
@@ -26,6 +26,8 @@ type Xy = { readonly x: number; readonly y: number }
 const FOUND_KEY = "leonida-atlas:found:v2"
 const ME_KEY = "leonida-atlas:me"
 const CHAPTER_KEY = "leonida-atlas:chapter"
+/** The story's chapters, as the planner offers them. */
+const CHAPTERS = [1, 2, 3, 4, 5] as const
 const RECENT_KEY = "leonida-atlas:recent"
 /** How many recent searches are kept and offered. */
 const RECENT_MAX = 6
@@ -1285,7 +1287,7 @@ export const App = Html.component({
         IntentHead("plan", "What a chapter opens up, ranked"),
         h.div.class("seg mx-4").attr("role", "radiogroup").attr("aria-label", "Your chapter").children(
           h.span.class("seg-label").children("Chapter"),
-          [1, 2, 3, 4, 5].map((n) =>
+          CHAPTERS.map((n) =>
             h.button
               .key(String(n))
               .class(n === model.chapter ? "on" : "")
@@ -1381,9 +1383,9 @@ export const App = Html.component({
       AttachLanding({
         open: model.landing,
         subs: {
-          flamingos: flamingosFound > 0 ? `${flamingosFound} of ${flamingoTotal} found` : `${flamingoTotal} to find`,
-          // Until a chapter is picked, keep the landing's own "Plan by chapter".
-          plan: readStored<number | null>(CHAPTER_KEY, null) === null ? "Plan by chapter" : `Chapter ${model.chapter}, planned`
+          flamingos: answerSub("flamingos", flamingoTotal, { found: flamingosFound }),
+          // Until a chapter is picked, the landing's own "5 chapters, planned".
+          plan: answerSub("plan", CHAPTERS.length, { chapter: readStored<number | null>(CHAPTER_KEY, null) === null ? null : model.chapter })
         }
       }).pipe(Mount.map(fromLanding))
     ).children(
