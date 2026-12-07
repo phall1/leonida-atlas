@@ -36,7 +36,6 @@ const PlaceDetailSchema = Schema.Struct({
 export type PlaceDetail = typeof PlaceDetailSchema.Type
 
 export interface Expedition {
-  readonly seed: string
   readonly signals: ReadonlyArray<SignalPlace>
   readonly route: ReadonlyArray<SignalPlace>
   readonly ciphers: ReadonlyArray<Cipher>
@@ -88,5 +87,5 @@ export const loadExpedition = (seed: string): Effect.Effect<Expedition, DriftApi
     if (details.some((detail, index) => detail.hit.place.id !== route[index]?.id || detail.hit.place.name.trim() !== route[index]?.name)) {
       return yield* new DriftApiError({ reason: "Atlas records changed during tuning" })
     }
-    return { seed, signals, route, ciphers: cipherRoute(route, seed), details }
+    return { signals, route, ciphers: cipherRoute(route, seed), details }
   })

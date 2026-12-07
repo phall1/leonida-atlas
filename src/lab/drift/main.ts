@@ -106,6 +106,15 @@ const tuneDial = (): void => {
   ui.cipherText.textContent = shiftLetters(cipher.text, -offset)
   ui.tuneValue.value = offset.toString().padStart(2, "0")
   ui.listenButton.hidden = offset === 0
+  repaintCarrier(offset)
+  radio.setDial(offset)
+}
+
+const repaintCarrier = (offset: number): void => {
+  const carrier = `${seed}:${cursor}`
+  const base = 88 + (hashSeed(`${carrier}:mhz`) % 2_000) / 100
+  ui.wavePath.setAttribute("d", waveformPath(carrier, String(offset)))
+  ui.waveHz.textContent = `${(base + offset * .03).toFixed(2)} MHz`
 }
 
 const saveReceiver = (): void => {
@@ -126,9 +135,8 @@ const renderPlay = (current: Expedition): void => {
   ui.cipherInstruction.textContent = cipher.instruction
   ui.tuner.hidden = !cipher.tuning
   ui.tuneRange.value = "0"
-  tuneDial()
-  ui.wavePath.setAttribute("d", waveformPath(`${seed}:${cursor}`, place.name))
-  ui.waveHz.textContent = `${(88 + (hashSeed(`${seed}:${cursor}:mhz`) % 2_000) / 100).toFixed(2)} MHz`
+  ui.listenButton.hidden = true
+  repaintCarrier(0)
   updateHints(current)
   updateAttemptNote()
   radio.setTarget(`${seed}:${cursor}`, place.name)
@@ -308,6 +316,7 @@ const randomSeed = (): string => {
 const openSeedDialog = (): void => {
   ui.seedInput.value = daily ? "" : seed
   ui.seedInput.setCustomValidity("")
+  ui.frequencyFeedback.textContent = ""
   ui.seedDialog.showModal()
 }
 
@@ -320,13 +329,18 @@ const copyText = async (text: string): Promise<boolean> => {
     textarea.value = text
     textarea.style.position = "fixed"
     textarea.style.opacity = "0"
-    document.body.appendChild(textarea)
+    textarea.readOnly = true
+    const focused = document.activeElement
+    const host = document.querySelector("dialog[open]") ?? document.body
+    host.appendChild(textarea)
     try {
       textarea.select()
       return document.execCommand("copy")
+    } catch {
+      return false
     } finally {
       textarea.remove()
-      ui.shareButton.focus()
+      if (focused instanceof HTMLElement) focused.focus({ preventScroll: true })
     }
   }
 }
@@ -420,6 +434,11 @@ ui.seedForm.addEventListener("submit", (event) => {
 ui.seedInput.addEventListener("input", () => ui.seedInput.setCustomValidity(""))
 listen("seed-button", openSeedDialog)
 listen("frequency-value", openSeedDialog)
+listen("copy-frequency-button", () => {
+  void copyText(shareUrl()).then((copied) => {
+    ui.frequencyFeedback.textContent = copied ? "PINNED FREQUENCY LINK COPIED" : "LINK: " + shareUrl()
+  })
+})
 listen("about-button", () => ui.aboutDialog.showModal())
 listen("credits-button", () => ui.creditsDialog.showModal())
 listen("today-button", () => navigateSeed(null))

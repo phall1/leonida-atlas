@@ -2,7 +2,6 @@
   color-scheme: dark;
   --ink: #090b09;
   --panel: #0e110e;
-  --panel-raised: #141813;
   --line: #2b3126;
   --line-soft: rgb(215 255 69 / 12%);
   --acid: #d7ff45;
@@ -201,6 +200,9 @@ meter::-moz-meter-bar { background: var(--acid); }
 .seed-presets { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
 .seed-presets button { min-height: 44px; padding: 8px; border: 1px solid var(--line); background: transparent; color: var(--muted); font: 8px/1.4 var(--mono); }
 .seed-presets button:hover { color: var(--acid); border-color: var(--acid-dim); }
+.copy-frequency { margin-top: 12px; }
+#frequency-feedback { overflow-wrap: anywhere; }
+#frequency-feedback:empty { display: none; }
 .credits-list { margin: 20px 0; padding-block: 10px; border-block: 1px solid var(--line); }
 .credits-list p { color: var(--muted); font: 10px/1.6 var(--mono); }
 .license-link { display: grid; place-items: center; text-decoration: none; }

@@ -8,6 +8,7 @@ export class DriftRadio {
   private oscillators: Array<OscillatorNode> = []
   private enabled = false
   private baseFrequency = 62
+  private offset = 0
 
   async toggle(): Promise<boolean> {
     if (!this.context) this.createReceiver()
@@ -16,7 +17,7 @@ export class DriftRadio {
       await this.context.resume()
       this.enabled = true
       this.master.gain.setTargetAtTime(0.035, this.context.currentTime, 0.08)
-      this.lock(this.baseFrequency)
+      this.setDial(this.offset)
     } else {
       this.master.gain.setTargetAtTime(0, this.context.currentTime, 0.03)
       await this.context.suspend()
@@ -28,7 +29,12 @@ export class DriftRadio {
   setTarget(seed: string, name: string): void {
     const hash = hashSeed(`${seed}:audio:${name}`)
     this.baseFrequency = 48 + (hash % 43)
-    if (this.enabled) this.lock(this.baseFrequency)
+    this.setDial(0)
+  }
+
+  setDial(offset: number): void {
+    this.offset = offset
+    if (this.enabled) this.lock(this.baseFrequency * Math.pow(2, offset / 48))
   }
 
   setStrength(strength: number): void {

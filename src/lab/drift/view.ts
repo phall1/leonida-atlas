@@ -74,7 +74,6 @@ export const ui = {
   finalScore: byId("final-score"),
   shareGrid: byId("share-grid"),
   completeCopy: byId("complete-copy"),
-  shareButton: byId<HTMLButtonElement>("share-button"),
   runStatus: byId("run-status"),
   elapsed: byId("elapsed"),
   soundButton: byId<HTMLButtonElement>("sound-button"),
@@ -84,6 +83,7 @@ export const ui = {
   creditsDialog: byId<HTMLDialogElement>("credits-dialog"),
   seedInput: byId<HTMLInputElement>("seed-input"),
   seedForm: byId<HTMLFormElement>("seed-form"),
+  frequencyFeedback: byId("frequency-feedback"),
   creditsList: byId("credits-list"),
   toast: byId("toast")
 } as const

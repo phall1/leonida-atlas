@@ -4,11 +4,6 @@ import { fromLngLat } from "../../domain/World.ts"
 
 export const STOP_COUNT = 5
 
-export interface FeatureCollection {
-  readonly type: "FeatureCollection"
-  readonly features: ReadonlyArray<SignalFeature>
-}
-
 export interface SignalFeature {
   readonly type: "Feature"
   readonly id: string
