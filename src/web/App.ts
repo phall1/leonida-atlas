@@ -1116,7 +1116,8 @@ export const App = Html.component({
         open: model.landing,
         subs: {
           flamingos: flamingosFound > 0 ? `${flamingosFound} of ${flamingoTotal} found` : `${flamingoTotal} to find`,
-          plan: `Chapter ${model.chapter}, planned`
+          // Until a chapter is picked, keep the landing's own "Plan by chapter".
+          plan: readStored<number | null>(CHAPTER_KEY, null) === null ? "Plan by chapter" : `Chapter ${model.chapter}, planned`
         }
       }).pipe(Mount.map(fromLanding))
     ).children(
