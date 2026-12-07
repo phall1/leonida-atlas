@@ -25,7 +25,12 @@
     "data:sql": "bun scripts/emit-sql.ts",
     "db:local": "bun scripts/local-db.ts",
     "assets": "mkdir -p public/data && cp data/roads.json public/data/roads.json && bun scripts/emit-downloads.ts && bun scripts/build-world.ts && bun run world:build && echo \"{\\\"id\\\":\\\"$(date +%s)\\\"}\" > public/data/build.json",
-    "data:schema": "bun scripts/emit-schema.ts"
+    "data:schema": "bun scripts/emit-schema.ts",
+    "ios:bundle": "bun scripts/ios/bundle.ts",
+    "ios:web": "bun run data:sql && bun run build && bun run ios:bundle",
+    "ios:build": "bun run ios:web && bun scripts/ios/xcode.ts build",
+    "ios:test": "bun run ios:web && bun scripts/ios/xcode.ts test",
+    "ios:run": "bun run ios:web && bun scripts/ios/xcode.ts run"
   },
   "dependencies": {
     "@effect/sql-sqlite-do": "4.2.1",

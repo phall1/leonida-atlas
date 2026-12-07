@@ -1,0 +1,37 @@
+{
+  "commands": [
+    { "type": "flyTo", "x": -3855, "y": 1346, "zoom": 15.5 },
+    { "type": "flyTo", "x": 100, "y": -200, "zoom": null },
+    { "type": "fit", "points": [{ "x": 0, "y": 0 }, { "x": 1200.5, "y": -340 }], "maxZoom": 15 },
+    { "type": "reset" },
+    { "type": "setMarkers", "markers": [{ "id": "gtavimap:flamingo_045", "name": "Cocaine Flamingo", "x": -3854.94, "y": 1346.3, "color": "#ff7cc3", "label": true }] },
+    { "type": "setRoute", "points": [[1397.4, 2792], [1358.7, 2759.5]] },
+    { "type": "setFound", "ids": ["gtavimap:flamingo_045", "gtavimap:flamingo_046"] },
+    { "type": "setLayers", "layers": ["collectibles", "robberies"] },
+    { "type": "setLayers", "layers": null },
+    { "type": "setSelected", "id": "gtavimap:flamingo_045" },
+    { "type": "setSelected", "id": null },
+    { "type": "setDim", "dim": true },
+    { "type": "setMe", "me": { "x": 1400, "y": 2800 } },
+    { "type": "setMe", "me": null },
+    { "type": "tilt", "on": true },
+    { "type": "setInsets", "insets": { "top": 111, "right": 8, "bottom": 400, "left": 8 } }
+  ],
+  "events": [
+    { "type": "ready", "version": 1 },
+    { "type": "firstFrame" },
+    { "type": "tapPlace", "place": { "id": "gtavimap:flamingo_045", "name": "Cocaine Flamingo", "category": "cocaine-flamingos", "categoryName": "Cocaine Flamingos", "layer": "collectibles", "color": "#f5b942", "x": -3855, "y": 1346 } },
+    { "type": "tapMap", "x": 12, "y": -40 },
+    { "type": "longPress", "place": null, "x": 1400, "y": 2800 },
+    { "type": "longPress", "place": { "id": "gtavimap:flamingo_045", "name": "Cocaine Flamingo", "category": "cocaine-flamingos", "categoryName": "Cocaine Flamingos", "layer": "collectibles", "color": "#f5b942", "x": -3855, "y": 1346 }, "x": -3855, "y": 1346 },
+    { "type": "moveStart", "byUser": true },
+    { "type": "camera", "x": -3584, "y": 768, "zoom": 12.25, "pitch": 0.95, "tilted": true },
+    { "type": "error", "message": "The map packs did not load" }
+  ],
+  "malformed": [
+    { "type": "flyTo", "x": "east", "y": 0 },
+    { "type": "setMarkers", "markers": [{ "id": 1 }] },
+    { "type": "teleport" },
+    "not json"
+  ]
+}
