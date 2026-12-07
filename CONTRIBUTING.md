@@ -1,12 +1,12 @@
 # Contributing
 
-Thanks for helping. The most useful thing you can add is **data with a source**: a place that is missing, a wrong position, or a fact that is `unknown` today (a chapter, a garage price, a payout).
+Bring **data with a source**: a missing place, a wrong position, or a fact that is `unknown` today.
 
-## Report a problem or suggest data, no code needed
+## Report
 
 Open an issue with the **Data correction** or **New place** template. Say how you know: your own playthrough, or a link to a source. Do not link to leaked or pirated material.
 
-## Add places yourself
+## Add places
 
 1. Fork the repo and run `bun install`.
 2. Add a file `data/curated/<topic>.json`, or add to an existing one. `data/curated/schema.json` gives your editor completion and checks:

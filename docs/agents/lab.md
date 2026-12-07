@@ -1,2 +1,0 @@
-- [Flamingo Sky](the-lab.md): a seeded constellation made from mapped flamingos.
-- [DRIFT](the-lab.md#drift): a daily five-signal cipher hunt through real Atlas collectible records.
