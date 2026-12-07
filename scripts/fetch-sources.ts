@@ -10,8 +10,9 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Array as Arr, Console, Effect, FileSystem, Layer, Path, Schedule } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http"
-import { cacheDir, hashDatabaseGangFile, hashDatabaseRevision, hashDatabaseVehicleFile } from "./sources.ts"
+import { cacheDir, gtabaseManifestFile, hashDatabaseGangFile, hashDatabaseRevision, hashDatabaseVehicleFile } from "./sources.ts"
 import { PipelineError } from "./build/errors.ts"
+import { GTABASE, GTABASE_VEHICLE_CLASSES, missionLinks, nameKeyOf, type PageRef, vehicleLinks } from "./build/gtabase-pages.ts"
 
 const refresh = process.argv.includes("--refresh")
 
@@ -117,7 +118,64 @@ const program = Effect.gen(function*() {
   yield* Console.log(Object.entries(tally).map(([k, v]) => `${k}: ${v.length}`).join(", "))
 })
 
+// GTABase -------------------------------------------------------------------------
+// robots.txt (checked 2026-12-06) allows these paths for every user agent, and the
+// site publishes no terms that forbid reuse of facts. Pages are fetched one at a
+// time, 1.5 s apart, with a generic user agent, and cached; only labelled facts
+// are parsed downstream (scripts/build/gtabase-pages.ts).
+const POLITE_UA = "Mozilla/5.0 (compatible; open-data-fetch/1.0)"
+
+const politeText = (url: string) =>
+  HttpClient.get(url, { headers: { "user-agent": POLITE_UA } }).pipe(
+    Effect.flatMap(HttpClientResponse.filterStatusOk),
+    Effect.flatMap((response) => response.text),
+    Effect.retry({ schedule: Schedule.exponential("2 seconds"), times: 2 })
+  )
+
+const cachedPage = Effect.fn("cachedPage")(function*(url: string, file: string) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const target = path.join(cacheDir, file)
+  if (!refresh && (yield* fs.exists(target))) return { body: yield* fs.readFileString(target), fetched: false }
+  yield* Effect.sleep("1500 millis")
+  const body = yield* politeText(url)
+  yield* fs.makeDirectory(path.dirname(target), { recursive: true })
+  yield* fs.writeFileString(target, body)
+  return { body, fetched: true }
+})
+
+const pageFile = (pagePath: string) => `gtabase-vi/pages/${pagePath.slice(1).replace(/\//g, "__")}.html`
+
+/** Vehicle pages in the ranked classes and the story missions GTA Atlas lists, then a manifest of them. */
+const gtabase = Effect.gen(function*() {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  let fetched = 0
+  const vehiclePaths: Array<string> = []
+  for (const vehicleClass of GTABASE_VEHICLE_CLASSES) {
+    const list = yield* cachedPage(`${GTABASE}/gta-6/vehicles/best-vehicles/?class=${vehicleClass}`, `gtabase-vi/lists/${vehicleClass}.html`)
+    fetched += Number(list.fetched)
+    vehiclePaths.push(...vehicleLinks(list.body))
+  }
+  const index = yield* cachedPage(`${GTABASE}/gta-6/missions/`, "gtabase-vi/lists/missions.html")
+  fetched += Number(index.fetched)
+  const story = JSON.parse(yield* fs.readFileString(path.join(cacheDir, "atlasgta/missions.json"))) as { rows: ReadonlyArray<{ name: string }> }
+  const storyNames = new Set(story.rows.map((row) => nameKeyOf(row.name)))
+  const missionPaths = missionLinks(index.body).filter((m) => storyNames.has(nameKeyOf(m.name))).map((m) => m.path)
+  const pages: Array<PageRef & { kind: "vehicle" | "mission" }> = [
+    ...Arr.dedupe(vehiclePaths).map((p) => ({ url: `${GTABASE}${p}`, file: pageFile(p), kind: "vehicle" as const })),
+    ...Arr.dedupe(missionPaths).map((p) => ({ url: `${GTABASE}${p}`, file: pageFile(p), kind: "mission" as const }))
+  ]
+  for (const page of pages) fetched += Number((yield* cachedPage(page.url, page.file)).fetched)
+  const manifestPath = path.join(cacheDir, gtabaseManifestFile)
+  const previous = (yield* fs.exists(manifestPath)) ? JSON.parse(yield* fs.readFileString(manifestPath)) as { retrievedAt?: string } : {}
+  const retrievedAt = fetched > 0 || !previous.retrievedAt ? new Date().toISOString().slice(0, 10) : previous.retrievedAt
+  yield* fs.writeFileString(manifestPath, JSON.stringify({ retrievedAt, pages }, null, 1))
+  yield* Console.log(`gtabase-vi: ${pages.length} pages (${fetched} fetched, the rest cached)`)
+})
+
 program.pipe(
+  Effect.andThen(gtabase),
   Effect.provide(Layer.mergeAll(BunServices.layer, FetchHttpClient.layer)),
   BunRuntime.runMain
 )

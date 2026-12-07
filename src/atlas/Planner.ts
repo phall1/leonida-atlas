@@ -153,7 +153,7 @@ function candidate(e: Entity, state: IndexedState, keys: readonly string[], plac
 
 const grossKeys = ["payoutMin", "payoutMax", "availableFromChapter", "prerequisites", "requiredEquipment", "lootEquipment"]
 const grossNote = "Gross in-game takes, highest reported maximum first. With a chapter, only records with a sourced chapter at or below it and no known unmet gates are shortlisted. Unknown progress is conditional. Equipment used for loot is not necessarily an entry prerequisite."
-const carKeys = ["topSpeed", "speedRating", "mapGroups", "storyDependent", "price", "availableFromChapter"]
+const carKeys = ["topSpeed", "speedRating", "accelerationRating", "mapGroups", "storyDependent", "price", "listedStoryPrice", "theftSecurity", "tracker", "availableFromChapter"]
 function collectibleProgress(sets: readonly Entity[], found: ReadonlySet<string>, supplied: boolean) {
   const mapped = new Set(sets.flatMap((e) => e.relations.filter((r) => r.rel === "located-at" && r.target.startsWith("place:")).map((r) => r.target)))
   const matched = Array.from(mapped).filter((id) => found.has(id)).length
@@ -165,7 +165,11 @@ function collectibleProgress(sets: readonly Entity[], found: ReadonlySet<string>
 const unknowns = {
   "fastest-car": ["Speed ratings are not measured top speeds. Missing speeds prevent a definitive fastest-car ranking."],
   "money-per-hour": ["No sourced activity cycle times, costs or repeatability establish net money per hour."],
-  "chapter-plan": ["Unknown cargo capacity prevents a definitive truck ranking. Gross takes and story rewards do not establish net profit or income per hour.", "Vehicle bays measure storage slots, not cargo volume or guaranteed free space."],
+  "chapter-plan": [
+    "Cargo capacity is GTABase's published trunk storage value where known (unit not stated) and is unknown for some trucks, so the truck ranking is not definitive. Speed ratings are 0-10 in-game ratings, not measured top speeds.",
+    "Gross takes and story rewards do not establish net profit or income per hour.",
+    "Vehicle bays measure storage slots, not cargo volume or guaranteed free space."
+  ],
   collectibles: ["Mapped places may cover only part of a set; a location is not proof of chapter access."],
   availability: ["Missing access evidence is unknown. Published mission order is not a prerequisite chain."]
 }
@@ -189,10 +193,10 @@ function planRows(es: readonly Entity[], params: PlannerParams, distances: Reado
   const vehicles = ofType("vehicle")
   let progress: PlannerResult["collectibleProgress"]
   if (params.goal === "chapter-plan") {
-    const hypercars = vehicles.filter((e) => group(e, "Hyper")).sort((a, b) => Number(!!recorded(chapterFact(b))) - Number(!!recorded(chapterFact(a))))
-    add("hypercar", "Documented chapter gates first. Hyper is a map group, not a measured speed.", hypercars, carKeys)
+    const hypercars = vehicles.filter((e) => group(e, "Hyper")).sort((a, b) => Number(!!recorded(chapterFact(b))) - Number(!!recorded(chapterFact(a))) || descending("speedRating")(a, b))
+    add("hypercar", "Documented chapter gates first, then the highest 0-10 speed rating. Hyper is a map group; ratings are not measured speeds.", hypercars, carKeys)
     const trucks = vehicles.filter((e) => group(e, "Truck")).sort((a, b) => (numeric(b, "cargoCapacity") ?? -Infinity) - (numeric(a, "cargoCapacity") ?? -Infinity) || descending("seats")(a, b))
-    add("truck", "Mapped Truck group. Ties use passenger seats for passenger capacity only; cargo capacity remains unknown.", trucks, ["mapGroups", "cargoCapacity", "seats", "price"])
+    add("truck", "Mapped Truck group, highest published cargo capacity first; unknown capacity sorts last. Ties use passenger seats, which are not cargo.", trucks, ["mapGroups", "cargoCapacity", "seats", "price", "listedStoryPrice", "tracker"])
     add("storage", "Known vehicle bay counts, limited to owned or chapter-compatible properties when a chapter is supplied.", ofType("property").filter((e) => numeric(e, "vehicleCapacity") !== undefined && usableByChapter(e)).sort(descending("vehicleCapacity")), ["vehicleCapacity", "price", "unlockRequirement", "availableFromChapter"])
     add("missions", "Missions in this chapter, highest documented cash reward first. Rewards are conditional; story order does not prove access.", ofType("mission").filter((e) => e.chapter === state.chapter).sort(descending("cashReward")), ["chapter", "prerequisites", "rewards", "cashReward", "requiredEquipment", "crew"])
   }

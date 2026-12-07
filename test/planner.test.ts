@@ -47,12 +47,16 @@ test("Thrax evaluates both gates on the documented garage path", async () => {
   expect(done.gates.every((g) => g.status === "met" && g.source === "gtavimap")).toBe(true)
 })
 
-test("chapter-plan distinguishes vehicle slots, passengers, unknown cargo, gross payouts and mission rewards", async () => {
+test("chapter-plan distinguishes vehicle slots, passengers, published cargo, gross payouts and mission rewards", async () => {
   const result = await run({ goal: "chapter-plan", state: { chapter: 3 } })
   expect(Schema.is(PlannerResult)(result)).toBe(true)
   const first = (kind: string) => result.sections.find((s) => s.kind === kind)!.candidates[0]!
   expect(first("hypercar").id).toBe("vehicle:thrax")
-  expect(first("truck").facts.find((f) => f.key === "cargoCapacity")?.value).toBeNull()
+  const truck = first("truck")
+  expect(truck.id).toBe("vehicle:guardiantx2")
+  expect(truck.facts.find((f) => f.key === "cargoCapacity")).toMatchObject({ value: 6, status: "community-reported", source: "gtabase-vi" })
+  expect(truck.facts.find((f) => f.key === "cargoCapacity")?.note).toContain("https://www.gtabase.com/gta-6/vehicles/guardian")
+  expect(first("hypercar").facts.find((f) => f.key === "speedRating")).toMatchObject({ value: 8.7, unit: "/10" })
   expect(first("storage").facts.find((f) => f.key === "vehicleCapacity")?.value).toBe(1)
   expect(first("missions").facts.find((f) => f.key === "cashReward")).toMatchObject({ value: 120000, source: "powerpyx-vi" })
   const gross = first("gross-takes")

@@ -28,11 +28,12 @@ import {
   vehicleClassName,
   vehicleGroupName
 } from "./build/taxonomy.ts"
-import { cacheDir, hashDatabaseGangFile, hashDatabaseVehicleFile, sources } from "./sources.ts"
+import { cacheDir, gtabaseManifestFile, hashDatabaseGangFile, hashDatabaseVehicleFile, sources } from "./sources.ts"
 import { PipelineError } from "./build/errors.ts"
 import { CuratedFile } from "../src/domain/Curated.ts"
 import { type AtlasGta, type RobberyProfile, buildKnowledge, chapterMention, parseRobberyProfiles } from "./build/knowledge.ts"
 import { applyReviewedFacts, EvidenceFile } from "./build/reviewed-facts.ts"
+import { equivalentClaim, missionEvidence, type PageRef, parseMissionPage, parseVehiclePage, vehicleEvidence } from "./build/gtabase-pages.ts"
 import { parseGangCompletion, parseModelLabels } from "./build/hash-database.ts"
 import { coverageMarkdown } from "./coverage.ts"
 
@@ -431,9 +432,15 @@ const program = Effect.gen(function*() {
     weapons: yield* ag("weapons")
   }
   const agIndex = yield* readJson<{ files: ReadonlyArray<{ last_verified?: string }> }>(src("atlasgta", "index.json"))
+  if (!(yield* fs.exists(src(gtabaseManifestFile)))) {
+    return yield* new PipelineError({ message: "GTABase pages missing: run `bun run data:fetch` first" })
+  }
+  const gtabase = yield* readJson<{ retrievedAt: string; pages: ReadonlyArray<PageRef & { kind: "vehicle" | "mission" }> }>(src(gtabaseManifestFile))
   const allSources = Object.values(sources).map((s) => ({
     ...s,
-    retrievedAt: s.id === "atlasgta" ? agIndex.files.map((f) => f.last_verified ?? "").sort().at(-1) || retrievedAt : s.retrievedAt || retrievedAt
+    retrievedAt: s.id === "atlasgta"
+      ? agIndex.files.map((f) => f.last_verified ?? "").sort().at(-1) || retrievedAt
+      : s.id === "gtabase-vi" ? gtabase.retrievedAt : s.retrievedAt || retrievedAt
   }))
   const sortedPlaces = [...places.values()].sort((a, b) => a.id.localeCompare(b.id))
   const sortedCategories = [...categories.values()].sort((a, b) => a.layer.localeCompare(b.layer) || b.count - a.count)
@@ -461,6 +468,18 @@ const program = Effect.gen(function*() {
     )
     entities = applyReviewedFacts(entities, reviewed, sources[id], places)
   }
+  // GTABase pages: labelled facts only, matched to existing records; every value cites its page.
+  const pagesOf = (kind: "vehicle" | "mission") =>
+    Effect.forEach(gtabase.pages.filter((page) => page.kind === kind), (page) => Effect.map(fs.readFileString(src(page.file)), (html) => ({ page, html })))
+  const vehiclePages = (yield* pagesOf("vehicle")).flatMap(({ page, html }) => parseVehiclePage(html, page.url) ?? [])
+  const missionPages = (yield* pagesOf("mission")).flatMap(({ page, html }) => parseMissionPage(html, page.url) ?? [])
+  const gtabaseVehicles = vehicleEvidence(vehiclePages, entities)
+  const gtabaseMissions = missionEvidence(missionPages, entities)
+  const gtabaseSource = allSources.find((s) => s.id === "gtabase-vi")!
+  entities = applyReviewedFacts(entities, [...gtabaseVehicles.rows, ...gtabaseMissions.rows], gtabaseSource, places, equivalentClaim)
+  yield* Console.log(
+    `gtabase-vi: ${vehiclePages.length} vehicle pages (${gtabaseVehicles.unmatched.length} unmatched), ${missionPages.length} mission pages (${gtabaseMissions.unmatched.length} unmatched)`
+  )
   const atlas = {
     version: "1",
     builtAt: new Date().toISOString(),

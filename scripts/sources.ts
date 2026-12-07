@@ -4,6 +4,8 @@ export const cacheDir = new URL("../.cache/sources/", import.meta.url).pathname
 export const hashDatabaseRevision = "c6c5820a7d9e777734b8c57936fe49b9bf1fde1d"
 export const hashDatabaseVehicleFile = `nothgm/${hashDatabaseRevision}/vehicles.tsv`
 export const hashDatabaseGangFile = `nothgm/${hashDatabaseRevision}/gang_operations.tsv`
+/** Which cached GTABase pages exist, their URLs, and the date they were fetched. */
+export const gtabaseManifestFile = "gtabase-vi/pages.json"
 
 /**
  * Every upstream this atlas draws on. To add one: register it here, fetch it in
@@ -81,9 +83,11 @@ export const sources = {
     id: "gtabase-vi",
     name: "GTABase GTA VI guides",
     url: "https://www.gtabase.com/grand-theft-auto-vi/",
-    license: "Reference facts only; no GTABase prose, imagery or datasets are redistributed.",
-    attribution: "Selected in-game vehicle ratings and property values cited to GTABase",
-    description: "Reviewed individual rating, price and progression claims, with links to the relevant pages.",
+    license:
+      "Reference facts only. All rights reserved by GTABase; no terms forbid reuse of facts and robots.txt allows these pages (checked 2026-12-06). No GTABase prose, imagery or database export is redistributed.",
+    attribution: "Selected in-game vehicle ratings, prices, storage and mission facts cited to GTABase",
+    description:
+      "Labelled facts parsed from selected pages, each cited to its page: vehicle pages in the Super, Sports, Commercial, Industrial, Vans and Pickups classes (0-10 ratings, story price, sell value, seats, trunk storage, theft security, tracker) and story mission pages (chapter, giver, cash rewards, named unlocks, prior missions). Plus individually reviewed claims in data/evidence/gtabase-vi.json.",
     retrievedAt: "2026-12-06"
   },
   "gta6help-guides": {
@@ -107,3 +111,31 @@ export const sources = {
 } satisfies Record<string, Source>
 
 export type SourceId = keyof typeof sources
+
+/**
+ * Sources checked for vehicle, mission and heist facts and deliberately not
+ * imported, with the reason (robots.txt, terms, bot challenge or provenance;
+ * checked 2026-12-06/07). They may be cited by hand as corroboration of a fact
+ * taken from an allowed source, never fetched or imported.
+ */
+export const notImported: ReadonlyArray<{ readonly url: string; readonly reason: string }> = [
+  { url: "https://www.dexerto.com/wikis/gta-6/fastest-vehicles/", reason: "Terms §18 forbid reproducing or copying content without written permission; robots.txt blocks scraper user agents." },
+  { url: "https://op.gg/gta6/vehicles/fastest", reason: "Terms forbid scraping, data mining and automated collection." },
+  { url: "https://tracker.gg/gta6/articles/gta-6-fastest-cars", reason: "Every page, including robots.txt, answers automated requests with a bot challenge." },
+  { url: "https://www.gtabites.com/vehicles", reason: "Terms forbid scraping, data mining and automated access." },
+  { url: "https://gtaboss.gg/gta-6/vehicles", reason: "Terms allow personal, non-commercial use only and forbid copying the site's data in bulk." },
+  { url: "https://gta6gpt.com/vehicles/fastest", reason: "Terms allow reasonable crawling, but its stated evidence is trailers and pre-alpha leaks, not the released game; leaked material is excluded (CONTRIBUTING.md)." },
+  { url: "https://vice6map.com/vehicles", reason: "Terms are silent, but the figures are labelled estimates, cover 12 vehicles and use names that match no released model." },
+  { url: "https://gta.mtwildwood.net/vehicles/", reason: "Bot challenge on every page; robots.txt content signal ai-train=no." },
+  { url: "https://www.keengamer.com/", reason: "Bot verification challenge on every page." },
+  { url: "https://games.gg/grand-theft-auto-vi/", reason: "Bot challenge on every page." },
+  { url: "https://gamertagmythras.com/", reason: "Terms forbid scraping at scale and republishing substantial portions." },
+  { url: "https://zero1.gg/", reason: "Terms forbid scraping and reuse of content without permission." },
+  { url: "https://wiki.eso-ui.com/", reason: "All rights reserved, no licence; its API search finds no Cartel Heist page." },
+  { url: "https://thegameswiki.com/gta6/wiki/chapter-3-guide", reason: "Vercel security checkpoint on every page." },
+  { url: "https://gtaviinsider.com/", reason: "Bot challenge on every page." },
+  { url: "https://www.u7buy.com/blog/gta-6-chapter-3-walkthrough/", reason: "Bot challenge on every page." },
+  { url: "https://meowdb.com/gta6/heists", reason: "robots.txt requires written permission before any crawling or API use." },
+  { url: "https://gamesfuze.com/gta-6-wiki/missions/the-cartel-heist/", reason: "Bot challenge on every page." },
+  { url: "https://gta.fandom.com/wiki/Vehicles_in_GTA_VI", reason: "CC BY-SA, but its GTA VI pages carry no vehicle stats, rewards or Chapter 3 mission pages; robots.txt sits behind a bot challenge." }
+]

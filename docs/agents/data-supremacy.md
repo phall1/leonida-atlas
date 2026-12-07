@@ -33,3 +33,43 @@ The snapshot records 26 fields with conflicting claims and 15 with corroborating
 ## Verification
 
 `bun run data:fetch`, `bun run data:build`, `bun run data:sql`, and `bun run check` passed (67 tests). Local REST returned 54 sourced robbery candidates in strict Chapter 3, with no large vaults. Local MCP `get_entity` returned the Mansion Thrax chapter disagreement and prerequisite links. The committed dashboard is compared byte-for-byte with fresh coverage output in the test suite.
+
+## Follow-up 2026-12-07: GTABase pages and post-release sources
+
+GTA VI has released and fan databases exist, so the candidate sources were checked again. Each was checked for robots.txt and terms before any programmatic fetch. The reasons are in `DATA-LICENSE.md` ("Checked and not imported") and in `notImported` in `scripts/sources.ts`.
+
+- **Imported: GTABase pages.** robots.txt allows the pages and no published terms forbid reuse of facts. `bun run data:fetch` caches 229 pages under `.cache/sources/gtabase-vi/`: 6 class rankings, the missions index, 144 vehicle pages and 85 story mission pages. It fetches one page at a time, 1.5 s apart, with a generic user agent. `scripts/build/gtabase-pages.ts` parses only labelled fields; each value's note is its page URL. 93 vehicle pages match a record by make, name and model year. The other 51 are livery or one-off variants with no record, and are skipped rather than created. All 85 mission pages match.
+- **Not imported.** Dexerto, op.gg, GTA Bites, GTA Boss, gamertagmythras and zero1 have terms that forbid scraping or reuse. meowdb requires permission. tracker.gg, mtwildwood, KeenGamer, games.gg, gtaviinsider, u7buy, GamesFuze and thegameswiki put every page behind a bot challenge. wiki.eso-ui.com is all rights reserved. gta6gpt's speeds rest on trailers and pre-alpha leaks. vice6map's figures are labelled estimates for 12 vehicles whose names match no released model. Fandom is CC BY-SA but has no GTA VI stats, rewards or Chapter 3 mission pages. The GTA VI game-file dumps used here have no handling table, and none was found published elsewhere.
+- **Status.** Every GTABase value is `community-reported`. Nothing was promoted to `confirmed`: many agreements are with GTA Atlas ratings, which GTA Atlas itself takes from GTABase, so they are second publications, not independent checks. An agreeing claim is recorded in `corroboratedBy`; a different value is added to `alternatives` with its page. Reworded claims compare by content, not wording: the same cash amounts, a giver named in full or by first name, prerequisite text naming the same missions.
+- **Separate fields.** GTABase's 0-10 ratings fill `speedRating` and the other rating fields. `topSpeed` (km/h) stays unknown: no allowed source publishes a measurement, and no mph figure was imported. GTABase's trunk "Storage" value fills `cargoCapacity`, with a note that the unit is not stated. It is never mixed with seats. New fields `theftSecurity` and `tracker` carry the published lock security and tracker.
+
+| Field | Before (`ea796eb`) | After |
+| --- | ---: | ---: |
+| Vehicle speed / acceleration / off-road / strength rating | 68 | 139 / 441 |
+| Vehicle asphalt handling rating | 3 | 90 |
+| Vehicle cargo capacity | 0 | 68 (6 of 12 mapped trucks) |
+| Vehicle listed story price / sell value | 3 / 60 | 53 / 100 |
+| Vehicle registrable | 4 | 93 |
+| Vehicle theft security / tracker | new | 28 / 72 |
+| Vehicle measured top speed | 0 | 0 |
+| Mission giver | 18 | 91 / 95 |
+| Mission prerequisites | 19 | 29 (17 of 28 in Chapter 3, up from 11) |
+| Mission rewards / base cash reward | 18 / 8 | 60 / 25 (Chapter 3: 21 / 6, up from 10 / 4) |
+| Mission chapter with a second publication | 0 | 85 |
+| Fields with conflicting claims | 26 | 45 |
+| Fields with corroborating citations | 15 | 235 |
+
+**Notable conflicts.**
+- The Cartel Heist cash: PowerPyx reports $120,000 (selected); GTABase reports $150,000 for a perfect heist and $100,000 otherwise (alternative).
+- Seats disagree for 14 vehicles, e.g. Mule (GTA Atlas 6, GTABase 2) and Spritz (10 against 2).
+- Sell value disagrees for the Bobcat XL and Rancher.
+- GTABase places Mansion Thrax and Delivery Day in Chapter 3; the PowerPyx mission walkthroughs place them in Chapter 4. This was already recorded.
+- The outlets' "Thrax 8.7 or 9.2" is not a conflict: the standard Thrax rates 8.7 and Andrew Node's one-off Thrax rates 9.2, on separate records.
+
+**Chapter 3 answer, local API (`/api/plan?goal=chapter-plan&chapter=3`).**
+- Hypercar: the Truffade Thrax. It rates 8.7/10 speed and 8.6 acceleration, lists at $100,000, has Advanced (Key Cloner) security and an Advanced tracker, and has a documented Chapter 3 garage path. Andrew Node's Thrax rates higher (9.2) but is a one-off, not in the Hyper spawn group.
+- Truck: the Vapid Guardian TX2, with trunk storage 6. The Biff, Hauler, Packer, Phantom Custom and Rubble have 4. Cargo is unknown for the Mule, Benson, MB2-10, D7700, Taco Van and Yankee.
+- Heist: The Cartel Heist, given by Raul. It requires Hidden Charges, which requires Company Property and Cooties. PowerPyx reports this chain and GTABase corroborates it. Its cash is the disputed $120,000 or $100,000/$150,000. Equipment: the Dye Pack Jammer from Credit Check and the Key Cloner from Clonin' Keys, plus the mission-supplied drill.
+- Every value cites its page.
+
+**Verification.** `bun run data:fetch`, `data:build`, `data:sql` and `check` pass (153 tests). The gzipped SQL import grew from 2.80 MB to 2.82 MB, so the Durable Object import cost is effectively unchanged.

@@ -49,12 +49,22 @@ Not run:
 
 ## Data gaps (why answers stay PARTIAL)
 
-No legitimate structured source publishes the following. The atlas reports each as `unknown`, with `coverage` counts:
+When these runs were made, no allowed structured source published the facts below, and the atlas reported each as `unknown` with `coverage` counts. Two data passes since then (`docs/agents/data-supremacy.md`) closed part of each gap. Counts are records with a sourced value: at the runs, before the GTABase-pages pass (`ea796eb`), and now (2026-12-07).
 
-- Vehicle top speed, cargo capacity, and price for most vehicles.
-- Mission rewards, prerequisites, givers and loadouts. Missions have chapter and published order only.
-- Heist equipment, crew size and robbery prerequisites. There are 0 equipment records.
-- Chapter availability for robbery targets, properties and most vehicles. Only a few, like the Thrax, have a sourced chapter.
+| Gap | At the runs | Before pass | Now | Still unknown |
+|---|---:|---:|---:|---|
+| Vehicle 0-10 speed rating | 66 | 68 | 139 / 441 | Measured top speed (mph or km/h): 0. No allowed source publishes a measurement. |
+| Vehicle acceleration rating | 66 | 68 | 139 / 441 | Timed acceleration. |
+| Vehicle cargo capacity | 0 | 0 | 68 / 441 | GTABase trunk "Storage", unit not stated. Unknown for 6 of the 12 mapped trucks, including the Mule and Benson. |
+| Vehicle listed story-mode price | 0 | 3 | 53 / 441 | Price for most vehicles; many are stolen, not bought. |
+| Vehicle theft security / tracker | — | — | 28 / 72 | New fields. |
+| Mission giver | 0 | 18 | 91 / 95 | |
+| Mission prerequisites | 0 | 19 | 29 / 95 (17 of 28 in Chapter 3) | Non-mission conditions, such as waiting for a call, are not imported. |
+| Mission rewards / base cash | 0 / 0 | 18 / 8 | 60 / 25 of 95 | |
+| Equipment records | 0 | 4 | 4 | Equipment prices. |
+| Robbery / property chapter | 0 / 0 | 62 / 19 | 62 / 19 | Most robbery targets. |
+
+The Cartel Heist payout is disputed and both values are kept: PowerPyx reports $120,000; GTABase reports $150,000 for a perfect heist and $100,000 otherwise. The selected `cashReward` stays 120000 with the GTABase value as an alternative. The "Thrax 8.7 or 9.2" disagreement between outlets is two vehicles: the standard Truffade Thrax rates 8.7 and Andrew Node's one-off Thrax rates 9.2, on separate records.
 
 ## Agent readiness (isitagentready.com)
 

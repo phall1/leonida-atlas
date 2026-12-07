@@ -23,22 +23,24 @@ Snapshot: **2,016 entities**.
 | `spawnCount` | 440 | 0 | 0 | 0 | 1 | 0 | 0 |
 | `storyDependent` | 395 | 0 | 0 | 0 | 46 | 0 | 0 |
 | `topSpeed` | 0 | 0 | 0 | 0 | 441 | 0 | 0 |
-| `speedRating` | 15 | 53 | 0 | 0 | 373 | 0 | 0 |
-| `accelerationRating` | 15 | 53 | 0 | 0 | 373 | 0 | 0 |
+| `speedRating` | 15 | 124 | 0 | 0 | 302 | 16 | 0 |
+| `accelerationRating` | 15 | 124 | 0 | 0 | 302 | 16 | 0 |
 | `brakingRating` | 0 | 0 | 0 | 0 | 441 | 0 | 0 |
 | `tractionRating` | 15 | 50 | 0 | 0 | 376 | 0 | 0 |
-| `asphaltHandlingRating` | 0 | 3 | 0 | 0 | 438 | 0 | 0 |
-| `offRoadHandlingRating` | 15 | 53 | 0 | 0 | 373 | 0 | 0 |
-| `strengthRating` | 15 | 53 | 0 | 0 | 373 | 0 | 0 |
-| `seats` | 104 | 71 | 0 | 0 | 266 | 1 | 0 |
-| `cargoCapacity` | 0 | 0 | 0 | 0 | 441 | 0 | 0 |
+| `asphaltHandlingRating` | 0 | 90 | 0 | 0 | 351 | 0 | 0 |
+| `offRoadHandlingRating` | 15 | 124 | 0 | 0 | 302 | 16 | 0 |
+| `strengthRating` | 15 | 124 | 0 | 0 | 302 | 15 | 1 |
+| `seats` | 104 | 112 | 0 | 0 | 225 | 38 | 14 |
+| `cargoCapacity` | 0 | 68 | 0 | 0 | 373 | 0 | 0 |
 | `storable` | 0 | 0 | 0 | 0 | 441 | 0 | 0 |
-| `registrable` | 0 | 4 | 0 | 0 | 437 | 0 | 0 |
+| `registrable` | 0 | 93 | 0 | 0 | 348 | 1 | 0 |
+| `theftSecurity` | 0 | 28 | 0 | 0 | 413 | 0 | 0 |
+| `tracker` | 0 | 72 | 0 | 0 | 369 | 0 | 0 |
 | `price` | 0 | 0 | 0 | 0 | 441 | 0 | 0 |
-| `listedStoryPrice` | 0 | 3 | 0 | 0 | 438 | 0 | 0 |
+| `listedStoryPrice` | 0 | 53 | 0 | 0 | 388 | 0 | 0 |
 | `registerCost` | 11 | 45 | 0 | 0 | 385 | 0 | 0 |
 | `registrationRequirement` | 0 | 1 | 0 | 0 | 440 | 0 | 0 |
-| `sellValue` | 12 | 48 | 0 | 0 | 381 | 0 | 0 |
+| `sellValue` | 12 | 88 | 0 | 0 | 341 | 9 | 2 |
 | `howToObtain` | 349 | 48 | 0 | 0 | 44 | 0 | 0 |
 | `missionUse` | 0 | 4 | 0 | 0 | 437 | 0 | 0 |
 | `availableFromChapter` | 0 | 3 | 0 | 0 | 438 | 0 | 0 |
@@ -146,12 +148,12 @@ Snapshot: **2,016 entities**.
 
 | Field | Confirmed | Community-reported | Estimated | Speculative | Unknown | Corroborated | Disputed |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `chapter` | 0 | 95 | 0 | 0 | 0 | 0 | 2 |
+| `chapter` | 0 | 95 | 0 | 0 | 0 | 85 | 2 |
 | `order` | 0 | 88 | 0 | 0 | 7 | 0 | 0 |
-| `giver` | 0 | 18 | 0 | 0 | 77 | 0 | 0 |
-| `prerequisites` | 0 | 19 | 0 | 0 | 76 | 0 | 0 |
-| `rewards` | 0 | 18 | 0 | 0 | 77 | 0 | 0 |
-| `cashReward` | 0 | 8 | 0 | 0 | 87 | 0 | 0 |
+| `giver` | 0 | 91 | 0 | 0 | 4 | 10 | 0 |
+| `prerequisites` | 0 | 29 | 0 | 0 | 66 | 8 | 0 |
+| `rewards` | 0 | 60 | 0 | 0 | 35 | 6 | 1 |
+| `cashReward` | 0 | 25 | 0 | 0 | 70 | 1 | 1 |
 | `crew` | 0 | 1 | 0 | 0 | 94 | 0 | 0 |
 | `requiredEquipment` | 0 | 3 | 0 | 0 | 92 | 0 | 0 |
 | `recommendedLoadout` | 0 | 0 | 0 | 0 | 95 | 0 | 0 |
@@ -198,6 +200,23 @@ Snapshot: **2,016 entities**.
 | [vehicle:spritz](https://gta.phall.io/vehicles/spritz) | `make` | "Benefac" (durtyfree-vi, confirmed) | "Benefactor" (atlasgta, community-reported) |
 | [vehicle:xls](https://gta.phall.io/vehicles/xls) | `make` | "Benefac" (durtyfree-vi, confirmed) | "Benefactor" (atlasgta, confirmed) |
 | [vehicle:zion2](https://gta.phall.io/vehicles/zion2) | `make` | "Ubermach" (durtyfree-vi, confirmed) | "Übermacht" (atlasgta, community-reported) |
+| [vehicle:cometretro](https://gta.phall.io/vehicles/cometretro) | `strengthRating` | 3.9 (atlasgta, community-reported) | 3.7 (gtabase-vi, community-reported) |
+| [vehicle:bison](https://gta.phall.io/vehicles/bison) | `seats` | 6 (atlasgta, confirmed) | 4 (gtabase-vi, community-reported) |
+| [vehicle:bison900](https://gta.phall.io/vehicles/bison900) | `seats` | 6 (atlasgta, community-reported) | 2 (gtabase-vi, community-reported) |
+| [vehicle:bulldozer](https://gta.phall.io/vehicles/bulldozer) | `seats` | 1 (atlasgta, community-reported) | 3 (gtabase-vi, community-reported) |
+| [vehicle:burrito](https://gta.phall.io/vehicles/burrito) | `seats` | 4 (atlasgta, community-reported) | 2 (gtabase-vi, community-reported) |
+| [vehicle:journey](https://gta.phall.io/vehicles/journey) | `seats` | 6 (atlasgta, community-reported) | 4 (gtabase-vi, community-reported) |
+| [vehicle:moocher](https://gta.phall.io/vehicles/moocher) | `seats` | 4 (atlasgta, community-reported) | 3 (gtabase-vi, community-reported) |
+| [vehicle:mule](https://gta.phall.io/vehicles/mule) | `seats` | 6 (atlasgta, confirmed) | 2 (gtabase-vi, community-reported) |
+| [vehicle:phantom3](https://gta.phall.io/vehicles/phantom3) | `seats` | 5 (atlasgta, community-reported) | 4 (gtabase-vi, community-reported) |
+| [vehicle:rancher](https://gta.phall.io/vehicles/rancher) | `seats` | 4 (atlasgta, community-reported) | 2 (gtabase-vi, community-reported) |
+| [vehicle:rumpo](https://gta.phall.io/vehicles/rumpo) | `seats` | 4 (atlasgta, community-reported) | 2 (gtabase-vi, community-reported) |
+| [vehicle:shuttle](https://gta.phall.io/vehicles/shuttle) | `seats` | 10 (atlasgta, community-reported) | 4 (gtabase-vi, community-reported) |
+| [vehicle:spritz](https://gta.phall.io/vehicles/spritz) | `seats` | 10 (atlasgta, community-reported) | 2 (gtabase-vi, community-reported) |
+| [vehicle:yosemite1500](https://gta.phall.io/vehicles/yosemite1500) | `seats` | 2 (atlasgta, confirmed) | 4 (gtabase-vi, community-reported) |
+| [vehicle:youga2](https://gta.phall.io/vehicles/youga2) | `seats` | 4 (atlasgta, community-reported) | 2 (gtabase-vi, community-reported) |
+| [vehicle:bobcatxl](https://gta.phall.io/vehicles/bobcatxl) | `sellValue` | 2145 (atlasgta, community-reported) | 775 (gtabase-vi, community-reported) |
+| [vehicle:rancher](https://gta.phall.io/vehicles/rancher) | `sellValue` | 1180 (atlasgta, community-reported) | 500 (gtabase-vi, community-reported) |
 | [robbery:native_big_bank_4e0ef11d](https://gta.phall.io/robberies/native_big_bank_4e0ef11d) | `availableFromChapter` | 4 (powerpyx-vi, community-reported) | 5 (powerpyx-vi, community-reported) |
 | [robbery:native_shop_region_f881c000_1484222391](https://gta.phall.io/robberies/native_shop_region_f881c000_1484222391) | `availableFromChapter` | 4 (powerpyx-vi, community-reported) | 5 (powerpyx-vi, community-reported) |
 | [robbery:native_shop_region_f881c000_2419885052](https://gta.phall.io/robberies/native_shop_region_f881c000_2419885052) | `availableFromChapter` | 4 (powerpyx-vi, community-reported) | 5 (powerpyx-vi, community-reported) |
@@ -208,3 +227,5 @@ Snapshot: **2,016 entities**.
 | [robbery:native_shop_region_f8877000_3833125770](https://gta.phall.io/robberies/native_shop_region_f8877000_3833125770) | `availableFromChapter` | 4 (powerpyx-vi, community-reported) | 5 (powerpyx-vi, community-reported) |
 | [mission:delivery-day](https://gta.phall.io/missions/delivery-day) | `chapter` | 4 (powerpyx-vi, community-reported) | 3 (gtabase-vi, community-reported) |
 | [mission:mansion-thrax](https://gta.phall.io/missions/mansion-thrax) | `chapter` | 4 (powerpyx-vi, community-reported) | 3 (gtabase-vi, community-reported) |
+| [mission:the-cartel-heist](https://gta.phall.io/missions/the-cartel-heist) | `rewards` | ["$120,000","Break the Bank achievement"] (powerpyx-vi, community-reported) | ["$150,000 (perfect heist)","$100,000"] (gtabase-vi, community-reported) |
+| [mission:the-cartel-heist](https://gta.phall.io/missions/the-cartel-heist) | `cashReward` | 120000 (powerpyx-vi, community-reported) | 100000 (gtabase-vi, community-reported) |

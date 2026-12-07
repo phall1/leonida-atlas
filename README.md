@@ -33,9 +33,9 @@ It is listed in the official MCP Registry as `io.github.phall1/leonida-atlas`. F
 | Type | Records | What it knows |
 |---|---|---|
 | place | 30,093 | Position (game metres), category, area, description, sources, confidence |
-| vehicle | 440 | Make, class, spawn groups, ratings, seats, prices, chapter, spawn points |
+| vehicle | 440 | Make, class, spawn groups, 0-10 ratings, seats, trunk storage, prices, theft security and tracker, chapter, spawn points |
 | robbery | 763 | Security level, take range, safes, vaults, deposit boxes, valuables, codes |
-| mission | 88 | Chapter and story order (giver, prerequisites and rewards are unknown in every source) |
+| mission | 95 | Chapter, story order, giver, and where a source has them prerequisites, cash rewards, crew and equipment |
 | chapter | 5 | Missions in order, what unlocks in each |
 | property | 30 | Price, vehicle capacity, type |
 | character, weapon, reward, collectible, business, species, region | 675 | See [/types](https://gta.phall.io/types) |
@@ -57,6 +57,7 @@ The code is MIT (`LICENSE`). The data keeps each source's terms. [DATA-LICENSE.m
 - [gta6help](https://gta6help.com/map/data/): CC BY 4.0.
 - [GTA Atlas](https://atlasgta.com): CC BY-SA 4.0, and facts from it are share-alike.
 - DurtyFree's dumps: reference facts only.
+- PowerPyx, GTABase and GTA6Help guides: reference facts only, each cited to its page.
 - Community contributions: CC BY 4.0.
 
 No Rockstar imagery is included. This is a fan project, not affiliated with Rockstar Games or Take-Two Interactive.

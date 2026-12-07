@@ -34,13 +34,17 @@ const createEntity = (id: string, row: Evidence): Entity => {
   }
 }
 
-const applyFact = (fact: Fact, row: Evidence, source: string): Fact => {
+/** Says whether two differently written values for one fact make the same claim. */
+export type Equivalence = (key: string, existing: FactValue, incoming: FactValue) => boolean
+const exactOnly: Equivalence = () => false
+
+const applyFact = (fact: Fact, row: Evidence, source: string, equivalent: Equivalence): Fact => {
   const value = row.facts[fact.key]
   if (value === undefined) return fact
   if (value === null || value === "" || (Array.isArray(value) && !value.length)) throw new Error(`Empty reviewed fact ${row.ids.join(",")}.${fact.key}`)
   const claim = { value, status: "community-reported" as const, source, note: noteFor(row) }
   if (fact.status === "unknown") return { ...fact, ...claim }
-  if (JSON.stringify(fact.value) === JSON.stringify(value)) {
+  if (JSON.stringify(fact.value) === JSON.stringify(value) || equivalent(fact.key, fact.value, value)) {
     const support = fact.corroboratedBy ?? []
     if (fact.source === source || support.some((claim) => claim.source === source)) return fact
     return { ...fact, corroboratedBy: [...support, { source, note: claim.note }] }
@@ -56,12 +60,12 @@ const addLink = (entity: Entity, target: Pick<Entity, "id" | "name" | "url">, re
   return { ...entity, relations: [...entity.relations, link], sources: [...new Set([...entity.sources, source])].sort() }
 }
 
-const applyRow = (entity: Entity, row: Evidence, source: Source): Entity => {
+const applyRow = (entity: Entity, row: Evidence, source: Source, equivalent: Equivalence): Entity => {
   const spec = typeSpec(entity.type)
   for (const key of Object.keys(row.facts)) {
     if (!spec.attributes.some((attribute) => attribute.key === key)) throw new Error(`Unknown fact key ${entity.id}.${key}`)
   }
-  const facts = entity.facts.map((fact) => applyFact(fact, row, source.id))
+  const facts = entity.facts.map((fact) => applyFact(fact, row, source.id, equivalent))
   const chapterValue = facts.find(({ key }) => key === (entity.type === "mission" ? "chapter" : "availableFromChapter"))?.value
   const chapter = typeof chapterValue === "number" ? chapterValue : entity.chapter
   return {
@@ -87,12 +91,18 @@ const linkChapter = (entities: Map<string, Entity>, id: string, row: Evidence, s
 }
 
 /** Enrich only specifically reviewed record IDs; never infer eligibility from a map category. */
-export const applyReviewedFacts = (knowledge: ReadonlyArray<Entity>, evidence: typeof EvidenceFile.Type, source: Source, places: ReadonlyMap<string, Place>): ReadonlyArray<Entity> => {
+export const applyReviewedFacts = (
+  knowledge: ReadonlyArray<Entity>,
+  evidence: typeof EvidenceFile.Type,
+  source: Source,
+  places: ReadonlyMap<string, Place>,
+  equivalent: Equivalence = exactOnly
+): ReadonlyArray<Entity> => {
   const entities = new Map(knowledge.map((entity) => [entity.id, entity]))
   const expectedOrigin = new URL(source.url).origin
   for (const row of evidence) {
     if (new URL(row.reference).origin !== expectedOrigin) throw new Error(`Invalid citation for ${source.id}: ${row.reference}`)
-    for (const id of row.ids) entities.set(id, applyRow(entities.get(id) ?? createEntity(id, row), row, source))
+    for (const id of row.ids) entities.set(id, applyRow(entities.get(id) ?? createEntity(id, row), row, source, equivalent))
   }
   for (const row of evidence) {
     for (const id of row.ids) {

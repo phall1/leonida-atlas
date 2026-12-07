@@ -29,7 +29,7 @@ const EXAMPLES = [
   ["What can be answered (types, facts, coverage)", "/api/types"],
   ["Hypercars (GTAVIMap 'Hyper' spawn group) available by Chapter 3", "/api/entities?type=vehicle&where=mapGroups=Hyper&chapter=3"],
   ["Vehicles by GTABase speed rating (unknown sorted last)", "/api/entities?type=vehicle&sort=speedRating&limit=10"],
-  ["Trucks (Truck spawn group) by seats; cargo capacity is reported as unknown", "/api/entities?type=vehicle&where=mapGroups=Truck&sort=seats"],
+  ["Trucks (Truck spawn group) by published cargo capacity (GTABase trunk storage, unit not stated)", "/api/entities?type=vehicle&where=mapGroups=Truck&sort=cargoCapacity"],
   ["Garages by vehicle capacity, with price", "/api/entities?type=property&sort=vehicleCapacity"],
   ["Robbery targets by maximum take", "/api/entities?type=robbery&sort=payoutMax&limit=10"],
   ["Chapter 3 missions in story order", "/api/entities?type=mission&inChapter=3&sort=order&order=asc&limit=30"],
@@ -75,7 +75,7 @@ ${tools().map((t) => `- \`${t.name}\`: ${t.description.split(". ")[0]}.`).join("
 ## Answering a planning question (e.g. "Chapter 3: best hypercar, biggest truck, a heist plan")
 Start with [the Chapter 3 plan](${SITE}/api/plan?goal=chapter-plan&chapter=3). For a specific save, POST JSON to \`/api/plan\` (MCP: \`plan_player_state\`). For an optimal order of mapped stops, POST JSON to \`/api/plan/tour\` (MCP: \`plan_tour\`), or pass the same body as the URL-encoded \`request\` query parameter on GET. Route times are estimates; missing unlock conditions or payout rates stay unknown. For the underlying records:
 1. \`/api/entities/chapter:3\` for the chapter's missions in order and what sources say unlocks in it.
-2. \`/api/entities?type=vehicle&where=mapGroups=Hyper\` and \`...&where=mapGroups=Truck\`; read \`coverage\`: top speed and cargo capacity are unknown in every source, so say so.
+2. \`/api/entities?type=vehicle&where=mapGroups=Hyper\` and \`...&where=mapGroups=Truck\`; read \`coverage\`: measured top speed is unknown in every source, and cargo capacity is known only where GTABase publishes a trunk storage value, so say so.
 3. \`/api/entities?type=robbery&sort=payoutMax\` for gross take ranges. Check the individual chapter, mission and equipment evidence: map visibility and free-roam access can unlock at different times.
 4. \`/api/entities?type=property&sort=vehicleCapacity\` for garages with price and slots.
 5. Cite each record's \`url\`, and keep unknowns unknown.
