@@ -37,6 +37,8 @@ export type EngineOptions = {
   readonly padding: () => Padding
   readonly onTap?: (hit: Hit | null, at: GamePoint, touch: boolean) => void
   readonly onHover?: (hit: Hit | null, sx: number, sy: number) => void
+  /** A finger held still on a place (a quick peek); the tap that would follow is dropped. */
+  readonly onLongPress?: (hit: Hit, sx: number, sy: number) => void
   readonly onFirstFrame?: () => void
   readonly onMoveStart?: (byUser: boolean) => void
   readonly glyphs?: (categories: ReadonlyArray<{ id: string; layer: string }>) => { atlas: HTMLCanvasElement; cols: number; index: Uint8Array }
@@ -760,7 +762,8 @@ export class MapEngine {
     let pinch: { d0: number; zoom0: number; pitch0: number; my0: number; gx: number; gy: number; mode: "?" | "zoom" | "tilt" } | null = null
     let tilting: { y0: number; pitch0: number } | null = null
     let samples: Array<{ t: number; x: number; y: number }> = []
-    let down: { x: number; y: number; t: number; moved: boolean; button: number } | null = null
+    let down: { x: number; y: number; t: number; moved: boolean; button: number; long: boolean } | null = null
+    let pressTimer: ReturnType<typeof setTimeout> | undefined
     let lastTap: { x: number; y: number; t: number } | null = null
     const point = (e: PointerEvent | WheelEvent | MouseEvent): [number, number] => {
       const r = el.getBoundingClientRect()
@@ -802,12 +805,24 @@ export class MapEngine {
       pointers.set(e.pointerId, { x, y, x0: x, y0: y, type: e.pointerType })
       this.anim = null
       this.velocity = null
+      clearTimeout(pressTimer)
       if (pointers.size === 1) {
-        down = { x, y, t: now(), moved: false, button: e.button }
+        const press = { x, y, t: now(), moved: false, button: e.button, long: false }
+        down = press
+        if (e.pointerType !== "mouse" && this.options.onLongPress) {
+          pressTimer = setTimeout(() => {
+            if (down !== press || press.moved || pointers.size !== 1) return
+            const hit = this.pick(press.x, press.y, 18)
+            if (!hit) return
+            press.long = true
+            this.options.onLongPress?.(hit, press.x, press.y)
+          }, 450)
+        }
         if (e.button === 2 || e.ctrlKey || (e.shiftKey && e.pointerType === "mouse")) tilting = { y0: y, pitch0: this.camera.pitch }
         else startPan(x, y)
       } else if (pointers.size === 2) {
         if (down) down.moved = true
+        clearTimeout(pressTimer)
         startPinch()
       }
     })
@@ -865,7 +880,8 @@ export class MapEngine {
         return
       }
       if (pointers.size > 0) return
-      const wasTap = down && !down.moved && now() - down.t < 500 && down.button !== 2
+      clearTimeout(pressTimer)
+      const wasTap = down && !down.moved && !down.long && now() - down.t < 500 && down.button !== 2
       if (pan && down?.moved && samples.length >= 2) {
         const a = samples[0]!, b = samples[samples.length - 1]!
         const dt = (b.t - a.t) / 1000

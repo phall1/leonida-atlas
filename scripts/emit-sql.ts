@@ -11,6 +11,7 @@ import { HttpMiddleware, HttpRouter, HttpServer } from "effect/http"
 import { mkdtemp, rename, rm } from "node:fs/promises"
 import { gzipSync } from "node:zlib"
 import { renderSnapshots, SNAPSHOT_ROOT } from "../src/atlas/Snapshots.ts"
+import { INTENT_BUNDLE_DIR, renderIntentBundles } from "../src/web/IntentData.ts"
 import { AtlasData } from "../src/domain/Atlas.ts"
 import { LocalAtlas } from "../src/local.ts"
 import { Routes } from "../src/server/Http.ts"
@@ -34,6 +35,13 @@ const writeSnapshots = async (sql: string, layers: ReadonlyArray<string>) => {
     let written: number
     try {
       written = await renderSnapshots(layers, handler, (path, body) => Bun.write(`${staging}${path}`, body))
+      // The landing's four answers, precomputed for an instant tile tap (src/web/IntentData.ts).
+      const bundles = await renderIntentBundles(async (path) => {
+        const response = await handler(new Request(`https://gta.phall.io${path}`))
+        if (response.status !== 200) throw new Error(`Unexpected intent response for ${path}: ${response.status}`)
+        return response.json()
+      })
+      for (const [intent, bundle] of Object.entries(bundles)) await Bun.write(`${root}public${INTENT_BUNDLE_DIR}/${intent}.json`, JSON.stringify(bundle))
     } finally {
       await dispose()
     }

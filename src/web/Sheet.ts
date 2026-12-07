@@ -12,6 +12,7 @@
  */
 import { Effect, Queue, Schema, Stream } from "effect"
 import { Mount } from "effect/ui"
+import { buzz, HAPTIC } from "./haptics.ts"
 import { DESKTOP_MIN_WIDTH } from "./shell.ts"
 
 export const Snap = Schema.Literals(["peek", "half", "full"])
@@ -154,6 +155,7 @@ export const AttachSheet = Mount.makeStream(
           next = SNAPS[Math.max(0, Math.min(SNAPS.length - 1, i))]!
         }
         if (next !== "full") scroller()?.scrollTo({ top: 0 })
+        if (next !== snap) buzz(HAPTIC.tick)
         settle(next, true)
         Queue.offerUnsafe(queue, next)
       }

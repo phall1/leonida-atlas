@@ -45,7 +45,7 @@ export const FLAMINGOS = { category: "cocaine-flamingos", total: 125 } as const
 export type IntentId = "cars" | "scores" | "flamingos" | "plan"
 
 /** Line icons (24-unit, stroked), drawn for the landing and the chips. */
-const ICON: Record<IntentId | "map" | "fly", string> = {
+const ICON: Record<IntentId | "map" | "fly" | "share" | "recent", string> = {
   // A speedometer with the needle near the top.
   cars: `<path d="M4.2 17.5a8.6 8.6 0 1 1 15.6 0"/><path d="M12 14.2l4.6-4.9"/><circle cx="12" cy="14.6" r="1.4" fill="currentColor" stroke="none"/>`,
   // A vault door: body, dial and handle spokes.
@@ -57,7 +57,11 @@ const ICON: Record<IntentId | "map" | "fly", string> = {
   // A folded map.
   map: `<path d="M3.5 6.2l5.4-2 6.2 2 5.4-2v13.6l-5.4 2-6.2-2-5.4 2z"/><path d="M8.9 4.2v13.6M15.1 6.2v13.6"/>`,
   // Play.
-  fly: `<path d="M8.5 6.2v11.6l9.4-5.8z" fill="currentColor"/>`
+  fly: `<path d="M8.5 6.2v11.6l9.4-5.8z" fill="currentColor"/>`,
+  // An arrow out of a tray.
+  share: `<path d="M12 3.5v11"/><path d="M7.8 7.6 12 3.4l4.2 4.2"/><path d="M5.5 11.5v6.6a2.4 2.4 0 0 0 2.4 2.4h8.2a2.4 2.4 0 0 0 2.4-2.4v-6.6"/>`,
+  // A clock: searched before.
+  recent: `<circle cx="12" cy="12" r="8.4"/><path d="M12 7.6V12l3 1.9"/>`
 }
 
 export const icon = (name: keyof typeof ICON, size = 24) =>
@@ -91,11 +95,32 @@ export const DEEP_PARAMS = ["place", "q", "intent", "map"] as const
 
 const escape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;")
 
-/** The landing. `hero` holds the built image URLs. */
-export const landingHtml = (hero: { readonly tall: string; readonly wide: string }) =>
-  `<section id="landing" class="landing" data-state="open" aria-label="Leonida Atlas">` +
-  `<picture class="hero"><source media="(min-width:${DESKTOP_MIN_WIDTH}px)" srcset="${hero.wide}" />` +
-  `<img src="${hero.tall}" alt="" fetchpriority="high" decoding="async" /></picture>` +
+/** One hero picture as built: AVIF and WebP `srcset`s, and the WebP fallback. */
+export type HeroSet = { readonly avif: string; readonly webp: string; readonly src: string; readonly width: number; readonly height: number }
+
+/** What the build hands the landing: the hero renders, and the precomputed intent answers (IntentData.ts). */
+export type LandingAssets = {
+  readonly hero: { readonly tall: HeroSet; readonly wide: HeroSet }
+  readonly intents?: Partial<Record<IntentId, string>>
+  /** The instant-search index (Find.ts), loaded after the first paint. */
+  readonly searchIndex?: string
+}
+
+const WIDE = `(min-width:${DESKTOP_MIN_WIDTH}px)`
+
+/** The hero `<picture>`: AVIF, then WebP, each sized to the screen; the tall render on phones, the wide one from 640px. */
+export const heroHtml = ({ tall, wide }: LandingAssets["hero"]) =>
+  `<picture class="hero">` +
+  `<source media="${WIDE}" type="image/avif" srcset="${wide.avif}" sizes="100vw" />` +
+  `<source media="${WIDE}" type="image/webp" srcset="${wide.webp}" sizes="100vw" />` +
+  `<source type="image/avif" srcset="${tall.avif}" sizes="100vw" />` +
+  `<img src="${tall.src}" srcset="${tall.webp}" sizes="100vw" width="${tall.width}" height="${tall.height}" alt="" fetchpriority="high" decoding="async" />` +
+  `</picture>`
+
+/** The landing. */
+export const landingHtml = (assets: LandingAssets) =>
+  `<section id="landing" class="landing" data-state="open" aria-label="Leonida Atlas"${assets.searchIndex ? ` data-index="${assets.searchIndex}"` : ""}>` +
+  heroHtml(assets.hero) +
   `<div class="ld">` +
   `<header class="ld-top"><p class="wm">Leonida Atlas</p><p class="ld-sub">Every known place in GTA VI</p></header>` +
   `<div class="ld-main">` +
@@ -104,10 +129,11 @@ export const landingHtml = (hero: { readonly tall: string; readonly wide: string
   `<input name="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="Search places, cars, scores" aria-label="Search Leonida" />` +
   `</form>` +
   `<nav class="tiles" aria-label="Start here">` +
-  INTENTS.map((t) =>
-    `<a class="tile" href="/?intent=${t.id}" data-intent="${t.id}" style="--c:${t.color}">` +
-    `<i>${icon(t.id)}</i><b>${escape(t.title)}</b><span data-sub="${t.id}">${escape(t.sub)}</span></a>`
-  ).join("") +
+  INTENTS.map((t) => {
+    const src = assets.intents?.[t.id]
+    return `<a class="tile" href="/?intent=${t.id}" data-intent="${t.id}"${src ? ` data-src="${src}"` : ""} style="--c:${t.color}">` +
+      `<i>${icon(t.id)}</i><b>${escape(t.title)}</b><span data-sub="${t.id}">${escape(t.sub)}</span></a>`
+  }).join("") +
   `</nav>` +
   `<a class="explore" href="/?map" data-intent="map">${icon("map", 20)}<span>Explore the map</span></a>` +
   `<p class="ld-foot"><a href="/about">About</a><a href="/api/docs">API</a><a href="/llms.txt">For AI agents</a></p>` +

@@ -154,6 +154,47 @@ const currentBuild = async (env: Env) => {
   return buildId
 }
 
+/**
+ * The build's Early Hints (`hints.json`, written by vite.config.ts): preload
+ * Link headers for the map app's scripts. Sent on the home page, Cloudflare
+ * caches them and replays them as a 103 while the next response is prepared.
+ */
+let hints: { readonly link: string; readonly version: string } | undefined
+const currentHints = async (env: Env) => {
+  if (hints !== undefined) return hints
+  const file = await env.ASSETS.fetch(new Request("https://assets.local/hints.json"))
+    .then((r) => r.ok ? r.json() as Promise<{ link?: unknown; version?: unknown }> : undefined)
+    .catch(() => undefined)
+  hints = { link: typeof file?.link === "string" ? file.link : "", version: typeof file?.version === "string" ? file.version : "" }
+  return hints
+}
+
+/**
+ * The home page from assets, with its discovery and Early Hints links. It
+ * changes only with a deploy, so its validator is the deploy (page hash and
+ * data build): a browser that has it revalidates with a bodyless 304.
+ */
+const home = async (request: Request, env: Env) => {
+  const [build, preload] = await Promise.all([currentBuild(env), currentHints(env)])
+  // The page's own hash (hints.json) changes with the code, the build id with the data.
+  const etag = build && preload.version ? `"home-${preload.version}-${build}"` : undefined
+  const headers: Record<string, string> = {
+    link: preload.link ? `${HOME_LINKS}, ${preload.link}` : HOME_LINKS,
+    vary: "Accept",
+    "cache-control": "public, max-age=0, must-revalidate"
+  }
+  if (etag) headers.etag = etag
+  const validators = request.headers.get("if-none-match")
+  if (etag && validators && (request.method === "GET" || request.method === "HEAD") && validators.split(",").some((v) => v.trim().replace(/^W\//, "") === etag)) {
+    return new Response(null, { status: 304, headers })
+  }
+  const plain = new Headers(request.headers)
+  plain.delete("if-none-match")
+  plain.delete("if-modified-since")
+  const page = await env.ASSETS.fetch(new Request(request, { headers: plain }))
+  return page.ok ? withHeaders(page, headers) : page
+}
+
 const fromDurableObject = async (request: Request, env: Env, build?: string) => {
   if (build || request.headers.has(CACHE_BUILD)) {
     const headers = new Headers(request.headers)
@@ -195,8 +236,7 @@ export default {
     if (storeFirst(url.pathname)) return fromStore(request, env, ctx, url.pathname)
     if (url.pathname === "/" || url.pathname === "/index.html") {
       if (wantsMarkdown(request)) return fromStore(request, env, ctx, "/index.md")
-      const home = await env.ASSETS.fetch(request)
-      return withHeaders(home, { link: HOME_LINKS, vary: "Accept" })
+      return home(request, env)
     }
     // Static assets (the map app, basemap, downloads) first; anything else is a canonical page or a 404 from the store.
     const response = await env.ASSETS.fetch(request)

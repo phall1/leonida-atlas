@@ -1,6 +1,7 @@
 import { Effect, Queue, Schema, Stream } from "effect"
 import { Mount } from "effect/ui"
 import { type Hit, MapEngine, type Padding } from "./engine/index.ts"
+import { buzz, HAPTIC } from "./haptics.ts"
 import { glyphAtlas } from "./icons.ts"
 import { MAP_STYLE } from "./mapStyle.ts"
 import { DESKTOP_MIN_WIDTH, FIT_PADDING, FLY_HREF, iconMask, SHELL_BOUNDS, MAP_BOUNDS } from "./shell.ts"
@@ -50,7 +51,7 @@ const makeTip = (node: HTMLElement) => {
   node.appendChild(tip)
   let hideTimer: ReturnType<typeof setTimeout> | undefined
   const hide = () => tip.classList.remove("on")
-  const show = (hit: Hit, x: number, y: number, ttl?: number) => {
+  const show = (hit: Hit, x: number, y: number, ttl?: number, note?: string) => {
     tip.replaceChildren()
     const name = document.createElement("b")
     name.textContent = hit.name
@@ -61,6 +62,13 @@ const makeTip = (node: HTMLElement) => {
       sub.style.color = hit.color
       tip.appendChild(sub)
     }
+    if (note) {
+      const more = document.createElement("span")
+      more.className = "atlas-tip-note"
+      more.textContent = note
+      tip.appendChild(more)
+    }
+    tip.classList.toggle("peek", note !== undefined)
     tip.style.setProperty("--tip-color", hit.color)
     const left = Math.min(Math.max(x, 80), node.clientWidth - 80)
     tip.style.transform = `translate(${Math.round(left)}px, ${Math.round(y - 16)}px) translate(-50%, -100%)`
@@ -147,6 +155,7 @@ export const AttachMap = Mount.makeStream(
       node.style.overflow = "hidden"
       let tip: ReturnType<typeof makeTip> | undefined
       let sync: (() => void) | undefined
+      let me: { readonly x: number; readonly y: number } | null = initial.me
       const engine: MapEngine = yield* Effect.acquireRelease(
         Effect.sync(() =>
           new MapEngine(node, {
@@ -166,6 +175,13 @@ export const AttachMap = Mount.makeStream(
               tip?.hide()
             },
             onHover: (hit, x, y) => (hit ? tip?.show(hit, x, y) : tip?.hide()),
+            // Hold a finger on a place: its name, kind and distance, without leaving the map.
+            onLongPress: (hit, x, y) => {
+              buzz(HAPTIC.press)
+              const away = me ? Math.hypot(hit.x - me.x, hit.y - me.y) : null
+              const note = away === null ? "Tap to open" : `${away < 1000 ? `${Math.round(away)} m` : `${(away / 1000).toFixed(1)} km`} away, tap to open`
+              tip?.show(hit, x, y - 12, 2800, note)
+            },
             onTap: (hit, at, touch) => {
               sync?.()
               if (!hit) {
@@ -193,6 +209,7 @@ export const AttachMap = Mount.makeStream(
       setTimeout(() => revealMap(node), 6000)
 
       const apply = (args: typeof initial, previous: typeof initial | undefined) => {
+        me = args.me
         if (!previous || previous.layers !== args.layers) {
           engine.setLayers(args.layers.length === 0 ? null : args.layers.filter((l) => l.visible).map((l) => l.id))
         }

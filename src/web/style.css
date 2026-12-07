@@ -425,3 +425,87 @@ body:has(> #app:not(:empty)) { overflow: hidden; }
 }
 :focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
 .cmd input:focus-visible, .ld-search input:focus-visible { outline: none; }
+
+/* ------------------------------------------------------------------ next level: dock, instant search, transitions */
+
+/* The wordmark always sets on two lines: reserve them, so the font's arrival moves nothing (CLS 0). */
+.wm { min-height: 1.88em; }
+
+/* The open card's actions, in the thumb's reach: pinned to the bottom of the screen on phones, under the panel on desktop. */
+.dock {
+  position: fixed; z-index: 12; left: 0; right: 0; bottom: 0;
+  display: flex; align-items: center; gap: 8px;
+  padding: 18px calc(12px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+  background: linear-gradient(180deg, rgba(18, 26, 44, 0) 0, var(--panel) 18px);
+  transition: transform .32s var(--sheet-ease), opacity .2s ease;
+}
+.dock[data-snap="peek"] { transform: translateY(110%); opacity: 0; pointer-events: none; }
+.dock .btn { height: 52px; flex: none; }
+.dock .dock-main { flex: 1; min-width: 0; justify-content: center; font-size: 16px; }
+.dock-eta { padding: 3px 9px; border-radius: 999px; background: rgba(11, 18, 32, .22); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sheet-body.has-dock { padding-bottom: calc(92px + env(safe-area-inset-bottom)); }
+@media (min-width: 640px) {
+  .dock { position: absolute; left: 12px; right: auto; bottom: 12px; width: 400px; box-sizing: border-box; padding: 18px 12px 12px; border-radius: 0 0 22px 22px; }
+  .dock[data-snap="peek"] { transform: none; opacity: 1; pointer-events: auto; }
+  .sheet-body.has-dock { padding-bottom: 84px; }
+}
+
+.icon-btn {
+  flex: none; display: grid; place-items: center; width: 52px; height: 52px; border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, .1); background: rgba(255, 255, 255, .06); color: var(--text); cursor: pointer;
+  transition: transform .1s ease, background-color .15s ease;
+}
+.icon-btn .ico { width: 20px; height: 20px; }
+.icon-btn:active { transform: scale(.95); }
+.icon-btn:hover { background-color: rgba(255, 255, 255, .1); }
+.intent-head .icon-btn { width: 44px; height: 44px; border-color: transparent; background: none; color: var(--muted); }
+
+.toast {
+  position: fixed; z-index: 40; left: 0; right: 0; margin: 0 auto; width: max-content; max-width: calc(100vw - 32px);
+  bottom: calc(96px + env(safe-area-inset-bottom)); padding: 11px 18px; border-radius: 999px;
+  background: var(--text); color: var(--ink); font-size: 14px; font-weight: 600; box-shadow: 0 12px 32px rgba(0, 0, 0, .5);
+}
+
+/* Instant results: the intent the words name, then names, then a way to ask the whole atlas. */
+.intent-row {
+  display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 10px 12px; border-radius: 18px; text-align: left; color: inherit; cursor: pointer;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.intent-row:active { transform: scale(.98); }
+.deep-row {
+  display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 14px; border-radius: 14px; text-align: left; cursor: pointer;
+  border: 1px dashed rgba(255, 255, 255, .18); background: none; color: #d6dbe5; font-size: 14px;
+}
+.deep-row:hover { background: rgba(255, 255, 255, .05); }
+.deep-key { flex: none; padding: 2px 7px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, .16); color: var(--muted); font-size: 11px; }
+.chip.recent .ico { width: 14px; height: 14px; color: var(--muted); }
+
+/* A long press on the map: the peek is larger than a hover tip and says what a tap does. */
+.atlas-tip.peek { padding: 10px 14px; font-size: 14px; white-space: normal; }
+.atlas-tip-note { margin-top: 2px; font-size: 12px !important; font-weight: 500 !important; color: var(--muted); }
+
+/* 44px targets everywhere a finger goes. */
+.ld-foot a { min-height: 44px; }
+.btn.small { height: 44px; }
+.seg button { height: 44px; }
+
+/*
+ * View transitions: the page itself never crossfades (the map stays live);
+ * the sheet's content moves when a card opens or closes, and a landing
+ * tile's icon flies into the answer's header.
+ */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+.sheet-body { view-transition-name: sheet-body; }
+::view-transition-group(sheet-body) { animation-duration: .3s; animation-timing-function: var(--out); }
+::view-transition-old(sheet-body) { animation: .14s ease-out both vt-out; }
+::view-transition-new(sheet-body) { animation: .32s var(--out) both vt-in; }
+html:active-view-transition-type(card-back)::view-transition-new(sheet-body) { animation-name: vt-back; }
+html[data-morph] .intent-head .intent-icon { view-transition-name: intent-icon; }
+::view-transition-group(intent-icon) { animation-duration: .42s; animation-timing-function: var(--out); }
+@keyframes vt-out { to { opacity: 0; } }
+@keyframes vt-in { from { opacity: 0; transform: translateY(14px); } }
+@keyframes vt-back { from { opacity: 0; transform: translateY(-10px); } }
+@media (prefers-reduced-motion: reduce) {
+  .dock { transition: none; }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+}

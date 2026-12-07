@@ -1,4 +1,4 @@
-import { Effect, Layer, Schema, Stream } from "effect"
+import { Duration, Effect, Layer, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Mount, Subscription, UiSchema } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"
@@ -8,12 +8,17 @@ import { PlannerResult } from "../domain/Planner.ts"
 import { PlaceDetail, PlaceHit, Route, SearchResult, SuggestResult } from "../domain/Queries.ts"
 import { FindEntities, GetEntity, GetPlace, LoadCatalog, Nearby, Plan, PlanRoute, Search, Suggest } from "./Client.ts"
 import { chapterOf, entityIdsFor, linkedEntities, mergedFacts, placesOf, STATUS_COLOR, STATUS_NAME, TYPE_NAME } from "./Entities.ts"
+import { find as findLocal } from "./Find.ts"
+import { buzz, HAPTIC } from "./haptics.ts"
 import { blipDataUrl, glyphFor } from "./icons.ts"
+import { CENTRE, HuntBundle, huntQuery, measuredFrom, PLAN_LIMIT, PlanBundle, PREVIEWS, RANKING_QUERY, RankingBundle } from "./IntentData.ts"
 import { candidateValue, INTENT_TITLE, intentFor, PLAN_SECTION, RATING_KEYS, ratingsOf, scoreRow, uniqueByName, vehicleRow } from "./Intents.ts"
 import { AttachLanding, type LandingEvent } from "./Landing.ts"
 import { AttachMap, type MapEvent } from "./Map.ts"
+import { fetchJson, findIndex, intentUrl } from "./Prefetch.ts"
 import { AttachSheet, Snap } from "./Sheet.ts"
-import { CHIPS, DEEP_PARAMS, FLAMINGOS, iconMask, INTENTS, type IntentId, SHELL_BOUNDS } from "./shell.ts"
+import { CHIPS, DEEP_PARAMS, FLAMINGOS, iconMask, INTENTS, type IntentId } from "./shell.ts"
+import { AttachSwipe } from "./Swipe.ts"
 
 
 const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
@@ -21,6 +26,9 @@ type Xy = { readonly x: number; readonly y: number }
 const FOUND_KEY = "leonida-atlas:found:v2"
 const ME_KEY = "leonida-atlas:me"
 const CHAPTER_KEY = "leonida-atlas:chapter"
+const RECENT_KEY = "leonida-atlas:recent"
+/** How many recent searches are kept and offered. */
+const RECENT_MAX = 6
 
 /** Found collectibles are stored as `category|id`, so progress can be counted per category. */
 const foundEntry = (category: string, id: string) => `${category}|${id}`
@@ -28,8 +36,6 @@ const isFound = (found: ReadonlyArray<string>, id: string) => found.some((f) => 
 const foundIn = (found: ReadonlyArray<string>, category: string) => found.filter((f) => f.startsWith(`${category}|`)).length
 const foundIds = (found: ReadonlyArray<string>) => found.map((f) => f.slice(f.indexOf("|") + 1))
 
-/** The middle of the island: where a hunt is measured from before the player says where they are. */
-const CENTRE = { x: (SHELL_BOUNDS.minX + SHELL_BOUNDS.maxX) / 2, y: (SHELL_BOUNDS.minY + SHELL_BOUNDS.maxY) / 2 }
 const NEAR_ME = /\s*\bnear me\b\s*/i
 
 /** What the address bar asks for: a place, a search or an intent opens the map straight away. */
@@ -40,10 +46,11 @@ const linkFromUrl = () => {
       place: params.get("place"),
       query: params.get("q"),
       intent: params.get("intent"),
+      chapter: Number(params.get("chapter")),
       deep: DEEP_PARAMS.some((key) => params.has(key))
     }
   } catch {
-    return { place: null, query: null, intent: null, deep: false }
+    return { place: null, query: null, intent: null, chapter: Number.NaN, deep: false }
   }
 }
 
@@ -53,8 +60,27 @@ type ListIntent = typeof ListIntent.Type
 const INTENT_IDS: ReadonlyArray<string> = ["cars", "scores", "flamingos", "plan", "map"]
 const asIntent = (value: string | null): IntentId | "map" | null => (value && INTENT_IDS.includes(value) ? (value as IntentId | "map") : null)
 const intentColor = (id: string) => INTENTS.find((i) => i.id === id)?.color ?? "#ff5a9e"
-/** How many of a ranking load in full, for their places on the map and an instant card. */
-const PREVIEWS: Record<"cars" | "scores", number> = { cars: 6, scores: 8 }
+
+/** What the instant search found (Find.ts), as the model keeps it. */
+const Found = Schema.Struct({
+  query: Schema.String,
+  intent: Schema.NullOr(Schema.Literals(["cars", "scores", "flamingos", "plan"])),
+  places: Schema.Array(Schema.Struct({
+    id: Schema.String,
+    name: Schema.String,
+    category: Schema.String,
+    categoryName: Schema.String,
+    layer: Schema.String,
+    color: Schema.String,
+    area: Schema.NullOr(Schema.String),
+    x: Schema.Finite,
+    y: Schema.Finite,
+    count: Schema.Finite
+  })),
+  things: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String, type: Schema.String, chapter: Schema.NullOr(Schema.Finite) })),
+  categories: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String, layer: Schema.String, color: Schema.String, count: Schema.Finite }))
+})
+type Found = typeof Found.Type
 
 const AppMessage = UiSchema.TaggedEnum({
   TypedQuery: { query: Schema.String },
@@ -64,9 +90,10 @@ const AppMessage = UiSchema.TaggedEnum({
   ClearedQuery: {},
   PressedFocusSearch: {},
   PressedEscape: {},
-  ReceivedSearch: { result: SearchResult },
-  ReceivedSuggest: { result: SuggestResult },
-  ReceivedThings: { page: EntityPage },
+  // `asked` is what was in the box when the search went out; a later keystroke makes the answer stale.
+  ReceivedSearch: { asked: Schema.String, result: SearchResult },
+  ReceivedSuggest: { asked: Schema.String, result: SuggestResult },
+  ReceivedThings: { asked: Schema.String, page: EntityPage },
   FailedRequest: { reason: Schema.String },
   Ignored: {},
   OpenedPlace: { id: Schema.String },
@@ -98,7 +125,16 @@ const AppMessage = UiSchema.TaggedEnum({
   ReceivedIntent: { intent: ListIntent, page: EntityPage },
   ReceivedPreview: { intent: ListIntent, detail: EntityDetail },
   PickedChapter: { chapter: Schema.Finite },
-  ReceivedPlan: { chapter: Schema.Finite, plan: PlannerResult }
+  ReceivedPlan: { chapter: Schema.Finite, plan: PlannerResult },
+  ReceivedLocal: { result: Found },
+  TypedLanding: { query: Schema.String },
+  ReceivedIntentBundle: { intent: ListIntent, page: EntityPage, previews: Schema.Array(EntityDetail) },
+  MissedIntentBundle: { intent: Schema.String, chapter: Schema.Finite },
+  ReceivedRoutePreview: { x: Schema.Finite, y: Schema.Finite, route: Route },
+  PressedShare: { title: Schema.String, url: Schema.String },
+  Shared: { how: Schema.Literals(["shared", "copied", "cancelled", "failed"]) },
+  DismissedToast: {},
+  SwipedCard: {}
 })
 type AppMessage = typeof AppMessage.Type
 
@@ -132,7 +168,9 @@ const distance = (a: Xy, b: Xy) => Math.hypot(a.x - b.x, a.y - b.y)
 const near = (me: Xy | null) => (me ? { x: me.x, y: me.y } : {})
 
 const fromLanding = (event: LandingEvent): AppMessage =>
-  event._tag === "Intent" ? AppMessage.PickedIntent({ intent: event.intent }) : AppMessage.SearchedLanding({ query: event.query })
+  event._tag === "Intent" ? AppMessage.PickedIntent({ intent: event.intent })
+  : event._tag === "Typed" ? AppMessage.TypedLanding({ query: event.query })
+  : AppMessage.SearchedLanding({ query: event.query })
 
 const fromMap = (event: MapEvent): AppMessage =>
   event._tag === "ClickedPlace" ? AppMessage.ClickedMapPlace({ id: event.id, x: event.x, y: event.y }) : AppMessage.ClickedMap({ x: event.x, y: event.y })
@@ -159,10 +197,30 @@ const placeEntity = (place: string, id: string) =>
   }))
 
 const loadHunt = (category: string, from: Xy, go: boolean) =>
-  Nearby.make({ query: { x: from.x, y: from.y, radius: 40000, category, limit: 200 } }).pipe(Command.match({
+  Nearby.make({ query: huntQuery(category, from) }).pipe(Command.match({
     onSuccess: (hits) => AppMessage.ReceivedHunt({ category, hits, go }),
     onFailure: failed
   }))
+
+/** A route to a place, fetched when its card opens so the Route button can say how long it takes. */
+const previewRoute = (from: Xy, to: Xy) =>
+  PlanRoute.make({ query: { fromX: from.x, fromY: from.y, toX: to.x, toY: to.y } }).pipe(Command.match({
+    onSuccess: (route) => AppMessage.ReceivedRoutePreview({ x: to.x, y: to.y, route }),
+    onFailure: () => AppMessage.Ignored()
+  }))
+
+/** A search the player ran, first in the list of recent ones. */
+const withRecent = (recent: ReadonlyArray<string>, query: string) => {
+  const q = query.trim()
+  if (q === "") return recent
+  return [q, ...recent.filter((r) => r.toLowerCase() !== q.toLowerCase())].slice(0, RECENT_MAX)
+}
+
+/** Remembers a search when the player acts on it (Enter, or opening one of its results). */
+const rememberSearch = (model: { readonly recent: ReadonlyArray<string> }, query: string) => {
+  const recent = withRecent(model.recent, query)
+  return { recent, store: StoreRecent.make({ recent }).pipe(Command.asNoop) }
+}
 
 /** Where the sheet goes when the handle is tapped. */
 const nextSnap = (snap: Snap): Snap => (snap === "peek" ? "half" : snap === "half" ? "peek" : "half")
@@ -211,7 +269,15 @@ const AppModel = Schema.Struct({
     previews: Schema.Array(EntityDetail),
     plan: Schema.NullOr(PlannerResult),
     /** The story chapter the player says they are in, for the planner. */
-    chapter: Schema.Finite
+    chapter: Schema.Finite,
+    /** Instant results for what is being typed, from the local index. */
+    local: Schema.NullOr(Found),
+    /** Searches the player ran, newest first. */
+    recent: Schema.Array(Schema.String),
+    /** The route to the open place, fetched ahead so its button shows the time. */
+    routePreview: Schema.NullOr(Schema.Struct({ x: Schema.Finite, y: Schema.Finite, route: Route })),
+    /** A short confirmation ("Link copied"). */
+    toast: Schema.NullOr(Schema.String)
   })
 type AppModel = typeof AppModel.Type
 
@@ -234,6 +300,7 @@ const searchPlan = (raw: string, me: Xy | null) => {
     search: null,
     suggest: null,
     things: null,
+    local: null,
     intent: null,
     intentPage: null,
     previews: [],
@@ -245,7 +312,7 @@ const searchPlan = (raw: string, me: Xy | null) => {
   if (q === "" && me) {
     // "near me" on its own: what's around.
     const around = Nearby.make({ query: { x: me.x, y: me.y, radius: 600, limit: 40 } }).pipe(Command.match({
-      onSuccess: (hits) => AppMessage.ReceivedSearch({ result: { query: raw, total: hits.length, hits, categories: [], regions: [] } }),
+      onSuccess: (hits) => AppMessage.ReceivedSearch({ asked: raw, result: { query: raw, total: hits.length, hits, categories: [], regions: [] } }),
       onFailure: failed
     }))
     return { fields, commands: [sync, around] }
@@ -254,9 +321,9 @@ const searchPlan = (raw: string, me: Xy | null) => {
     fields,
     commands: [
       sync,
-      Suggest.make({ query: { goal: q, limit: 4, ...point } }).pipe(Command.match({ onSuccess: (result) => AppMessage.ReceivedSuggest({ result }), onFailure: failed })),
-      Search.make({ query: { q, limit: 30, ...point } }).pipe(Command.match({ onSuccess: (result) => AppMessage.ReceivedSearch({ result }), onFailure: failed })),
-      FindEntities.make({ query: { q, limit: 6 } }).pipe(Command.match({ onSuccess: (page) => AppMessage.ReceivedThings({ page }), onFailure: () => AppMessage.Ignored() }))
+      Suggest.make({ query: { goal: q, limit: 4, ...point } }).pipe(Command.match({ onSuccess: (result) => AppMessage.ReceivedSuggest({ asked: raw, result }), onFailure: failed })),
+      Search.make({ query: { q, limit: 30, ...point } }).pipe(Command.match({ onSuccess: (result) => AppMessage.ReceivedSearch({ asked: raw, result }), onFailure: failed })),
+      FindEntities.make({ query: { q, limit: 6 } }).pipe(Command.match({ onSuccess: (page) => AppMessage.ReceivedThings({ asked: raw, page }), onFailure: () => AppMessage.Ignored() }))
     ]
   }
 }
@@ -281,13 +348,17 @@ const nearestUnfound = (hits: ReadonlyArray<PlaceHit>, found: ReadonlyArray<stri
   hits.filter((h) => !isFound(found, h.place.id)).sort((a, b) => distance(a.place.position, from) - distance(b.place.position, from))[0]
 
 const loadPlan = (chapter: number) =>
-  Plan.make({ query: { goal: "chapter-plan", chapter, limit: 5 } }).pipe(Command.match({
+  Plan.make({ query: { goal: "chapter-plan", chapter, limit: PLAN_LIMIT } }).pipe(Command.match({
     onSuccess: (plan) => AppMessage.ReceivedPlan({ chapter, plan }),
     onFailure: failed
   }))
 
+/** An intent's answer from its precomputed bundle; a miss falls back to the API. */
+const loadIntent = (intent: IntentId, model: { readonly chapter: number; readonly me: Xy | null }, chapter = model.chapter) =>
+  LoadIntent.make({ intent, chapter, from: model.me })
+
 const loadRanking = (intent: "cars" | "scores") =>
-  FindEntities.make({ query: intent === "cars" ? { type: "vehicle", sort: "speedRating", limit: 15 } : { type: "robbery", sort: "payoutMax", limit: 15 } }).pipe(
+  FindEntities.make({ query: RANKING_QUERY[intent] }).pipe(
     Command.match({ onSuccess: (page) => AppMessage.ReceivedIntent({ intent, page }), onFailure: failed })
   )
 
@@ -305,6 +376,7 @@ const cleared: Partial<AppModel> = {
   search: null,
   suggest: null,
   things: null,
+  local: null,
   searching: false,
   error: null,
   nearMe: false,
@@ -326,17 +398,17 @@ const intentPlan = (model: AppModel, intent: IntentId | "map") => {
     case "flamingos":
       return {
         fields: { ...cleared, landing: false, intent: null, query: "", hunt: FLAMINGOS.category, huntHits: [], huntTarget: null, route: null, sheet: "half" } satisfies Partial<AppModel>,
-        commands: [sync, loadHunt(FLAMINGOS.category, model.me ?? CENTRE, false)]
+        commands: [sync, loadIntent("flamingos", model)]
       }
     case "plan":
       return {
         fields: { ...cleared, landing: false, intent: "plan", query: INTENT_TITLE.plan, sheet: "half" } satisfies Partial<AppModel>,
-        commands: [sync, loadPlan(model.chapter)]
+        commands: [sync, loadIntent("plan", model)]
       }
     default:
       return {
         fields: { ...cleared, landing: false, intent, query: INTENT_TITLE[intent], sheet: "half" } satisfies Partial<AppModel>,
-        commands: [sync, loadRanking(intent)]
+        commands: [sync, loadIntent(intent, model)]
       }
   }
 }
@@ -388,19 +460,36 @@ export const App = Html.component({
       intentPage: null,
       previews: [],
       plan: null,
-      chapter: readStored<number>(CHAPTER_KEY, 1)
+      chapter: readStored<number>(CHAPTER_KEY, 1),
+      local: null,
+      recent: readStored<Array<string>>(RECENT_KEY, []).filter((r) => typeof r === "string").slice(0, RECENT_MAX),
+      routePreview: null,
+      toast: null
     })
     const link = linkFromUrl()
     const sync = SyncUrl.make({ place: link.place }).pipe(Command.asNoop)
     const intent = asIntent(link.intent)
-    const opened = link.place ? start.evolve({ landing: false }).run(getPlace(link.place))
-      : intent ? start.evolve(intentPlan(start.model, intent).fields).run(...intentPlan(start.model, intent).commands)
-      : link.query ? start.evolve(queryPlan(start.model, link.query).fields).run(...queryPlan(start.model, link.query).commands)
-      : start.evolve({ landing: !link.deep })
+    // A shared plan carries its chapter (`?intent=plan&chapter=3`).
+    const chapter = Number.isInteger(link.chapter) && link.chapter >= 1 && link.chapter <= 5 ? link.chapter : null
+    const base = chapter !== null ? start.evolve({ chapter }).run(StoreChapter.make({ chapter }).pipe(Command.asNoop)) : start
+    const opened = link.place ? base.evolve({ landing: false }).run(getPlace(link.place))
+      : intent ? base.evolve(intentPlan(base.model, intent).fields).run(...intentPlan(base.model, intent).commands)
+      : link.query ? base.evolve(queryPlan(base.model, link.query).fields).run(...queryPlan(base.model, link.query).commands)
+      : base.evolve({ landing: !link.deep })
     return opened.evolve({ mapOn: !opened.model.landing }).run(sync)
   },
   update: {
-      TypedQuery: ($, { query }) => $.evolve({ query }),
+      // Every keystroke searches the local index; what the sheet showed gives way to the results.
+      TypedQuery: ($, { query }) => {
+        if (query.trim() === "") return $.evolve({ query, local: null, search: null, suggest: null, things: null, searching: false })
+        const showing = $.model.place !== null || $.model.entity !== null || $.model.intent !== null
+        return $.evolve({ query, search: null, suggest: null, things: null, searching: false, intent: null, intentPage: null, previews: [], plan: null, place: null, placeEntities: [], entity: null, error: null })
+          .run(LocalFind.make({ query }), ...(showing ? [SyncUrl.make({ place: null }).pipe(Command.asNoop)] : []))
+      },
+      TypedLanding: ($, { query }) =>
+        $.evolve({ ...cleared, landing: false, mapOn: true, intent: null, query, sheet: "full" })
+          .run(LocalFind.make({ query }), SyncUrl.make({ place: null }).pipe(Command.asNoop), SyncHistory.make({ map: true }).pipe(Command.asNoop)),
+      ReceivedLocal: ($, { result }) => ($.model.query === result.query ? $.evolve({ local: result }) : $),
       SubmittedQuery: ($) => {
         const q = $.model.query.trim()
         if (q === "") return $.evolve({ search: null, suggest: null, things: null, searching: false })
@@ -410,7 +499,8 @@ export const App = Html.component({
           return $.run(getPlace(first.place.id))
         }
         const plan = queryPlan($.model, q)
-        return $.evolve(plan.fields).run(...plan.commands)
+        const remembered = rememberSearch($.model, q)
+        return $.evolve({ ...plan.fields, recent: remembered.recent }).run(...plan.commands, remembered.store)
       },
       PickedChip: ($, { query }) => {
         const plan = queryPlan($.model, query)
@@ -424,7 +514,8 @@ export const App = Html.component({
       },
       SearchedLanding: ($, { query }) => {
         const plan = queryPlan($.model, query)
-        return $.evolve({ ...plan.fields, mapOn: true }).run(...plan.commands, SyncHistory.make({ map: true }).pipe(Command.asNoop))
+        const remembered = rememberSearch($.model, query)
+        return $.evolve({ ...plan.fields, mapOn: true, recent: remembered.recent }).run(...plan.commands, remembered.store, SyncHistory.make({ map: true }).pipe(Command.asNoop))
       },
       OpenedLanding: ($) => $.evolve({ landing: true }).run(SyncHistory.make({ map: false }).pipe(Command.asNoop)),
       PoppedHistory: ($, { map }) => ($.model.landing === !map ? $ : $.evolve({ landing: !map, mapOn: true })),
@@ -437,49 +528,91 @@ export const App = Html.component({
         $.model.intent === intent && !$.model.previews.some((d) => d.entity.id === detail.entity.id)
           ? $.evolve({ previews: (list) => [...list, detail] })
           : $,
+      ReceivedIntentBundle: ($, { intent, page, previews }) => ($.model.intent === intent ? $.evolve({ intentPage: page, previews }) : $),
+      // No bundle in this build, or it didn't load: ask the API as before.
+      MissedIntentBundle: ($, { intent, chapter }) =>
+        (intent === "cars" || intent === "scores") && $.model.intent === intent ? $.run(loadRanking(intent))
+        : intent === "plan" && $.model.intent === "plan" && $.model.chapter === chapter ? $.run(loadPlan(chapter))
+        : intent === "flamingos" && $.model.hunt === FLAMINGOS.category ? $.run(loadHunt(FLAMINGOS.category, $.model.me ?? CENTRE, false))
+        : $,
       PickedChapter: ($, { chapter }) =>
         $.evolve({ chapter, plan: $.model.chapter === chapter ? $.model.plan : null })
-          .run(StoreChapter.make({ chapter }).pipe(Command.asNoop), ...($.model.intent === "plan" ? [loadPlan(chapter)] : [])),
+          .run(StoreChapter.make({ chapter }).pipe(Command.asNoop), ...($.model.intent === "plan" ? [loadIntent("plan", $.model, chapter)] : [])),
       ReceivedPlan: ($, { chapter, plan }) => ($.model.intent === "plan" && $.model.chapter === chapter ? $.evolve({ plan }) : $),
       RotatedHint: ($) => $.evolve({ hint: (i) => i + 1 }),
-      ClearedQuery: ($) => $.evolve({ query: "", search: null, suggest: null, things: null, error: null, searching: false, nearMe: false, intent: null, intentPage: null, previews: [], plan: null }),
+      ClearedQuery: ($) => $.evolve({ query: "", search: null, suggest: null, things: null, local: null, error: null, searching: false, nearMe: false, intent: null, intentPage: null, previews: [], plan: null }),
       PressedFocusSearch: ($) => $.run(FocusSearch.make({}).pipe(Command.asNoop)),
       PressedEscape: ($) =>
         $.model.pickingMe ? $.evolve({ pickingMe: false, routeTo: null, pendingQuery: null, nearestAfterPick: false })
         : $.model.place ? $.evolve({ place: null, placeEntities: [] }).run(SyncUrl.make({ place: null }).pipe(Command.asNoop))
         : $.model.entity ? $.evolve({ entity: null })
-        : $.model.search || $.model.suggest || $.model.searching || $.model.intent ? $.evolve({ query: "", search: null, suggest: null, things: null, searching: false, nearMe: false, intent: null, intentPage: null, previews: [], plan: null })
+        : $.model.search || $.model.suggest || $.model.searching || $.model.intent || $.model.local ? $.evolve({ query: "", search: null, suggest: null, things: null, local: null, searching: false, nearMe: false, intent: null, intentPage: null, previews: [], plan: null })
         : $.model.route ? $.evolve({ route: null, huntTarget: null })
         : $.model.hunt ? $.evolve({ hunt: null, huntHits: [], huntTarget: null })
         : $.evolve({ sheet: "peek" }),
-      ReceivedSearch: ($, { result }) => {
+      ReceivedSearch: ($, { asked, result }) => {
+        if ($.model.query !== asked) return $
         const me = $.model.me
         const hits = $.model.nearMe && me ? [...result.hits].sort((a, b) => distance(a.place.position, me) - distance(b.place.position, me)) : result.hits
         return $.evolve({ search: { ...result, hits }, searching: false })
       },
-      ReceivedSuggest: ($, { result }) => $.evolve({ suggest: result }),
-      ReceivedThings: ($, { page }) => $.evolve({ things: page }),
+      ReceivedSuggest: ($, { asked, result }) => ($.model.query === asked ? $.evolve({ suggest: result }) : $),
+      ReceivedThings: ($, { asked, page }) => ($.model.query === asked ? $.evolve({ things: page }) : $),
       FailedRequest: ($, { reason }) => $.evolve({ error: `Couldn't reach the atlas (${reason}). Try again.`, searching: false }),
       Ignored: ($) => $,
-      OpenedPlace: ($, { id }) => $.run(getPlace(id)),
+      OpenedPlace: ($, { id }) => {
+        // Opening an instant result is acting on that search: it joins the recent ones.
+        if (!$.model.local || $.model.local.query !== $.model.query) return $.run(getPlace(id))
+        const remembered = rememberSearch($.model, $.model.query)
+        return $.evolve({ recent: remembered.recent }).run(getPlace(id), remembered.store)
+      },
       ReceivedPlace: ($, { detail }) => {
         const id = detail.hit.place.id
-        return $.evolve({ place: detail, placeEntities: [], sheet: $.model.sheet === "full" ? "full" : "half" })
-          .run(SyncUrl.make({ place: id }).pipe(Command.asNoop), ...entityIdsFor(detail).map((entityId) => placeEntity(id, entityId)))
+        const at = detail.hit.place.position
+        const next = $.evolve({ place: detail, placeEntities: [], routePreview: null, sheet: $.model.sheet === "full" ? "full" : "half" })
+          .run(
+            SyncUrl.make({ place: id }).pipe(Command.asNoop),
+            ...entityIdsFor(detail).map((entityId) => placeEntity(id, entityId)),
+            ...($.model.me ? [previewRoute($.model.me, { x: at.x, y: at.y })] : [])
+          )
+        return $.model.sheet === "peek" ? next : next.viewTransition(["card"])
+      },
+      ReceivedRoutePreview: ($, { x, y, route }) => {
+        const at = $.model.place?.hit.place.position
+        return at && at.x === x && at.y === y ? $.evolve({ routePreview: { x, y, route } }) : $
       },
       ReceivedPlaceEntity: ($, { place, detail }) =>
         $.model.place?.hit.place.id === place && !$.model.placeEntities.some((e) => e.entity.id === detail.entity.id)
           ? $.evolve({ placeEntities: (list) => [...list, detail] })
           : $,
-      ClosedPlace: ($) => $.evolve({ place: null, placeEntities: [] }).run(SyncUrl.make({ place: null }).pipe(Command.asNoop)),
+      ClosedPlace: ($) => {
+        const next = $.evolve({ place: null, placeEntities: [], routePreview: null }).run(SyncUrl.make({ place: null }).pipe(Command.asNoop))
+        return $.model.sheet === "peek" ? next : next.viewTransition(["card-back"])
+      },
       OpenedEntity: ($, { id }) => {
+        const remembered = $.model.local && $.model.local.query === $.model.query ? rememberSearch($.model, $.model.query) : null
+        const after = remembered ? $.evolve({ recent: remembered.recent }).run(remembered.store) : $
         // A ranking's leaders are already loaded: their card opens at once.
         const known = $.model.previews.find((d) => d.entity.id === id)
-        return known ? $.evolve({ entity: known, place: null, placeEntities: [], sheet: $.model.sheet === "full" ? "full" : "half" }) : $.run(getEntity(id))
+        if (!known) return after.run(getEntity(id))
+        const next = after.evolve({ entity: known, place: null, placeEntities: [], sheet: $.model.sheet === "full" ? "full" : "half" })
+        return $.model.sheet === "peek" ? next : next.viewTransition(["card"])
       },
-      ReceivedEntity: ($, { detail }) =>
-        $.evolve({ entity: detail, place: null, placeEntities: [], sheet: $.model.sheet === "full" ? "full" : "half" }).run(SyncUrl.make({ place: null }).pipe(Command.asNoop)),
-      ClosedEntity: ($) => $.evolve({ entity: null }),
+      ReceivedEntity: ($, { detail }) => {
+        const next = $.evolve({ entity: detail, place: null, placeEntities: [], sheet: $.model.sheet === "full" ? "full" : "half" }).run(SyncUrl.make({ place: null }).pipe(Command.asNoop))
+        return $.model.sheet === "peek" ? next : next.viewTransition(["card"])
+      },
+      ClosedEntity: ($) => ($.model.sheet === "peek" ? $.evolve({ entity: null }) : $.evolve({ entity: null }).viewTransition(["card-back"])),
+      SwipedCard: ($) =>
+        $.model.place ? $.evolve({ place: null, placeEntities: [], routePreview: null }).run(SyncUrl.make({ place: null }).pipe(Command.asNoop))
+        : $.model.entity ? $.evolve({ entity: null })
+        : $,
+      PressedShare: ($, { title, url }) => $.run(Share.make({ title, url })),
+      Shared: ($, { how }) =>
+        how === "copied" ? $.evolve({ toast: "Link copied" }).run(DismissToast.make({}))
+        : how === "failed" ? $.evolve({ toast: "Couldn't share from this browser. Copy the address instead." }).run(DismissToast.make({}))
+        : $,
+      DismissedToast: ($) => $.evolve({ toast: null }),
       SnappedSheet: ($, { snap }) => $.evolve({ sheet: snap }),
       ToggledSheet: ($) => $.evolve({ sheet: nextSnap }),
       ToggledLayer: ($, { id }) => $.evolve({ hidden: (h) => (h.includes(id) ? h.filter((x) => x !== id) : [...h, id]) }),
@@ -496,22 +629,27 @@ export const App = Html.component({
         const plan = placedMePlan($.model, { x, y })
         return $.evolve(plan.fields).run(...plan.commands)
       },
-      RequestedRoute: ($, { x, y }) =>
+      RequestedRoute: ($, { x, y }) => {
         // No position yet: ask for it on the map, then route.
-        $.model.me ? $.run(planRoute($.model.me, { x, y })) : $.evolve({ pickingMe: true, routeTo: { x, y }, sheet: "peek" }),
+        if (!$.model.me) return $.evolve({ pickingMe: true, routeTo: { x, y }, sheet: "peek" })
+        // Already fetched with the card: draw it at once.
+        const ready = $.model.routePreview
+        if (ready && ready.x === x && ready.y === y) return $.evolve({ route: ready.route, sheet: $.model.hunt && !$.model.place ? $.model.sheet : "peek" })
+        return $.run(planRoute($.model.me, { x, y }))
+      },
       ReceivedRoute: ($, { route }) => $.evolve({ route, sheet: $.model.hunt && !$.model.place ? $.model.sheet : "peek" }),
       ClearedRoute: ($) => $.evolve({ route: null, huntTarget: null }),
       ToggledFound: ($, { id, category }) => {
         const was = isFound($.model.found, id)
         const found = was ? $.model.found.filter((f) => !f.endsWith(`|${id}`)) : [...$.model.found, foundEntry(category, id)]
-        const next = $.evolve({ found }).run(Remember.make({ found, me: $.model.me }).pipe(Command.asNoop))
+        const next = $.evolve({ found }).run(Remember.make({ found, me: $.model.me }).pipe(Command.asNoop), ...(was ? [] : [Haptic.make({ kind: "success" }).pipe(Command.asNoop)]))
         // Found the one being routed to: the route ends there.
         return !was && $.model.huntTarget === id ? next.evolve({ huntTarget: null, route: null }) : next
       },
       StartedHunt: ($, { category }) =>
         $.evolve({ ...cleared, intent: null, hunt: category, huntHits: [], huntTarget: null, route: null, query: "", sheet: "half" })
           .run(SyncUrl.make({ place: null }).pipe(Command.asNoop))
-          .run(loadHunt(category, $.model.me ?? CENTRE, false)),
+          .run(category === FLAMINGOS.category ? loadIntent("flamingos", $.model) : loadHunt(category, $.model.me ?? CENTRE, false)),
       ReceivedHunt: ($, { category, hits, go }) => {
         if ($.model.hunt !== category) return $
         const next = $.evolve({ huntHits: hits })
@@ -570,6 +708,60 @@ export const App = Html.component({
       .filter((m, i) => markers.findIndex((n) => n.id === m.id) === i)
       .map((m) => ({ id: m.id, name: m.name, x: m.x, y: m.y, color: m.color, label: m.label ?? true }))
 
+    const origin = globalThis.location?.origin ?? ""
+
+    const ShareButton = (label: string, title: string, url: string) =>
+      h.button
+        .class("icon-btn")
+        .attr("type", "button")
+        .attr("aria-label", label)
+        .on("click", AppMessage.PressedShare({ title, url }))
+        .children(h.i.class("ico").attr("aria-hidden", "true").attr("style", iconMask("share")))
+
+    /** The open card's actions, in the bottom third where a thumb rests: Route first. */
+    const Dock = () => {
+      const place = model.place
+      const entity = model.entity
+      if (!place && !entity) return false
+      const routeButton = (to: Xy, name: string) => {
+        const ready = model.routePreview && model.routePreview.x === to.x && model.routePreview.y === to.y ? model.routePreview.route : null
+        return h.button
+          .class("btn primary dock-main")
+          .attr("type", "button")
+          .attr("aria-label", ready ? `Route to ${name}: ${fmtDistance(ready.distance)}, about ${fmtTime(ready.seconds)}` : `Route to ${name}`)
+          .on("click", AppMessage.RequestedRoute({ x: to.x, y: to.y }))
+          .children(h.span.children("Route"), ready && h.span.class("dock-eta").children(fmtTime(ready.seconds)))
+      }
+      if (place) {
+        const p = place.hit.place
+        const found = isFound(model.found, p.id)
+        return h.div.class("dock").attr("data-snap", model.sheet).attr("role", "toolbar").attr("aria-label", `${p.name} actions`).children(
+          routeButton(p.position, p.name),
+          place.category.collectible &&
+            h.button
+              .class(`btn ${found ? "found" : ""}`)
+              .attr("type", "button")
+              .attr("aria-pressed", found ? "true" : "false")
+              .on("click", AppMessage.ToggledFound({ id: p.id, category: p.category }))
+              .children(found ? "Found" : "Mark found"),
+          ShareButton(`Share ${p.name}`, p.name, `${origin}/?place=${encodeURIComponent(p.id)}`)
+        )
+      }
+      const e = entity!.entity
+      const places = placesOf(entity!)
+      const set = e.type === "collectible" ? e.id.replace(/^collectible:/, "") : null
+      return h.div.class("dock").attr("data-snap", model.sheet).attr("role", "toolbar").attr("aria-label", `${e.name} actions`).children(
+        places.length === 1 && routeButton(places[0]!, e.name),
+        places.length > 1 &&
+          h.button.class("btn primary dock-main").attr("type", "button").on("click", AppMessage.SnappedSheet({ snap: "peek" })).children(
+            e.type === "vehicle" ? `See ${places.length} spawns` : `See ${places.length} on the map`
+          ),
+        set !== null && categoryById.has(set) &&
+          h.button.class("btn").attr("type", "button").on("click", AppMessage.StartedHunt({ category: set })).children("Hunt"),
+        ShareButton(`Share ${e.name}`, e.name, e.url)
+      )
+    }
+
     const StatusDot = (status: Verification) =>
       h.span.class("status-dot").attr("style", `--s:${STATUS_COLOR[status]}`).attr("title", STATUS_NAME[status]).attr("aria-label", STATUS_NAME[status])
 
@@ -627,7 +819,7 @@ export const App = Html.component({
     const GroupTitle = (text: string, color: string, aside?: string) =>
       h.div.class("flex items-baseline gap-2 px-4 pb-1").children(
         h.h2.class("text-[13px] font-semibold").attr("style", `color:${color}`).children(text),
-        aside && h.span.class("truncate text-xs text-slate-500").children(aside)
+        aside && h.span.class("truncate text-xs text-slate-400").children(aside)
       )
 
     const ThingRow = (thing: { readonly id: string; readonly name: string; readonly type: string }, chapter?: number | null) =>
@@ -639,7 +831,61 @@ export const App = Html.component({
         )
       )
 
+    /** One instant result: a place name (and how many places share it). */
+    const LocalPlaceRow = (p: Found["places"][number]) =>
+      h.li.key(`${p.category}|${p.id}`).children(
+        h.button.class("row group w-full").on("click", AppMessage.OpenedPlace({ id: p.id })).children(
+          blip(p.category, p.layer, p.color),
+          h.span.class("min-w-0 flex-1").children(
+            h.span.class("block truncate text-[15px] text-slate-100 group-hover:text-white").children(p.name),
+            h.span.class("block truncate text-xs text-slate-400").children([p.categoryName, p.count > 1 ? `${p.count} places` : p.area].filter(Boolean).join(", "))
+          ),
+          model.me && h.span.class("shrink-0 text-xs tabular-nums text-slate-400").children(fmtDistance(distance(p, model.me)))
+        )
+      )
+
+    /** Results as you type, from the index in the page: the intent it names, records, places, kinds of place. */
+    const LocalResults = (found: Found) => {
+      const q = model.query.trim()
+      const me = model.me
+      const places = NEAR_ME.test(model.query) && me ? [...found.places].sort((a, b) => distance(a, me) - distance(b, me)) : found.places
+      const none = !found.intent && found.places.length + found.things.length + found.categories.length === 0
+      const intent = found.intent ? INTENTS.find((i) => i.id === found.intent) : undefined
+      return h.div.class("flex flex-col gap-5").children(
+        intent &&
+          h.button.class("intent-row mx-3").attr("style", `--accent:${intent.color}`).on("click", AppMessage.PickedIntent({ intent: intent.id })).children(
+            h.span.class("intent-icon").attr("aria-hidden", "true").children(h.i.class("ico").attr("style", iconMask(intent.id))),
+            h.span.class("min-w-0 flex-1").children(h.span.class("rank-name").children(intent.title), h.span.class("rank-meta").children(intent.sub))
+          ),
+        found.things.length > 0 &&
+          h.section.children(GroupTitle("In the game", "#c4b5fd"), h.ul.class("px-1").children(found.things.map((t) => ThingRow(t, t.chapter)))),
+        places.length > 0 &&
+          h.section.children(GroupTitle(NEAR_ME.test(model.query) && me ? "Closest" : "Places", "#7dd3fc"), h.ul.class("px-1").children(places.map(LocalPlaceRow))),
+        found.categories.length > 0 &&
+          h.section.children(
+            GroupTitle("Kinds of place", "#94a3b8"),
+            h.ul.class("px-1").children(found.categories.map((c) =>
+              h.li.key(c.id).children(
+                h.button.class("row group w-full").on("click", AppMessage.PickedChip({ query: c.name })).children(
+                  blip(c.id, c.layer, c.color),
+                  h.span.class("min-w-0 flex-1 truncate text-[15px] text-slate-100").children(c.name),
+                  h.span.class("shrink-0 text-xs tabular-nums text-slate-400").children(`${c.count.toLocaleString("en-US")}`)
+                )
+              )
+            ))
+          ),
+        none && h.p.class("px-4 pt-2 text-sm text-slate-300").children(`No names match “${q}”.`),
+        h.button.class("deep-row mx-3").attr("type", "button").on("click", AppMessage.SubmittedQuery()).children(
+          h.span.class("min-w-0 flex-1 truncate").children(`Search everything for “${q}”`),
+          h.span.class("deep-key").attr("aria-hidden", "true").children("Enter")
+        )
+      )
+    }
+
     const Results = () => {
+      // Typing: the local index answers every keystroke until the API's answer for these words arrives.
+      const apiAnswered = model.search !== null || model.suggest !== null || model.things !== null
+      if (!apiAnswered && model.local && model.local.query === model.query && model.query.trim() !== "") return h.div.class("flex flex-col gap-5").children(LocalResults(model.local))
       const suggested = new Set((model.suggest?.vehicles ?? []).map((v) => `vehicle:${v.vehicle.id}`))
       const things = (model.things?.items ?? []).filter((e) => e.type !== "region" && !suggested.has(e.id))
       const nothing = model.search && model.search.hits.length === 0 && !model.suggest?.options.length && things.length === 0
@@ -728,10 +974,9 @@ export const App = Html.component({
     const PlaceCard = (detail: PlaceDetail) => {
       const p = detail.hit.place
       const color = colorOf(detail.hit)
-      const found = isFound(model.found, p.id)
       const attrs = Object.entries(p.attributes).filter(([k]) => !["speciesId"].includes(k))
       const entities = model.placeEntities
-      return h.article.class("rise flex flex-col gap-4 pb-2").attr("style", `--accent:${color}`).children(
+      return h.article.class("card rise flex flex-col gap-4 pb-2").attr("style", `--accent:${color}`).onMount(AttachSwipe({}).pipe(Mount.map(() => AppMessage.SwipedCard()))).children(
         h.header.class("card-head").children(
           blip(p.category, detail.hit.layer, color, "big"),
           h.div.class("min-w-0 flex-1").children(
@@ -741,18 +986,14 @@ export const App = Html.component({
               [p.area[0], model.me ? `${fmtDistance(distance(p.position, model.me))} away` : null].filter(Boolean).join(", ")
             )
           ),
-          h.button.class("close").attr("aria-label", "Close").on("click", AppMessage.ClosedPlace())
+          h.button.class("close").attr("aria-label", `Close ${p.name}`).on("click", AppMessage.ClosedPlace())
         ),
-        h.div.class("flex items-center gap-2 px-4").children(
-          h.button.class("btn primary").on("click", AppMessage.RequestedRoute({ x: p.position.x, y: p.position.y })).children("Route"),
-          detail.category.collectible &&
-            h.button
-              .class(`btn ${found ? "found" : ""}`)
-              .attr("aria-pressed", found ? "true" : "false")
-              .on("click", AppMessage.ToggledFound({ id: p.id, category: p.category }))
-              .children(found ? "Found" : "Mark found"),
+        ((detail.category.collectible && model.hunt !== p.category) || entities.some((e) => chapterOf(e.entity).chapter !== null)) && h.div.class("flex flex-wrap items-center gap-2 px-4").children(
           detail.category.collectible && model.hunt !== p.category &&
-            h.button.class("btn ghost").on("click", AppMessage.StartedHunt({ category: p.category })).children(
+            h.button
+              .class("btn ghost")
+              .attr("aria-label", `Hunt ${detail.category.name}: ${foundIn(model.found, p.category)} of ${totalOf(detail.category)} found`)
+              .on("click", AppMessage.StartedHunt({ category: p.category })).children(
               ring(foundIn(model.found, p.category), totalOf(detail.category), color, 18),
               `${foundIn(model.found, p.category)}/${totalOf(detail.category)}`
             ),
@@ -773,7 +1014,7 @@ export const App = Html.component({
         Linked(entities.filter((e) => e.entity.type !== "collectible"), detail.vehicle ? [`vehicle:${detail.vehicle.id}`] : []),
         detail.nearby.length > 0 &&
           h.section.children(GroupTitle("Nearby", "#94a3b8"), h.ul.class("px-1").children(detail.nearby.slice(0, 8).map((hit) => HitRow(hit)))),
-        h.p.class("px-4 text-[11px] text-slate-500").children(
+        h.p.class("px-4 text-[11px] text-slate-400").children(
           `${p.position.x.toFixed(0)}, ${p.position.y.toFixed(0)}${p.position.z !== undefined ? `, ${p.position.z.toFixed(0)}` : ""} · ${detail.sources.map((s) => s.name).join(", ")} · `,
           h.a.class("underline decoration-slate-600 hover:text-slate-300").attr("href", detail.hit.url).children("Page")
         )
@@ -800,25 +1041,16 @@ export const App = Html.component({
       const isVehicle = e.type === "vehicle"
       const accent = model.intent ? intentColor(model.intent) : "#c4b5fd"
       const kind = isVehicle ? vehicleRow(e).kind : e.type === "robbery" ? scoreRow(e).kind : null
-      return h.article.class("rise flex flex-col gap-4 pb-2").attr("style", `--accent:${accent}`).children(
+      return h.article.class("card rise flex flex-col gap-4 pb-2").attr("style", `--accent:${accent}`).onMount(AttachSwipe({}).pipe(Mount.map(() => AppMessage.SwipedCard()))).children(
         h.header.class("card-head").children(
           h.div.class("min-w-0 flex-1").children(
             h.p.class("card-kind").children(kind ?? TYPE_NAME[e.type] ?? e.type),
             h.h2.class("text-[24px] font-semibold leading-tight tracking-[-0.015em] text-white").children(e.name),
             e.area && e.area.length > 0 && h.p.class("mt-0.5 truncate text-[13px] text-slate-400").children(e.area[0])
           ),
-          h.button.class("close").attr("aria-label", "Close").on("click", AppMessage.ClosedEntity())
+          h.button.class("close").attr("aria-label", `Close ${e.name}`).on("click", AppMessage.ClosedEntity())
         ),
-        h.div.class("flex flex-wrap items-center gap-2 px-4").children(
-          places.length === 1 && h.button.class("btn primary").on("click", AppMessage.RequestedRoute({ x: places[0]!.x, y: places[0]!.y })).children("Route"),
-          places.length > 1 &&
-            h.button.class("btn primary").on("click", AppMessage.SnappedSheet({ snap: "peek" })).children(
-              isVehicle ? `See ${places.length} spawns` : `See ${places.length} on the map`
-            ),
-          e.type === "collectible" && categoryById.has(e.id.replace(/^collectible:/, "")) &&
-            h.button.class("btn ghost").on("click", AppMessage.StartedHunt({ category: e.id.replace(/^collectible:/, "") })).children("Hunt"),
-          Chapter([detail])
-        ),
+        chapterOf(e).chapter !== null && h.div.class("flex flex-wrap items-center gap-2 px-4").children(Chapter([detail])),
         Ratings(detail),
         e.summary && h.p.class("px-4 text-[15px] leading-relaxed text-slate-200").children(e.summary),
         Facts([detail], isVehicle ? RATING_KEYS : undefined),
@@ -838,7 +1070,7 @@ export const App = Html.component({
               )
             )
           ),
-        h.p.class("px-4 text-[11px] text-slate-500").children(
+        h.p.class("px-4 text-[11px] text-slate-400").children(
           `${detail.citations.map((c) => c.name).join(", ")}${detail.citations.length ? " · " : ""}`,
           h.a.class("underline decoration-slate-600 hover:text-slate-300").attr("href", e.url).children("Page")
         )
@@ -883,7 +1115,7 @@ export const App = Html.component({
                 .children(
                   h.span.class(`blip ${visible ? "" : "grayscale"}`).attr("style", blipStyle("", layer.id, layer.color)),
                   h.span.class("min-w-0 flex-1 leading-tight").children(layer.name),
-                  h.span.class("tabular-nums text-slate-500").children(count.toLocaleString())
+                  h.span.class("tabular-nums text-slate-400").children(count.toLocaleString())
                 )
             )
           })
@@ -952,13 +1184,14 @@ export const App = Html.component({
         h.div.class("min-w-0 flex-1").children(
           h.h2.class("text-[22px] font-semibold leading-tight tracking-[-0.015em] text-white").children(INTENT_TITLE[intent]),
           aside && h.p.class("mt-0.5 text-[13px] text-slate-400").children(aside)
-        )
+        ),
+        ShareButton(`Share ${INTENT_TITLE[intent]}`, INTENT_TITLE[intent], `${origin}/?intent=${intent}${intent === "plan" ? `&chapter=${model.chapter}` : ""}`)
       )
 
     /** The coverage line under a ranking: how many records know what it is ranked by. */
     const Coverage = (page: EntityPage, noun: string, what: string) => {
       const c = page.coverage[0]
-      return c && c.unknown > 0 && h.p.class("px-4 text-[12px] leading-relaxed text-slate-500").children(
+      return c && c.unknown > 0 && h.p.class("px-4 text-[12px] leading-relaxed text-slate-400").children(
         `Ranked by ${what}. ${c.known} of ${c.known + c.unknown} ${noun} have one on record; the rest are unknown, not zero.`
       )
     }
@@ -1069,7 +1302,7 @@ export const App = Html.component({
           : RankingSkeleton()
       )
 
-    const showingResults = model.searching || model.search !== null || model.suggest !== null
+    const showingResults = model.searching || model.search !== null || model.suggest !== null || (model.local !== null && model.query.trim() !== "")
     const hint = CHIPS[model.hint % CHIPS.length]!
 
     const Chips = () =>
@@ -1083,7 +1316,16 @@ export const App = Html.component({
             .on("click", AppMessage.PickedIntent({ intent: intent.id }))
             .children(h.span.children(h.i.class("ico").attr("aria-hidden", "true").attr("style", iconMask(intent.id)), INTENT_TITLE[intent.id]))
         ),
-        (model.me ? [{ label: "near me", query: "near me" }, ...CHIPS] : CHIPS).map((chip) =>
+        model.query === "" && model.recent.map((query) =>
+          h.button
+            .key(`recent:${query}`)
+            .class("chip recent")
+            .attr("type", "button")
+            .attr("aria-label", `Search again: ${query}`)
+            .on("click", AppMessage.PickedChip({ query }))
+            .children(h.span.children(h.i.class("ico").attr("aria-hidden", "true").attr("style", iconMask("recent")), query))
+        ),
+        (model.me ? [{ label: "near me", query: "near me" }, ...CHIPS] : CHIPS).filter((chip) => !(model.query === "" && model.recent.includes(chip.query))).map((chip) =>
           h.button
             .key(chip.label)
             .class(`chip ${model.query === chip.query ? "on" : ""}`)
@@ -1106,6 +1348,15 @@ export const App = Html.component({
       : huntCategory
       ? HuntPanel(huntCategory)
       : h.div.class("flex flex-col gap-5").children(HuntShelf(), LayerList())
+
+    // Read out by screen readers as results arrive.
+    const localCount = model.local && model.local.query === model.query ? model.local.places.length + model.local.things.length + model.local.categories.length : 0
+    const statusLine = model.place ? `${model.place.hit.place.name} open`
+      : model.entity ? `${model.entity.entity.name} open`
+      : model.search ? `${model.search.total} places found`
+      : localCount > 0 ? `${localCount} matches`
+      : model.intentPage && model.intent ? `${INTENT_TITLE[model.intent]}: ${model.intentPage.items.length} ranked`
+      : ""
 
     const flamingoSet = categoryById.get(FLAMINGOS.category)
     const flamingosFound = foundIn(model.found, FLAMINGOS.category)
@@ -1172,7 +1423,7 @@ export const App = Html.component({
             h.header.class("px-3 pb-3 sm:pt-3").children(
               h.div.class("mb-3 hidden items-center justify-between px-1 sm:flex").children(
                 h.button.class("wordmark").attr("aria-label", "Leonida Atlas home").on("click", AppMessage.OpenedLanding()).children(h.span.class("mark"), "Leonida Atlas"),
-                h.nav.class("flex gap-3 text-xs text-slate-500").children(
+                h.nav.class("flex gap-3 text-xs text-slate-400").children(
                   h.a.class("hover:text-white").attr("href", "/api/docs").children("API"),
                   h.a.class("hover:text-white").attr("href", "/llms.txt").children("MCP"),
                   h.a.class("hover:text-white").attr("href", "/about").children("About")
@@ -1190,7 +1441,7 @@ export const App = Html.component({
                     .value(model.query)
                     .on("input", ({ value }) => AppMessage.TypedQuery({ query: value })),
                   model.query === ""
-                    ? h.kbd.class("pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 rounded border border-white/15 px-1.5 text-[11px] text-slate-500 sm:block").children("/")
+                    ? h.kbd.class("pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 rounded border border-white/15 px-1.5 text-[11px] text-slate-400 sm:block").children("/")
                     : h.button.class("clear").attr("type", "button").attr("aria-label", "Clear").on("click", AppMessage.ClearedQuery())
                 ),
                 h.button
@@ -1205,10 +1456,11 @@ export const App = Html.component({
               model.error && h.p.class("mt-2 px-1 text-xs text-rose-300").attr("role", "alert").children(model.error)
             )
           ),
-          h.div.class("sheet-body").attr("data-sheet-scroll", "").children(
+          h.div.class(`sheet-body ${model.place || model.entity ? "has-dock" : ""}`).attr("data-sheet-scroll", "").children(
+            h.p.class("sr-only").attr("role", "status").attr("aria-live", "polite").children(statusLine),
             model.route && !(model.hunt && model.huntTarget && !model.place) && RoutePanel(model.route),
             body,
-            h.footer.class("mt-auto px-4 pt-6 text-[11px] leading-relaxed text-slate-500").children(
+            h.footer.class("mt-auto px-4 pt-6 text-[11px] leading-relaxed text-slate-400").children(
               h.p.class("hidden sm:block").children(
                 h.kbd.class("rounded border border-white/10 px-1").children("/"), " search  ",
                 h.kbd.class("rounded border border-white/10 px-1").children("esc"), " back"
@@ -1216,7 +1468,9 @@ export const App = Html.component({
               h.p.children("Data: GTAVIMap · gtadb.org (CC BY 4.0) · DurtyFree · gta6help. Fan project, not affiliated with Rockstar Games.")
             )
           )
-        )
+        ),
+      Dock(),
+      model.toast && h.div.class("toast rise").attr("role", "status").children(model.toast)
     )
   },
   subscriptions: ($) => [
@@ -1252,7 +1506,7 @@ class SyncUrl extends Command.Service<SyncUrl>()("atlas/SyncUrl", { args: { plac
       const url = new URL(location.href)
       if (place) url.searchParams.set("place", place)
       else url.searchParams.delete("place")
-      for (const key of DEEP_PARAMS) if (key !== "place") url.searchParams.delete(key)
+      for (const key of [...DEEP_PARAMS, "chapter"]) if (key !== "place") url.searchParams.delete(key)
       if (url.href !== location.href) history.replaceState(history.state, "", url)
     })))
 }
@@ -1284,4 +1538,104 @@ class StoreChapter extends Command.Service<StoreChapter>()("atlas/StoreChapter",
     })))
 }
 
-export const AppLayers = Layer.mergeAll(Remember.layer, FocusSearch.layer, SyncUrl.layer, SyncHistory.layer, StoreChapter.layer)
+/** Remembers recent searches. */
+class StoreRecent extends Command.Service<StoreRecent>()("atlas/StoreRecent", { args: { recent: Schema.Array(Schema.String) } }) {
+  static readonly layer = this.toLayer(Effect.succeed(({ recent }) =>
+    Effect.sync(() => {
+      try {
+        localStorage.setItem(RECENT_KEY, JSON.stringify(recent))
+      } catch {
+        // Storage can be full or disabled; recent searches last for this visit.
+      }
+    })))
+}
+
+/** The instant search: the local index (Find.ts) against what is typed, on every keystroke. */
+class LocalFind extends Command.Service<LocalFind>()("atlas/LocalFind", { args: { query: Schema.String }, success: AppMessage, mode: "switch" }) {
+  static readonly layer = this.toLayer(Effect.succeed(({ query }) =>
+    Effect.tryPromise(() => findIndex()).pipe(
+      Effect.map((index) => AppMessage.ReceivedLocal({ result: findLocal(index, query) })),
+      Effect.orElseSucceed(() => AppMessage.Ignored())
+    )))
+}
+
+/**
+ * An intent's answer from its precomputed bundle (IntentData.ts), which the
+ * landing prefetched: a ranking with its leaders, a chapter's plan, or the
+ * flamingo hunt. Anything missing or malformed reports a miss, and the app
+ * asks the API instead.
+ */
+class LoadIntent extends Command.Service<LoadIntent>()("atlas/LoadIntent", {
+  args: { intent: Schema.String, chapter: Schema.Finite, from: Schema.NullOr(Schema.Struct({ x: Schema.Finite, y: Schema.Finite })) },
+  success: AppMessage
+}) {
+  static readonly layer = this.toLayer(Effect.succeed(({ intent, chapter, from }) => {
+    const missed = AppMessage.MissedIntentBundle({ intent, chapter })
+    return Effect.gen(function*() {
+      const url = intentUrl(intent as IntentId)
+      if (!url) return missed
+      const raw = yield* Effect.tryPromise(() => fetchJson(url))
+      if (intent === "cars" || intent === "scores") {
+        const bundle = yield* Schema.decodeUnknownEffect(RankingBundle)(raw)
+        return AppMessage.ReceivedIntentBundle({ intent, page: bundle.page, previews: bundle.previews })
+      }
+      if (intent === "plan") {
+        const bundle = yield* Schema.decodeUnknownEffect(PlanBundle)(raw)
+        const plan = bundle.chapters.find((c) => c.chapter === chapter)?.plan
+        return plan ? AppMessage.ReceivedPlan({ chapter, plan }) : missed
+      }
+      if (intent === "flamingos") {
+        const bundle = yield* Schema.decodeUnknownEffect(HuntBundle)(raw)
+        return AppMessage.ReceivedHunt({ category: bundle.category, hits: from ? measuredFrom(bundle.hits, from) : bundle.hits, go: false })
+      }
+      return missed
+    }).pipe(Effect.orElseSucceed(() => missed))
+  }))
+}
+
+/** The native share sheet where there is one; otherwise the link goes to the clipboard. */
+class Share extends Command.Service<Share>()("atlas/Share", { args: { title: Schema.String, url: Schema.String }, success: AppMessage }) {
+  static readonly layer = this.toLayer(Effect.succeed(({ title, url }) =>
+    Effect.promise(async () => {
+      if (typeof navigator.share === "function") {
+        try {
+          await navigator.share({ title: `${title}, Leonida Atlas`, url })
+          buzz(HAPTIC.success)
+          return AppMessage.Shared({ how: "shared" })
+        } catch (error) {
+          if ((error as { readonly name?: string } | null)?.name === "AbortError") return AppMessage.Shared({ how: "cancelled" })
+        }
+      }
+      try {
+        await navigator.clipboard.writeText(url)
+        buzz(HAPTIC.success)
+        return AppMessage.Shared({ how: "copied" })
+      } catch {
+        return AppMessage.Shared({ how: "failed" })
+      }
+    })))
+}
+
+/** Clears a confirmation after a moment; a newer one restarts the wait. */
+class DismissToast extends Command.Service<DismissToast>()("atlas/DismissToast", { args: {}, success: AppMessage, mode: "switch" }) {
+  static readonly layer = this.toLayer(Effect.succeed(() => Effect.sleep(Duration.millis(2400)).pipe(Effect.as(AppMessage.DismissedToast()))))
+}
+
+/** A short vibration where the device has one (haptics.ts). */
+class Haptic extends Command.Service<Haptic>()("atlas/Haptic", { args: { kind: Schema.Literals(["tick", "press", "success"]) } }) {
+  static readonly layer = this.toLayer(Effect.succeed(({ kind }) => Effect.sync(() => buzz(HAPTIC[kind]))))
+}
+
+export const AppLayers = Layer.mergeAll(
+  Remember.layer,
+  FocusSearch.layer,
+  SyncUrl.layer,
+  SyncHistory.layer,
+  StoreChapter.layer,
+  StoreRecent.layer,
+  LocalFind.layer,
+  LoadIntent.layer,
+  Share.layer,
+  DismissToast.layer,
+  Haptic.layer
+)
