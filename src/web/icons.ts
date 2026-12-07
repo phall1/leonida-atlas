@@ -67,22 +67,23 @@ export const GLYPHS: Record<string, Glyph> = {
 
 export const glyphFor = (category: string, layer: string): Glyph => GLYPHS[`c:${category}`] ?? GLYPHS[`l:${layer}`] ?? PIN
 
-/** Stroke width in glyph units: 1.6 in the panel (16–20 px), heavier on the map, where glyphs sit smaller. */
-const PANEL_STROKE = 1.6
-const MAP_STROKE = 2.1
-
-const svg = (glyph: Glyph) =>
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="${PANEL_STROKE}" stroke-linecap="round" stroke-linejoin="round"><path d="${glyph.path}"/></svg>`
+/**
+ * Stroke widths in glyph units are the theme's (`glyph.panelStroke`, about
+ * 1.6 in the panel at 16-20 px; `glyph.mapStroke`, heavier on the map, where
+ * glyphs sit smaller). The mask's own colour is irrelevant: it is only alpha.
+ */
+const svg = (glyph: Glyph, stroke: number) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round"><path d="${glyph.path}"/></svg>`
 
 /** The glyph as a CSS mask for a `.glyph` element, which paints it in `currentColor`. */
-export const glyphMask = (glyph: Glyph) => `--glyph:url("data:image/svg+xml,${encodeURIComponent(svg(glyph))}")`
+export const glyphMask = (glyph: Glyph, stroke: number) => `--glyph:url("data:image/svg+xml,${encodeURIComponent(svg(glyph, stroke))}")`
 
 /**
  * Every category's glyph as a white stroke mask in one square atlas, for the
  * WebGL blips: each cell spans the blip's disc (radius 10.6 around 12 in the
  * 24-unit blip), and `index` maps a category (by position in `categories`) to its cell.
  */
-export const glyphAtlas = (categories: ReadonlyArray<{ readonly id: string; readonly layer: string }>, cell = 64) => {
+export const glyphAtlas = (categories: ReadonlyArray<{ readonly id: string; readonly layer: string }>, stroke: number, cell = 64) => {
   const cells = new Map<Glyph, number>()
   const index = new Uint8Array(categories.length)
   categories.forEach((c, i) => {
@@ -95,10 +96,11 @@ export const glyphAtlas = (categories: ReadonlyArray<{ readonly id: string; read
   atlas.width = cols * cell
   atlas.height = cols * cell
   const ctx = atlas.getContext("2d")!
-  ctx.strokeStyle = "#ffffff"
+  // A mask: white is coverage; the shader colours it with the layer's tone.
+  ctx.strokeStyle = "white"
   ctx.lineCap = "round"
   ctx.lineJoin = "round"
-  ctx.lineWidth = MAP_STROKE
+  ctx.lineWidth = stroke
   for (const [glyph, i] of cells) {
     ctx.save()
     ctx.translate((i % cols) * cell, Math.floor(i / cols) * cell)

@@ -4,8 +4,12 @@
  * its halo) and then only blitted, so a frame costs a few hundred drawImage
  * calls at most. Labels are placed in priority order and skipped when they
  * would overlap one already placed; a label fades in when it finds room and
- * fades out when it loses it, so nothing pops.
+ * fades out when it loses it, so nothing pops. Colours and faces come from
+ * the theme's map style; `setStyle` switches them and redraws every label.
  */
+import { withAlpha } from "../../theme/color.ts"
+import type { Style } from "./gl.ts"
+
 export type Label = {
   readonly text: string
   readonly x: number
@@ -20,17 +24,24 @@ export type Label = {
 
 export type LabelStyle = "city" | "area" | "minor" | "place" | "result"
 
-/** The app's faces (DESIGN.md), when the page has them; the system's otherwise (an embed without the fonts). */
-const FONT = `"Atlas Text", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`
-const DISPLAY = `"Atlas Display", "Arial Narrow", ${FONT}`
+type TextStyle = { font: string; color: string; halo: string; haloWidth: number; upper: boolean; spacing: number; maxWidth: number }
 
-/** Map type in sentence case, the way a good road atlas sets it: weight and size carry the hierarchy, not tracking. */
-const STYLES: Record<LabelStyle, { font: string; color: string; halo: string; haloWidth: number; upper: boolean; spacing: number; maxWidth: number }> = {
-  city: { font: `800 19px ${DISPLAY}`, color: "#f1eadc", halo: "rgba(8,13,12,0.85)", haloWidth: 3.5, upper: false, spacing: 0.3, maxWidth: 220 },
-  area: { font: `600 12.5px ${FONT}`, color: "#d9d3c5", halo: "rgba(8,13,12,0.8)", haloWidth: 3, upper: false, spacing: 0.1, maxWidth: 150 },
-  minor: { font: `500 11px ${FONT}`, color: "#9ea89f", halo: "rgba(8,13,12,0.74)", haloWidth: 2.6, upper: false, spacing: 0.1, maxWidth: 130 },
-  place: { font: `600 11.5px ${FONT}`, color: "#ece5d7", halo: "rgba(8,13,12,0.9)", haloWidth: 3, upper: false, spacing: 0, maxWidth: 150 },
-  result: { font: `700 12.5px ${FONT}`, color: "#f1eadc", halo: "rgba(8,13,12,0.95)", haloWidth: 3.5, upper: false, spacing: 0, maxWidth: 170 }
+/**
+ * Map type in sentence case, the way a good road atlas sets it: weight and
+ * size carry the hierarchy, not tracking. The faces are the theme's (the
+ * app's, when the page has them; the system's otherwise, as in an embed
+ * without the fonts), and so are the colours and halos.
+ */
+const textStyles = (style: Style): Record<LabelStyle, TextStyle> => {
+  const { text, display } = style.fonts
+  const l = style.labels
+  return {
+    city: { font: `800 19px ${display}`, ...l.city, haloWidth: 3.5, upper: false, spacing: 0.3, maxWidth: 220 },
+    area: { font: `600 12.5px ${text}`, ...l.area, haloWidth: 3, upper: false, spacing: 0.1, maxWidth: 150 },
+    minor: { font: `500 11px ${text}`, ...l.minor, haloWidth: 2.6, upper: false, spacing: 0.1, maxWidth: 130 },
+    place: { font: `600 11.5px ${text}`, ...l.place, haloWidth: 3, upper: false, spacing: 0, maxWidth: 150 },
+    result: { font: `700 12.5px ${text}`, ...l.result, haloWidth: 3.5, upper: false, spacing: 0, maxWidth: 170 }
+  }
 }
 
 /** Labels keep this far from the screen's edges; a name that would be cut off is not drawn. */
@@ -69,8 +80,10 @@ export class Overlay {
   private shelfX = 0
   private shelfY = 0
   private shelfH = 0
+  private styles: Record<LabelStyle, TextStyle>
 
-  constructor(parent: HTMLElement, private readonly redraw: () => void = () => {}) {
+  constructor(parent: HTMLElement, private style: Style, private readonly redraw: () => void = () => {}) {
+    this.styles = textStyles(style)
     this.canvas = document.createElement("canvas")
     this.canvas.className = "atlas-overlay"
     parent.appendChild(this.canvas)
@@ -97,6 +110,14 @@ export class Overlay {
     this.redraw()
   }
 
+  /** A new theme: every label is rasterised again in its colours. */
+  setStyle(style: Style) {
+    this.style = style
+    this.styles = textStyles(style)
+    this.flush()
+    this.redraw()
+  }
+
   destroy() {
     document.fonts?.removeEventListener("loadingdone", this.fontsLoaded)
   }
@@ -119,7 +140,7 @@ export class Overlay {
     const key = `${style}|${text}`
     const hit = this.sprites.get(key)
     if (hit) return hit
-    const s = STYLES[style]
+    const s = this.styles[style]
     const shown = s.upper ? text.toUpperCase() : text
     const measure = this.ctx
     measure.font = s.font
@@ -233,7 +254,7 @@ export class Overlay {
     // that then doesn't fit would cost more than drawing it.
     const cached = this.sprites.get(`${l.style}|${l.text}`)
     const key = l.id ?? `${l.style}|${l.text}`
-    const st = STYLES[l.style]
+    const st = this.styles[l.style]
     const size = Number.parseFloat(st.font.split(" ")[1]!)
     const w = cached?.w ?? Math.min(st.maxWidth, l.text.length * size * (st.upper ? 0.72 : 0.56) + st.spacing * l.text.length) + st.haloWidth * 2
     const h = cached?.h ?? size * 1.2 * (l.text.length * size * 0.56 > st.maxWidth ? 2 : 1) + st.haloWidth * 2
@@ -277,14 +298,14 @@ export class Overlay {
     const r = (selected ? 8 : 6.5) * scale
     ctx.beginPath()
     ctx.arc(x, y + 1.5, r + 1.5, 0, Math.PI * 2)
-    ctx.fillStyle = "rgba(4,8,16,0.45)"
+    ctx.fillStyle = withAlpha(this.style.places.shadow, 0.45)
     ctx.fill()
     ctx.beginPath()
     ctx.arc(x, y, r, 0, Math.PI * 2)
     ctx.fillStyle = color
     ctx.fill()
     ctx.lineWidth = 2
-    ctx.strokeStyle = "#0b1311"
+    ctx.strokeStyle = this.style.places.rim
     ctx.stroke()
     ctx.globalAlpha = 1
     if (alpha > 0.5) this.reserve(x, y, r + 2)
@@ -298,19 +319,19 @@ export class Overlay {
     ctx.globalAlpha = alpha
     ctx.beginPath()
     ctx.arc(x, y + 1.5, r + 1.5, 0, Math.PI * 2)
-    ctx.fillStyle = "rgba(4,8,16,0.5)"
+    ctx.fillStyle = withAlpha(this.style.places.shadow, 0.5)
     ctx.fill()
     ctx.beginPath()
     ctx.arc(x, y, r, 0, Math.PI * 2)
     ctx.fillStyle = color
     ctx.fill()
     ctx.lineWidth = 2
-    ctx.strokeStyle = "#0b1311"
+    ctx.strokeStyle = this.style.places.rim
     ctx.stroke()
-    ctx.font = `700 ${count > 99 ? 10.5 : 12}px ${FONT}`
+    ctx.font = `700 ${count > 99 ? 10.5 : 12}px ${this.style.fonts.text}`
     ctx.textAlign = "center"
     ctx.textBaseline = "middle"
-    ctx.fillStyle = "#1a1204"
+    ctx.fillStyle = this.style.onSignal
     ctx.fillText(String(count), x, y + 0.5)
     ctx.globalAlpha = 1
     this.reserve(x, y, r + 2)
@@ -326,30 +347,30 @@ export class Overlay {
       ctx.beginPath()
       ctx.arc(x, y, 16 + 22 * e, 0, Math.PI * 2)
       ctx.lineWidth = 2.5 * (1 - k) + 0.5
-      ctx.strokeStyle = `rgba(241,234,220,${0.55 * (1 - k)})`
+      ctx.strokeStyle = withAlpha(this.style.places.selection, 0.55 * (1 - k))
       ctx.stroke()
       this.animating = true
     }
     // The ring settles in with a small overshoot.
     const s = age < 260 ? 0.6 + 0.4 * Math.sin((age / 260) * Math.PI * 0.62) / Math.sin(Math.PI * 0.62) : 1
     if (age < 260) this.animating = true
-    this.ring(x, y, 16 * s, "#f1eadc")
+    this.ring(x, y, 16 * s, this.style.places.selection)
   }
 
-  /** The player ("you"): a sodium dot with a paper rim and a breathing halo. */
+  /** The player ("you"): a dot in the signal colour with a rim and a breathing halo. */
   me(x: number, y: number, t: number) {
     const ctx = this.ctx
     const k = (t % 2000) / 2000
     ctx.beginPath()
     ctx.arc(x, y, 8 + 22 * k, 0, Math.PI * 2)
-    ctx.fillStyle = `rgba(255,174,26,${0.3 * (1 - k)})`
+    ctx.fillStyle = withAlpha(this.style.signal, 0.3 * (1 - k))
     ctx.fill()
     ctx.beginPath()
     ctx.arc(x, y, 7.5, 0, Math.PI * 2)
-    ctx.fillStyle = "#ffae1a"
+    ctx.fillStyle = this.style.signal
     ctx.fill()
     ctx.lineWidth = 2.5
-    ctx.strokeStyle = "#f1eadc"
+    ctx.strokeStyle = this.style.places.selection
     ctx.stroke()
     this.reserve(x, y, 10)
   }

@@ -1,39 +1,37 @@
 import type { Layer } from "../../src/domain/Atlas.ts"
+import { defaultTheme } from "../../src/theme/load.ts"
 
 /**
- * The category palette (DESIGN.md, "Category colour"): seven muted tones of
- * about the same lightness, tuned to the night base. Related layers share a
- * tone; the glyph tells them apart.
+ * Category colour (DESIGN.md): each layer declares a semantic tone, not a
+ * colour. Related layers share a tone; the glyph tells them apart. The theme
+ * (src/theme/themes) maps tones to colours, so a theme recolours every layer
+ * without a data rebuild. `color` is the tone in the default theme, upper-case
+ * hex, kept for API clients that predate `tone`.
  */
-const BRASS = "#C4AB7C" // collect and compete
-const CLAY = "#D39C87" // scores and crime
-const SEA = "#82B4AF" // shops, food, amenities
-const SLATE = "#96A9C4" // vehicles and transit
-const SAGE = "#93B394" // outdoors and sport
-const DUSK = "#BF9DB6" // encounters and mysteries
-const BONE = "#BDB6A8" // landmarks
+const tones = defaultTheme().tones
+const toned = (layer: Omit<Layer, "color">): Layer => ({ ...layer, color: tones[layer.tone].toUpperCase() })
 
 /**
  * Layers people toggle. Icons are Lucide names (ISC licence) so no game art is
- * shipped; colours are this atlas's own palette.
+ * shipped; tones are this atlas's own palette.
  */
 export const layers: ReadonlyArray<Layer> = [
-  { id: "collectibles", name: "Collectibles", description: "Cards, treasures, flamingos, magazines, scans and every other set to complete.", color: BRASS, icon: "gem", dense: false, order: 1 },
-  { id: "stunts", name: "Stunts", description: "Stunt jumps, knife flights, under-the-bridge runs and base jumps.", color: BRASS, icon: "rocket", dense: false, order: 2 },
-  { id: "robberies", name: "Robberies & scores", description: "Stores, banks, jewellers, safes and towable ATMs you can rob, with security and payout notes where known.", color: CLAY, icon: "banknote", dense: false, order: 3 },
-  { id: "crime", name: "Criminal operations", description: "Gang operations, criminal compounds, labs and story crime sites.", color: CLAY, icon: "skull", dense: false, order: 4 },
-  { id: "shops", name: "Shops & services", description: "Gun stores, clothing, salons, tattoo parlours, electronics and other stores.", color: SEA, icon: "shopping-bag", dense: false, order: 5 },
-  { id: "food", name: "Food & drink", description: "Cafes, bars, kiosks, food trucks and juice bars.", color: SEA, icon: "utensils", dense: false, order: 6 },
-  { id: "vehicle-services", name: "Vehicle services", description: "Gas stations, mod shops, Pay 'n' Spray, car washes, chargers, garages and rentals.", color: SLATE, icon: "wrench", dense: false, order: 7 },
-  { id: "vehicles", name: "Vehicle spawns", description: "Where specific cars, bikes, boats and aircraft spawn, from the game files.", color: SLATE, icon: "car", dense: true, order: 8 },
-  { id: "transit", name: "Transit", description: "Train stations, ferry terminals and bus stops.", color: SLATE, icon: "train-front", dense: false, order: 9 },
-  { id: "activities", name: "Activities & sports", description: "Fishing, shooting ranges, golf, pool, basketball, arcades and gyms.", color: SAGE, icon: "trophy", dense: false, order: 10 },
-  { id: "racing", name: "Racing", description: "Racing challenges, venues, drone courses and street races.", color: BRASS, icon: "flag", dense: false, order: 11 },
-  { id: "encounters", name: "Random encounters", description: "Where random events can trigger: robberies, crashes, police stops and stranger moments.", color: DUSK, icon: "siren", dense: false, order: 12 },
-  { id: "mysteries", name: "Mysteries & easter eggs", description: "UFOs, ghost ships, the Skunk Ape and other secrets.", color: DUSK, icon: "eye", dense: false, order: 13 },
-  { id: "amenities", name: "Amenities", description: "ATMs, clubs, keypad doors (with codes) and other useful spots.", color: SEA, icon: "map-pin", dense: false, order: 14 },
-  { id: "landmarks", name: "Landmarks", description: "Named buildings and places mapped by the community, with their real Florida counterparts.", color: BONE, icon: "landmark", dense: true, order: 15 },
-  { id: "wildlife", name: "Wildlife", description: "Where each animal species spawns: hunting, fishing and photography.", color: SAGE, icon: "paw-print", dense: true, order: 16 }
+  toned({ id: "collectibles", name: "Collectibles", description: "Cards, treasures, flamingos, magazines, scans and every other set to complete.", tone: "brass", icon: "gem", dense: false, order: 1 }),
+  toned({ id: "stunts", name: "Stunts", description: "Stunt jumps, knife flights, under-the-bridge runs and base jumps.", tone: "brass", icon: "rocket", dense: false, order: 2 }),
+  toned({ id: "robberies", name: "Robberies & scores", description: "Stores, banks, jewellers, safes and towable ATMs you can rob, with security and payout notes where known.", tone: "clay", icon: "banknote", dense: false, order: 3 }),
+  toned({ id: "crime", name: "Criminal operations", description: "Gang operations, criminal compounds, labs and story crime sites.", tone: "clay", icon: "skull", dense: false, order: 4 }),
+  toned({ id: "shops", name: "Shops & services", description: "Gun stores, clothing, salons, tattoo parlours, electronics and other stores.", tone: "sea", icon: "shopping-bag", dense: false, order: 5 }),
+  toned({ id: "food", name: "Food & drink", description: "Cafes, bars, kiosks, food trucks and juice bars.", tone: "sea", icon: "utensils", dense: false, order: 6 }),
+  toned({ id: "vehicle-services", name: "Vehicle services", description: "Gas stations, mod shops, Pay 'n' Spray, car washes, chargers, garages and rentals.", tone: "slate", icon: "wrench", dense: false, order: 7 }),
+  toned({ id: "vehicles", name: "Vehicle spawns", description: "Where specific cars, bikes, boats and aircraft spawn, from the game files.", tone: "slate", icon: "car", dense: true, order: 8 }),
+  toned({ id: "transit", name: "Transit", description: "Train stations, ferry terminals and bus stops.", tone: "slate", icon: "train-front", dense: false, order: 9 }),
+  toned({ id: "activities", name: "Activities & sports", description: "Fishing, shooting ranges, golf, pool, basketball, arcades and gyms.", tone: "sage", icon: "trophy", dense: false, order: 10 }),
+  toned({ id: "racing", name: "Racing", description: "Racing challenges, venues, drone courses and street races.", tone: "brass", icon: "flag", dense: false, order: 11 }),
+  toned({ id: "encounters", name: "Random encounters", description: "Where random events can trigger: robberies, crashes, police stops and stranger moments.", tone: "dusk", icon: "siren", dense: false, order: 12 }),
+  toned({ id: "mysteries", name: "Mysteries & easter eggs", description: "UFOs, ghost ships, the Skunk Ape and other secrets.", tone: "dusk", icon: "eye", dense: false, order: 13 }),
+  toned({ id: "amenities", name: "Amenities", description: "ATMs, clubs, keypad doors (with codes) and other useful spots.", tone: "sea", icon: "map-pin", dense: false, order: 14 }),
+  toned({ id: "landmarks", name: "Landmarks", description: "Named buildings and places mapped by the community, with their real Florida counterparts.", tone: "bone", icon: "landmark", dense: true, order: 15 }),
+  toned({ id: "wildlife", name: "Wildlife", description: "Where each animal species spawns: hunting, fishing and photography.", tone: "sage", icon: "paw-print", dense: true, order: 16 })
 ]
 
 /** GTAVIMap marker groups → our layer. Vehicle model groups go to "vehicles". */

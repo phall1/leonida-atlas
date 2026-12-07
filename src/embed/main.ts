@@ -6,8 +6,9 @@
  */
 import { type Hit, MapEngine, type Padding } from "../web/engine/index.ts"
 import { glyphAtlas } from "../web/icons.ts"
-import { MAP_STYLE } from "../web/mapStyle.ts"
+import { mapStyle } from "../web/mapStyle.ts"
 import { MAP_BOUNDS, SHELL_BOUNDS } from "../web/shell.ts"
+import { applyTheme, currentThemeId, onThemeChange, themeById } from "../web/theme.ts"
 import world from "../web/world.json"
 import { type Command, decodeCommand, type Event, type Insets, placeRef, PROTOCOL_VERSION } from "./protocol.ts"
 
@@ -44,10 +45,11 @@ const engine: MapEngine = new MapEngine(node, {
   lo: `/world/${world.lo.file}`,
   hi: `/world/${world.hi.file}`,
   ids: `/world/${world.ids.file}`,
-  style: MAP_STYLE,
+  // The theme the page booted in (`?theme=`, set by the app); `setTheme` switches it.
+  style: mapStyle(themeById(currentThemeId())),
   bounds: MAP_BOUNDS,
   padding,
-  glyphs: (categories) => glyphAtlas(categories),
+  glyphs: (categories, stroke) => glyphAtlas(categories, stroke),
   onFirstFrame: () => post({ type: "firstFrame" }),
   onMoveStart: (byUser) => {
     post({ type: "moveStart", byUser })
@@ -69,6 +71,7 @@ const engine: MapEngine = new MapEngine(node, {
 })
 ;(globalThis as { __atlasMap?: MapEngine }).__atlasMap = engine
 engine.jumpToBounds(SHELL_BOUNDS, padding())
+onThemeChange((theme) => engine.setStyle(mapStyle(theme)))
 
 /** Loads the place-id table (the engine loads it lazily) so a selection can be ringed. */
 const withIds = (fn: () => void) => {
@@ -131,6 +134,10 @@ const apply = (command: Command) => {
       return
     case "setInsets":
       insets = command.insets
+      return
+    case "setTheme":
+      // The app owns the choice; the page only follows it (nothing kept in the web view's storage).
+      applyTheme(command.theme, false)
       return
   }
 }

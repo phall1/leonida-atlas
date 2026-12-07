@@ -2,7 +2,7 @@ import { Duration, Effect, Layer, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Mount, UiSchema } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"
-import type { Category, Layer as AtlasLayer } from "../domain/Atlas.ts"
+import type { Category, Layer as AtlasLayer, Tone } from "../domain/Atlas.ts"
 import { EntityDetail, EntityPage, type Verification } from "../domain/Knowledge.ts"
 import { PlannerResult } from "../domain/Planner.ts"
 import { PlaceDetail, PlaceHit, Route, SearchResult, SuggestResult } from "../domain/Queries.ts"
@@ -18,6 +18,7 @@ import { fetchJson, findIndex, intentUrl } from "./Prefetch.ts"
 import { AttachSheet, Snap } from "./Sheet.ts"
 import { DEEP_PARAMS, FLAMINGOS, iconMask, INTENTS, type IntentId, SEARCH_PLACEHOLDER } from "./shell.ts"
 import { AttachEdgeSwipe, AttachSwipe } from "./Swipe.ts"
+import { applyTheme, currentThemeId, pageThemes, themeById } from "./theme.ts"
 
 
 const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
@@ -61,10 +62,20 @@ const ListIntent = Schema.Literals(["cars", "scores", "plan"])
 type ListIntent = typeof ListIntent.Type
 const INTENT_IDS: ReadonlyArray<string> = ["cars", "scores", "flamingos", "plan", "map"]
 const asIntent = (value: string | null): IntentId | "map" | null => (value && INTENT_IDS.includes(value) ? (value as IntentId | "map") : null)
-const intentColor = (id: string) => INTENTS.find((i) => i.id === id)?.color ?? SALT
-/** The signal (DESIGN.md): what the player asked for, on the map. */
-const SODIUM = "#ffae1a"
-const SALT = "#9ea89f"
+/**
+ * Colours in the view are theme tokens (CSS custom properties, src/theme), so
+ * a theme change recolours everything without a render: a tone is
+ * `--tone-<tone>`, the signal `--signal`, secondary text `--muted`.
+ */
+const toneColor = (tone: Tone) => `var(--tone-${tone})`
+const MUTED = "var(--muted)"
+const SIGNAL = "var(--signal)"
+const intentColor = (id: string) => {
+  const tone = INTENTS.find((i) => i.id === id)?.tone
+  return tone ? toneColor(tone) : MUTED
+}
+/** A layer's tone in the theme. */
+const layerColor = (layer: AtlasLayer | undefined) => (layer ? toneColor(layer.tone) : MUTED)
 
 /** What the instant search found (Find.ts), as the model keeps it. */
 const Found = Schema.Struct({
@@ -139,7 +150,8 @@ const AppMessage = UiSchema.TaggedEnum({
   Shared: { how: Schema.Literals(["shared", "copied", "cancelled", "failed"]) },
   DismissedToast: {},
   SwipedCard: {},
-  SwipedBack: {}
+  SwipedBack: {},
+  PickedTheme: { theme: Schema.String }
 })
 type AppMessage = typeof AppMessage.Type
 
@@ -229,11 +241,6 @@ const canGoBack = (m: AppModel) =>
 
 const nextSnap = (snap: Snap): Snap => (snap === "peek" ? "half" : snap === "half" ? "peek" : "half")
 
-/** A small white glyph as a CSS background, for HUD buttons. */
-const glyphUrl = (path: string) =>
-  `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#e2e8f0" fill-rule="evenodd" d="${path}"/></svg>`)}")`
-const PIN_ICON = glyphUrl("M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7zm0 4.4a2.6 2.6 0 1 1 0 5.2 2.6 2.6 0 0 1 0-5.2z")
-
 const AppModel = Schema.Struct({
     query: Schema.String,
     searching: Schema.Boolean,
@@ -277,7 +284,9 @@ const AppModel = Schema.Struct({
     /** The route to the open place, fetched ahead so its button shows the time. */
     routePreview: Schema.NullOr(Schema.Struct({ x: Schema.Finite, y: Schema.Finite, route: Route })),
     /** A short confirmation ("Link copied"). */
-    toast: Schema.NullOr(Schema.String)
+    toast: Schema.NullOr(Schema.String),
+    /** The theme on (src/theme): the page's `data-theme`, set before the first paint. */
+    theme: Schema.String
   })
 type AppModel = typeof AppModel.Type
 
@@ -460,7 +469,8 @@ export const App = Html.component({
       local: null,
       recent: readStored<Array<string>>(RECENT_KEY, []).filter((r) => typeof r === "string").slice(0, RECENT_MAX),
       routePreview: null,
-      toast: null
+      toast: null,
+      theme: currentThemeId()
     })
     const link = linkFromUrl()
     const sync = SyncUrl.make({ place: link.place }).pipe(Command.asNoop)
@@ -614,6 +624,7 @@ export const App = Html.component({
         : how === "failed" ? $.evolve({ toast: "Couldn't share from this browser. Copy the address instead." }).run(DismissToast.make({}))
         : $,
       DismissedToast: ($) => $.evolve({ toast: null }),
+      PickedTheme: ($, { theme }) => $.evolve({ theme }).run(ApplyTheme.make({ theme }).pipe(Command.asNoop)),
       SnappedSheet: ($, { snap }) => $.evolve({ sheet: snap }),
       ToggledSheet: ($) => $.evolve({ sheet: nextSnap }),
       ToggledLayer: ($, { id }) => $.evolve({ hidden: (h) => (h.includes(id) ? h.filter((x) => x !== id) : [...h, id]) }),
@@ -677,13 +688,15 @@ export const App = Html.component({
     const layerById = new Map(layers.map((l) => [l.id, l]))
     const categoryById = new Map((catalog?.categories ?? []).map((c) => [c.id, c]))
     const isVisible = (layer: AtlasLayer) => !model.hidden.includes(layer.id)
-    const colorOf = (hit: PlaceHit) => layerById.get(hit.layer)?.color ?? SALT
+    const colorOf = (hit: PlaceHit) => layerColor(layerById.get(hit.layer))
+    /** The theme's glyph stroke in the panel. */
+    const stroke = themeById(model.theme).glyph.panelStroke
     /** A category's line glyph (src/web/icons.ts): in the text colour, or in `color` where colour means something. */
     const glyph = (category: string, layer: string, extra = "", color?: string) =>
       h.span
         .class(`glyph ${extra}`)
         .attr("aria-hidden", "true")
-        .attr("style", `${glyphMask(glyphFor(category, layer))}${color ? `;color:${color}` : ""}`)
+        .attr("style", `${glyphMask(glyphFor(category, layer), stroke)}${color ? `;color:${color}` : ""}`)
     const huntCategory = model.hunt ? categoryById.get(model.hunt) : undefined
     const totalOf = (c: Category) => c.total ?? c.count
     /** Progress through a set as a thin rule, filled in the set's tone. */
@@ -715,7 +728,7 @@ export const App = Html.component({
       : huntOpen.map((m) => ({ id: m.place.id, name: m.place.name, ...m.place.position }))
     const uniqueMarkers = markers
       .filter((m, i) => markers.findIndex((n) => n.id === m.id) === i)
-      .map((m) => ({ id: m.id, name: m.name, x: m.x, y: m.y, color: SODIUM, label: m.label ?? true }))
+      .map((m) => ({ id: m.id, name: m.name, x: m.x, y: m.y, label: m.label ?? true }))
 
     const origin = globalThis.location?.origin ?? ""
 
@@ -1073,7 +1086,7 @@ export const App = Html.component({
       const e = detail.entity
       const places = placesOf(detail)
       const isVehicle = e.type === "vehicle"
-      const accent = model.intent ? intentColor(model.intent) : "#d9d3c5"
+      const accent = model.intent ? intentColor(model.intent) : "var(--text-soft)"
       const kind = isVehicle ? vehicleRow(e).kind : e.type === "robbery" ? scoreRow(e).kind : null
       return h.article.class("card rise flex flex-col gap-4 pb-2").attr("style", `--accent:${accent}`).onMount(AttachSwipe({}).pipe(Mount.map(() => AppMessage.SwipedCard()))).children(
         h.header.class("card-head").children(
@@ -1140,7 +1153,7 @@ export const App = Html.component({
                   h.span.class("min-w-0 flex-1 truncate").children(c.name),
                   h.span.class("tabular-nums text-slate-400").children(`${found}/${totalOf(c)}`)
                 ),
-                progress(found, totalOf(c), layerById.get(c.layer)?.color ?? SALT)
+                progress(found, totalOf(c), layerColor(layerById.get(c.layer)))
               )
             )
           )
@@ -1167,7 +1180,7 @@ export const App = Html.component({
                 .on("click", AppMessage.ToggledLayer({ id: layer.id }))
                 .children(
                   // Colour only on a layer that is on: the tone its places have on the map.
-                  glyph("", layer.id, "", visible ? layer.color : undefined),
+                  glyph("", layer.id, "", visible ? layerColor(layer) : undefined),
                   h.span.class("min-w-0 flex-1 truncate").children(layer.name),
                   h.span.class("count").children(count.toLocaleString("en-US")),
                   h.span.class("toggle").attr("aria-hidden", "true")
@@ -1178,8 +1191,29 @@ export const App = Html.component({
       )
     }
 
+    /** The theme: one quiet row of names under the layers; the one on reads in the text colour. */
+    const ThemePicker = () => {
+      const themes = pageThemes()
+      return themes.length > 1 &&
+        h.section.children(
+          SectionHead("Theme", false),
+          h.div.class("theme-pick").attr("role", "radiogroup").attr("aria-label", "Theme").children(
+            themes.map((t) =>
+              h.button
+                .key(t.id)
+                .class(`theme-opt ${t.id === model.theme ? "on" : ""}`)
+                .attr("type", "button")
+                .attr("role", "radio")
+                .attr("aria-checked", t.id === model.theme ? "true" : "false")
+                .on("click", AppMessage.PickedTheme({ theme: t.id }))
+                .children(t.name)
+            )
+          )
+        )
+    }
+
     const HuntPanel = (category: Category) => {
-      const color = layerById.get(category.layer)?.color ?? SALT
+      const color = layerColor(layerById.get(category.layer))
       const found = foundIn(model.found, category.id)
       const total = totalOf(category)
       const me = model.me
@@ -1215,7 +1249,7 @@ export const App = Html.component({
       if (!huntCategory || !model.huntTarget || !model.route || model.place) return false
       const target = model.huntHits.find((hit) => hit.place.id === model.huntTarget)
       if (!target) return false
-      const color = layerById.get(huntCategory.layer)?.color ?? SALT
+      const color = layerColor(layerById.get(huntCategory.layer))
       return h.div.class("target rise mx-3 mb-2").attr("style", `--accent:${color}`).children(
         glyph(target.place.category, target.layer, "", color),
         h.button.class("min-w-0 flex-1 text-left").on("click", AppMessage.OpenedPlace({ id: target.place.id })).children(
@@ -1372,7 +1406,7 @@ export const App = Html.component({
       ? Results()
       : huntCategory
       ? HuntPanel(huntCategory)
-      : h.div.class("flex flex-col gap-6").children(Suggestions(), HuntShelf(), LayerList())
+      : h.div.class("flex flex-col gap-6").children(Suggestions(), HuntShelf(), LayerList(), ThemePicker())
 
     // Read out by screen readers as results arrive.
     const localCount = model.local && model.local.query === model.query ? model.local.places.length + model.local.things.length + model.local.categories.length : 0
@@ -1400,16 +1434,16 @@ export const App = Html.component({
         h.button
           // Left of the right-hand buttons, never over them.
           .class("hud-pill absolute left-[calc(12px+env(safe-area-inset-left))] top-[max(12px,env(safe-area-inset-top))] z-[5] max-w-[calc(100vw-132px)] sm:left-[424px] sm:max-w-none")
-          .attr("style", `--accent:${layerById.get(huntCategory.layer)?.color ?? SALT}`)
+          .attr("style", `--accent:${layerColor(layerById.get(huntCategory.layer))}`)
           .on("click", AppMessage.ShowedHunt())
           .children(
-            glyph(huntCategory.id, huntCategory.layer, "", layerById.get(huntCategory.layer)?.color),
+            glyph(huntCategory.id, huntCategory.layer, "", layerColor(layerById.get(huntCategory.layer))),
             h.span.class("min-w-0 truncate").children(huntCategory.name),
             h.span.class("tabular-nums text-slate-300").children(`${foundIn(model.found, huntCategory.id)}/${totalOf(huntCategory)}`)
           ),
       model.pickingMe &&
         h.div.class("rise hud-pill pointer-events-none absolute left-1/2 top-[max(12px,env(safe-area-inset-top))] z-[6] -translate-x-1/2 whitespace-nowrap sm:left-[calc(50%+210px)]")
-          .attr("style", `--accent:${SODIUM}`)
+          .attr("style", `--accent:${SIGNAL}`)
           .children(h.span.class("pulse"), "Tap where you are"),
       h.aside
         .class("sheet")
@@ -1454,7 +1488,6 @@ export const App = Html.component({
                 h.button
                   .class(`me-btn ${model.pickingMe ? "on" : model.me ? "set" : ""}`)
                   .attr("type", "button")
-                  .attr("style", `background-image:${PIN_ICON}`)
                   .attr("aria-label", model.me ? "Move your position" : "Set your position")
                   .attr("aria-pressed", model.pickingMe ? "true" : "false")
                   .on("click", AppMessage.ToggledPickMe())
@@ -1608,6 +1641,11 @@ class Share extends Command.Service<Share>()("atlas/Share", { args: { title: Sch
     })))
 }
 
+/** Switches the theme (theme.ts) and keeps the choice. */
+class ApplyTheme extends Command.Service<ApplyTheme>()("atlas/ApplyTheme", { args: { theme: Schema.String } }) {
+  static readonly layer = this.toLayer(Effect.succeed(({ theme }) => Effect.sync(() => applyTheme(theme))))
+}
+
 /** Clears a confirmation after a moment; a newer one restarts the wait. */
 class DismissToast extends Command.Service<DismissToast>()("atlas/DismissToast", { args: {}, success: AppMessage, mode: "switch" }) {
   static readonly layer = this.toLayer(Effect.succeed(() => Effect.sleep(Duration.millis(2400)).pipe(Effect.as(AppMessage.DismissedToast()))))
@@ -1628,5 +1666,6 @@ export const AppLayers = Layer.mergeAll(
   LoadIntent.layer,
   Share.layer,
   DismissToast.layer,
-  Haptic.layer
+  Haptic.layer,
+  ApplyTheme.layer
 )

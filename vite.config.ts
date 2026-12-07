@@ -2,6 +2,8 @@ import tailwindcss from "@tailwindcss/vite"
 import { createHash } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"
 import { defineConfig, type Plugin, type Rolldown } from "vite"
+import { themeBootScript, themeCss, themesScript } from "./src/theme/css.ts"
+import { loadThemes } from "./src/theme/load.ts"
 import { markSvg, splashLinks } from "./src/web/brand.ts"
 import { buildIndexData } from "./src/web/Find.ts"
 import { INTENT_BUNDLE_DIR } from "./src/web/IntentData.ts"
@@ -14,6 +16,16 @@ const read = (path: string) => readFileSync(new URL(path, import.meta.url))
 const atlasJson = () => JSON.parse(read("./data/atlas.json").toString("utf8")) as Parameters<typeof buildIndexData>[0]
 
 const isClient = (env: { readonly name: string } | undefined) => env?.name === "client"
+
+/**
+ * The themes (src/theme/themes/*.json), validated against the theme schema:
+ * an invalid theme stops the build. Read per page, so a theme file edited
+ * under `vite dev` shows on reload.
+ */
+const themeHead = () => {
+  const themes = loadThemes()
+  return { css: themeCss(themes), boot: themeBootScript(themes), data: themesScript(themes) }
+}
 
 /**
  * The first paint of the map page: the island and the panel (`src/web/shell.ts`
@@ -36,6 +48,11 @@ const firstPaint = (): Plugin => ({
   transformIndexHtml: {
     order: "post",
     handler(html, ctx) {
+      // The map-only page for the iOS app: the themes, and the theme picked before it paints (`?theme=`).
+      if (ctx.path === "/embed/index.html") {
+        const theme = themeHead()
+        return html.replace("</head>", `<style>${theme.css}</style>${theme.boot}${theme.data}</head>`)
+      }
       // Only the map page: /3d/ and the lab pages have their own first paint.
       if (ctx.path !== "/index.html" && ctx.path !== "/") return html
       const bundle = ctx.bundle ?? {}
@@ -46,10 +63,14 @@ const firstPaint = (): Plugin => ({
       }))
       const searchIndex = built("search.json")
       const svg = read("./src/web/shell.svg").toString("utf8")
+      const theme = themeHead()
       let out = html
         .replace(
           "</head>",
-          `<style>${shellCss()}</style>` +
+          // Every theme's tokens, then the script that picks one before the first paint, then the island in it.
+          `<style>${theme.css}${shellCss()}</style>` +
+            theme.boot +
+            theme.data +
             `<noscript><style>#shell{display:none}#about{visibility:visible!important}</style></noscript>` +
             `<link rel="preload" href="/api/catalog" as="fetch" crossorigin="anonymous" />` +
             `<link rel="preload" href="/world/${world.lo.file}" as="fetch" crossorigin="anonymous" fetchpriority="low" />` +

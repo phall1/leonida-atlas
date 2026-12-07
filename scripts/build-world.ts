@@ -27,7 +27,7 @@ import { SHELL_BOUNDS } from "../src/web/shell.ts"
 
 type Position = { readonly x: number; readonly y: number; readonly z?: number }
 type Atlas = {
-  readonly layers: ReadonlyArray<{ readonly id: string; readonly name: string; readonly color: string }>
+  readonly layers: ReadonlyArray<{ readonly id: string; readonly name: string; readonly color: string; readonly tone: string }>
   readonly categories: ReadonlyArray<{ readonly id: string; readonly layer: string; readonly name: string }>
   readonly regions: ReadonlyArray<{ readonly name: string; readonly kind: string; readonly position: Position; readonly importance: number }>
   readonly places: ReadonlyArray<{ readonly id: string; readonly name: string; readonly category: string; readonly position: Position }>
@@ -386,7 +386,7 @@ const lo = new Pack()
 lo.header.lod = "lo"
 lo.header.origin = ORIGIN
 lo.header.quant = QUANT
-lo.header.layers = atlas.layers.map((l) => ({ id: l.id, name: l.name, color: l.color }))
+lo.header.layers = atlas.layers.map((l) => ({ id: l.id, name: l.name, color: l.color, tone: l.tone }))
 lo.header.categories = atlas.categories.map((c) => ({ id: c.id, name: c.name, layer: layerIndex.get(c.layer) ?? 0 }))
 lo.header.regions = regions
 lo.header.regionKinds = REGION_KINDS

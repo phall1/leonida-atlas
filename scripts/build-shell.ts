@@ -7,7 +7,7 @@
  *   bun scripts/build-shell.ts
  */
 import { type Pt, signedArea, simplifyLine, simplifyRing } from "./basemap/geometry.ts"
-import { SHELL_BOUNDS, MAP_COLORS } from "../src/web/shell.ts"
+import { SHELL_BOUNDS } from "../src/web/shell.ts"
 
 type Geometry = { readonly type: string; readonly coordinates: any }
 type Collection = { readonly features: ReadonlyArray<{ readonly properties: Record<string, unknown>; readonly geometry: Geometry }> }
@@ -104,10 +104,11 @@ const w = Math.round((SHELL_BOUNDS.maxX - SHELL_BOUNDS.minX) / UNIT)
 const h = Math.round((SHELL_BOUNDS.maxY - SHELL_BOUNDS.minY) / UNIT)
 const svg = [
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">`,
-  `<path fill="${MAP_COLORS.land}" fill-rule="evenodd" d="${landD}"/>`,
-  `<path fill="${MAP_COLORS.green}" d="${greenD}"/>`,
-  `<path fill="${MAP_COLORS.urban}" d="${urbanD}"/>`,
-  `<path fill="none" stroke="${MAP_COLORS.road}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="${roadD}"/>`,
+  // Coloured by the theme (shell.ts, shellCss): land, vegetation, urban, roads.
+  `<path class="sl" fill-rule="evenodd" d="${landD}"/>`,
+  `<path class="sg" d="${greenD}"/>`,
+  `<path class="su" d="${urbanD}"/>`,
+  `<path class="sr" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="${roadD}"/>`,
   `</svg>`
 ].join("")
 await Bun.write(`${root}src/web/shell.svg`, svg)

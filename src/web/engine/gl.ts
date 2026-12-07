@@ -5,11 +5,9 @@
  * per frame; all geometry stays on the GPU.
  */
 
+import { rgb01 } from "../../theme/color.ts"
 import type { Camera } from "./camera.ts"
 
-const INK = [0.027, 0.063, 0.082] as const
-/** The blip's plate: asphalt (DESIGN.md), the sheet's colour. */
-const PLATE = [0.071, 0.106, 0.094] as const
 /**
  * Zoom from which each tier of places shows. The island view (zoom 11.3 on a
  * phone, 11.9 on a desktop) shows none: highlights arrive at a region's view.
@@ -55,13 +53,14 @@ uniform vec3 u_fogColor;
 uniform vec2 u_fog; // start, end (clip w)
 uniform float u_relief;
 uniform float u_alpha;
+uniform vec2 u_shade; // ambient, diffuse (the theme's relief lighting)
 out vec4 o;
 void main() {
   // One fetch: the slope across two cells is baked into green and blue (see setHeight).
   vec2 slope = (terrainAt(v_world).gb - 0.5) * 2.0 * u_hmax;
   vec3 n = normalize(vec3(-slope * u_relief, 200.0));
   float light = dot(n, normalize(vec3(-0.55, 0.65, 0.9)));
-  vec3 c = u_color * (0.72 + 0.36 * light);
+  vec3 c = u_color * (u_shade.x + u_shade.y * light);
   float fog = smoothstep(u_fog.x, u_fog.y, v_w);
   o = vec4(mix(c, u_fogColor, fog), 1.0) * u_alpha;
 }`
@@ -90,6 +89,9 @@ in float v_w;
 uniform sampler2D u_shore;
 uniform vec4 u_sbox; // minX, minY, 1 / width, 1 / height
 uniform vec3 u_color;
+uniform vec3 u_shallows;
+uniform vec3 u_shoreline;
+uniform float u_shoreStrength;
 uniform vec3 u_fogColor;
 uniform vec2 u_fog;
 uniform vec2 u_vs;
@@ -100,9 +102,9 @@ void main() {
   vec2 q = gl_FragCoord.xy / u_vs - vec2(0.5, 0.45);
   float vignette = 1.0 - dot(q, q) * 0.9;
   vec3 deep = u_color * (0.78 + 0.3 * vignette);
-  vec3 shallow = mix(u_color, vec3(0.08, 0.22, 0.22), 0.6);
+  vec3 shallow = mix(u_color, u_shallows, 0.6);
   vec3 c = mix(deep, shallow, smoothstep(0.0, 0.55, near.g) * 0.75);
-  c += vec3(0.10, 0.22, 0.20) * smoothstep(0.04, 0.5, near.r) * 0.42;
+  c += u_shoreline * smoothstep(0.04, 0.5, near.r) * u_shoreStrength;
   float fog = smoothstep(u_fog.x, u_fog.y, v_w);
   o = vec4(mix(c, u_fogColor, fog), 1.0);
 }`
@@ -272,9 +274,9 @@ flat in vec2 v_cell;
 flat in float v_icon;
 uniform sampler2D u_glyphs;
 uniform float u_glyphCols;
+uniform vec3 u_plate; // a blip's plate (the theme's)
+uniform vec3 u_edge;  // a dot's edge
 out vec4 o;
-const vec3 INK = vec3(${INK.join(", ")});
-const vec3 PLATE = vec3(${PLATE.join(", ")});
 void main() {
   float d = length(v_uv);
   float R = 0.92;
@@ -283,14 +285,14 @@ void main() {
   if (v_icon > 0.5) {
     // A dark plate with a thin rim and a line glyph, both in the layer's muted tone.
     float rim = smoothstep(R - 0.11 - v_aa, R - 0.11 + v_aa, d);
-    fill = mix(PLATE, v_color, rim * 0.7);
+    fill = mix(u_plate, v_color, rim * 0.7);
     vec2 uv = (v_cell + (v_uv * vec2(1.0, -1.0) / R * 0.5 + 0.5)) / u_glyphCols;
     float g = d < R ? texture(u_glyphs, uv).a : 0.0;
     fill = mix(fill, v_color, g);
   } else {
-    // A small dot of the tone with a dark edge, so it reads on roads.
+    // A small dot of the tone with an edge (dark at night), so it reads on roads.
     float edge = smoothstep(R - 0.3 - v_aa, R - 0.3 + v_aa, d);
-    fill = mix(v_color, INK, edge * 0.85);
+    fill = mix(v_color, u_edge, edge * 0.85);
   }
   o = vec4(fill, 1.0) * disc * v_alpha;
 }`
@@ -351,13 +353,14 @@ void main() { o = texture(u_src, v_uv); }`
 const BG_FS = HEAD + `
 in vec2 v_uv;
 uniform vec3 u_color;
+uniform vec3 u_horizon;
 uniform float u_tilt;
 out vec4 o;
 void main() {
   vec2 q = v_uv - vec2(0.5, 0.55);
   float vignette = 1.0 - dot(q, q) * 0.9;
   vec3 c = u_color * (0.82 + 0.3 * vignette);
-  c += vec3(0.05, 0.11, 0.14) * u_tilt * smoothstep(0.4, 1.0, v_uv.y);
+  c += u_horizon * u_tilt * smoothstep(0.4, 1.0, v_uv.y);
   o = vec4(c, 1.0);
 }`
 
@@ -454,10 +457,8 @@ const segments = (src: Int16Array) => {
   return out
 }
 
-export const rgb = (hex: string): [number, number, number] => {
-  const n = Number.parseInt(hex.slice(1), 16)
-  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]
-}
+/** A theme colour (`#rrggbb`, `rgb()`, `rgba()`) as 0-1 channels. */
+export const rgb = rgb01
 
 /** A triangle mesh: Int16 positions and indices, with named index ranges. */
 export type Mesh = { readonly vao: WebGLVertexArrayObject; readonly type: number; readonly count: number }
@@ -475,11 +476,32 @@ export type PlaceSet = {
 /** Runs of places to draw: [first, count]. */
 export type Ranges = ReadonlyArray<readonly [number, number]>
 
+/** Everything the engine draws with, from the theme (src/web/mapStyle.ts). Colours are theme colours. */
 export type Style = {
   readonly water: string
   readonly land: string
   readonly cover: Record<string, string>
+  /** The sea near land, and the light along the shoreline. */
+  readonly shallows: string
+  readonly shoreline: string
+  readonly shorelineStrength: number
+  /** Added at the horizon when tilted; the colour of distance. */
+  readonly horizon: string
+  readonly fog: string
+  /** Relief lighting of land and cover. */
+  readonly shading: { readonly ambient: number; readonly diffuse: number }
   readonly lines: Record<string, LineStyle>
+  readonly route: { readonly color: string; readonly casing: string }
+  /** A layer's tone (by the pack's `tone`) to its colour. */
+  readonly tones: Readonly<Record<string, string>>
+  readonly places: { readonly plate: string; readonly edge: string; readonly rim: string; readonly shadow: string; readonly selection: string }
+  /** What the player asked for (results, "you"), and text on it. */
+  readonly signal: string
+  readonly onSignal: string
+  readonly labels: Readonly<Record<"city" | "area" | "minor" | "place" | "result", { readonly color: string; readonly halo: string }>>
+  readonly fonts: { readonly display: string; readonly text: string }
+  /** Glyph stroke on the map, in glyph units. */
+  readonly glyphStroke: number
 }
 
 /**
@@ -599,10 +621,11 @@ export class Renderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
   }
 
-  /** Glyph masks, white on transparent, in a square grid of cells. */
+  /** Glyph masks, white on transparent, in a square grid of cells. Called again when the theme changes (its stroke). */
   setGlyphs(atlas: HTMLCanvasElement, cols: number) {
     const gl = this.gl
     this.glyphCols = cols
+    if (this.glyphTex) gl.deleteTexture(this.glyphTex)
     this.glyphTex = gl.createTexture()
     gl.bindTexture(gl.TEXTURE_2D, this.glyphTex)
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas)
@@ -821,10 +844,10 @@ export class Renderer {
     return f.tilt * Math.min(2.5, (0.3 * metresToCamera) / Math.max(1, this.height.max))
   }
 
-  private fog(p: Program, f: Frame, water: [number, number, number]) {
+  private fog(p: Program, f: Frame, fog: [number, number, number]) {
     const gl = this.gl
     const d = f.camera.distance
-    gl.uniform3f(p.u.u_fogColor!, water[0] * 0.9, water[1] * 1.05, water[2] * 1.15)
+    gl.uniform3f(p.u.u_fogColor!, ...fog)
     gl.uniform2f(p.u.u_fog!, f.tilt > 0.01 ? d * 1.3 : 1e9, f.tilt > 0.01 ? d * 4.2 : 2e9)
   }
 
@@ -834,6 +857,7 @@ export class Renderer {
     const water = rgb(style.water)
     gl.useProgram(this.bg.program)
     gl.uniform3f(this.bg.u.u_color!, ...water)
+    gl.uniform3f(this.bg.u.u_horizon!, ...rgb(style.horizon))
     gl.uniform1f(this.bg.u.u_tilt!, f.tilt)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
     if (!this.shoreTex) return
@@ -846,11 +870,14 @@ export class Renderer {
     gl.uniform4f(p.u.u_extent!, x0 - m, y0 - m, x0 + 1 / iw + m, y0 + 1 / ih + m)
     gl.uniform4fv(p.u.u_sbox!, this.shoreBox)
     gl.uniform3f(p.u.u_color!, ...water)
+    gl.uniform3f(p.u.u_shallows!, ...rgb(style.shallows))
+    gl.uniform3f(p.u.u_shoreline!, ...rgb(style.shoreline))
+    gl.uniform1f(p.u.u_shoreStrength!, style.shorelineStrength)
     gl.uniform2f(p.u.u_vs!, this.vw, this.vh)
     gl.activeTexture(gl.TEXTURE2)
     gl.bindTexture(gl.TEXTURE_2D, this.shoreTex)
     gl.uniform1i(p.u.u_shore!, 2)
-    this.fog(p, f, water)
+    this.fog(p, f, rgb(style.fog))
     gl.bindVertexArray(null)
     gl.drawArrays(gl.TRIANGLES, 0, 6)
   }
@@ -865,8 +892,9 @@ export class Renderer {
     gl.uniform3f(p.u.u_color!, ...rgb(color))
     gl.uniform1f(p.u.u_relief!, 1.6 + 2.5 * f.tilt)
     gl.uniform1f(p.u.u_alpha!, alpha)
+    gl.uniform2f(p.u.u_shade!, style.shading.ambient, style.shading.diffuse)
     this.terrain(p, f)
-    this.fog(p, f, rgb(style.water))
+    this.fog(p, f, rgb(style.fog))
     gl.bindVertexArray(mesh.vao)
     gl.drawElements(gl.TRIANGLES, count, mesh.type, first * (mesh.type === gl.UNSIGNED_INT ? 4 : 2))
   }
@@ -886,7 +914,7 @@ export class Renderer {
     gl.uniform1f(p.u.u_dash!, dash * f.dpr)
     const [r, g, b] = rgb(color)
     gl.uniform4f(p.u.u_color!, r * alpha, g * alpha, b * alpha, alpha)
-    this.fog(p, f, rgb(style.water))
+    this.fog(p, f, rgb(style.fog))
     gl.bindVertexArray(lines.vao)
     gl.bindBuffer(gl.ARRAY_BUFFER, lines.buffer)
     for (const [first, count] of ranges) {
@@ -914,7 +942,7 @@ export class Renderer {
     this.instances(set, p, ranges, false)
   }
 
-  drawPlaces(set: PlaceSet, f: Frame, ranges: Ranges) {
+  drawPlaces(set: PlaceSet, f: Frame, ranges: Ranges, style: Style) {
     if (!ranges.length) return
     const gl = this.gl
     const p = this.dot
@@ -930,6 +958,8 @@ export class Renderer {
     gl.uniform1f(p.u.u_dim!, f.dim)
     gl.uniform1f(p.u.u_glyphCols!, this.glyphCols)
     gl.uniform1f(p.u.u_dist!, f.camera.distance)
+    gl.uniform3f(p.u.u_plate!, ...rgb(style.places.plate))
+    gl.uniform3f(p.u.u_edge!, ...rgb(style.places.edge))
     gl.activeTexture(gl.TEXTURE1)
     gl.bindTexture(gl.TEXTURE_2D, this.glyphTex)
     gl.uniform1i(p.u.u_glyphs!, 1)

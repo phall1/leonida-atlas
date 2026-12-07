@@ -12,7 +12,7 @@
  *
  * Embedding: create a `MapEngine` on a sized element, call `load()`, drive it
  * with the commands (flyTo, setMarkers, setRoute, setFound, setLayers,
- * setSelected, setTilt, setBearing) and listen with `on("tap" | "longPress" |
+ * setSelected, setTilt, setBearing, setStyle) and listen with `on("tap" | "longPress" |
  * "cameraChanged" | "moveStart" | "moveEnd", fn)`.
  *
  * Positions at this API are game metres; inside, metres from the pack origin.
@@ -38,7 +38,8 @@ export type Hit = {
   readonly marker: boolean
   readonly id?: string
 }
-export type Marker = { readonly id: string; readonly name: string; readonly x: number; readonly y: number; readonly color: string; readonly label?: boolean }
+/** A highlighted place; without a colour it takes the theme's signal (what the player asked for). */
+export type Marker = { readonly id: string; readonly name: string; readonly x: number; readonly y: number; readonly color?: string; readonly label?: boolean }
 
 /** Where the camera is, in game metres; `moving` while a gesture or animation runs. */
 export type CameraState = {
@@ -63,6 +64,7 @@ export type EngineOptions = {
   readonly lo: string
   readonly hi: string
   readonly ids: string
+  /** The theme's map style (src/web/mapStyle.ts); `setStyle` switches it live. */
   readonly style: Style
   /** The camera's centre stays over this box (game metres); past it, it rubber-bands back. */
   readonly bounds: { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number }
@@ -73,13 +75,15 @@ export type EngineOptions = {
   readonly onLongPress?: (hit: Hit, sx: number, sy: number) => void
   readonly onFirstFrame?: () => void
   readonly onMoveStart?: (byUser: boolean) => void
-  readonly glyphs?: (categories: ReadonlyArray<{ id: string; layer: string }>) => { atlas: HTMLCanvasElement; cols: number; index: Uint8Array }
+  /** Rasterises the category glyphs at a stroke width (the theme's); called again when the theme changes. */
+  readonly glyphs?: (categories: ReadonlyArray<{ id: string; layer: string }>, stroke: number) => { atlas: HTMLCanvasElement; cols: number; index: Uint8Array }
 }
 
 type Header = {
   readonly origin: { readonly x: number; readonly y: number }
   readonly quant: number
-  readonly layers: ReadonlyArray<{ readonly id: string; readonly name: string; readonly color: string }>
+  /** `tone` picks the layer's colour in the theme; `color` (the default theme's) is for packs that predate it. */
+  readonly layers: ReadonlyArray<{ readonly id: string; readonly name: string; readonly color: string; readonly tone?: string }>
   readonly categories: ReadonlyArray<{ readonly id: string; readonly name: string; readonly layer: number }>
   readonly regions: ReadonlyArray<{ readonly n: string; readonly k: number; readonly x: number; readonly y: number; readonly r: number }>
   readonly height: { minX: number; minY: number; cell: number; w: number; h: number; max: number }
@@ -137,6 +141,7 @@ export class MapEngine {
   readonly overlay: Overlay
   private readonly canvas: HTMLCanvasElement
   private header: Header | null = null
+  private style: Style
   private lo: Geometry | null = null
   private hi: Geometry | null = null
   private hiAt = 0
@@ -209,7 +214,8 @@ export class MapEngine {
     this.canvas.setAttribute("aria-label", "Map of Leonida")
     container.appendChild(this.canvas)
     this.renderer = new Renderer(this.canvas)
-    this.overlay = new Overlay(container, () => this.request())
+    this.style = options.style
+    this.overlay = new Overlay(container, options.style, () => this.request())
     this.resize()
     this.observer = new ResizeObserver(() => {
       if (this.destroyed) return
@@ -288,17 +294,42 @@ export class MapEngine {
     const header = pack.header as unknown as Header
     this.header = header
     this.renderer.quant = header.quant
-    this.renderer.setColors(header.layers.map((l) => l.color))
+    this.renderer.setColors(header.layers.map((l) => this.layerColor(l)))
     this.setEarly(this.earlyIds)
     this.renderer.setHeight(pack.bytes("height"), header.height)
-    const glyphs = this.options.glyphs?.(header.categories.map((c) => ({ id: c.id, layer: header.layers[c.layer]?.id ?? "" })))
-    if (glyphs) {
-      this.renderer.setGlyphs(glyphs.atlas, glyphs.cols)
-      this.glyphIndex = glyphs.index
-    }
+    this.rasteriseGlyphs()
     this.lo = this.geometry(pack, header)
     this.addPlaces(pack)
     this.route = this.renderer.lines(new Int16Array(0))
+  }
+
+  /** A layer's colour in the current theme. */
+  private layerColor(layer: Header["layers"][number] | undefined) {
+    if (!layer) return this.style.labels.place.color
+    return (layer.tone !== undefined ? this.style.tones[layer.tone] : undefined) ?? layer.color
+  }
+
+  private rasteriseGlyphs() {
+    const header = this.header
+    const glyphs = header && this.options.glyphs?.(header.categories.map((c) => ({ id: c.id, layer: header.layers[c.layer]?.id ?? "" })), this.style.glyphStroke)
+    if (!glyphs) return
+    this.renderer.setGlyphs(glyphs.atlas, glyphs.cols)
+    this.glyphIndex = glyphs.index
+  }
+
+  /**
+   * Switches the theme live: colours, labels and the glyph atlas are made
+   * again; the geometry, the camera and the WebGL context stay as they are.
+   */
+  setStyle(style: Style) {
+    if (style === this.style) return
+    this.style = style
+    this.overlay.setStyle(style)
+    if (this.header) {
+      this.renderer.setColors(this.header.layers.map((l) => this.layerColor(l)))
+      this.rasteriseGlyphs()
+    }
+    this.request()
   }
 
   private addHi(pack: Pack) {
@@ -830,7 +861,7 @@ export class MapEngine {
 
   /** Draws the world; true while a crossfade (detail arriving) is under way. */
   private draw(t: number) {
-    const { style } = this.options
+    const style = this.style
     const r = this.renderer
     const f: Frame = { camera: this.camera, dpr: this.dpr, tilt: this.tilt(), mask: this.mask, early: this.early, dim: this.dim ? 0.16 : 1 }
     const zoom = this.camera.zoom
@@ -872,8 +903,8 @@ export class MapEngine {
       }
     }
     if (this.route && this.routeCount > 1) {
-      r.drawLines(this.route, [[0, this.routeCount]], "#05090c", 1, 9, f, style)
-      r.drawLines(this.route, [[0, this.routeCount]], "#ffae1a", 1, 5, f, style)
+      r.drawLines(this.route, [[0, this.routeCount]], style.route.casing, 1, 9, f, style)
+      r.drawLines(this.route, [[0, this.routeCount]], style.route.color, 1, 5, f, style)
     }
     // Places: the dense hi set under the lo set, and in the lo set tier 1 under tier 0.
     // Only the runs on screen whose tier shows at the nearest point's zoom; dense tiers first, highlights on top.
@@ -895,7 +926,7 @@ export class MapEngine {
         if (appear < 1 && ranges.length) fading = true
         const fs = appear < 1 ? { ...f, dim: f.dim * appear } : f
         r.drawStalks(s.set, fs, ranges)
-        r.drawPlaces(s.set, fs, ranges)
+        r.drawPlaces(s.set, fs, ranges, style)
       }
     }
     return fading
@@ -968,14 +999,14 @@ export class MapEngine {
         const lx = own.x + (s.x - own.x) * s.c, ly = own.y + (s.y - own.y) * s.c
         const p = cam.project(lx, ly, 0)
         if (!p) continue
-        o.marker(p[0], p[1], m.color, false, t, 1 - s.c * 0.85, 1 - s.c * 0.3)
+        o.marker(p[0], p[1], m.color ?? this.style.signal, false, t, 1 - s.c * 0.85, 1 - s.c * 0.3)
         if (s.c < 0.5) shown.push({ m, p })
       }
       if (together) {
         const p = cam.project(cx, cy, 0)
         const a = sum / g.members.length
         if (p) {
-          o.cluster(p[0], p[1], g.members.length, this.markers[g.members[0]!]!.color, a)
+          o.cluster(p[0], p[1], g.members.length, this.markers[g.members[0]!]!.color ?? this.style.signal, a)
           if (a > 0.5) this.clusters.push({ x: p[0], y: p[1], r: 18, members: g.members.map((i) => this.markers[i]!) })
         }
       }
@@ -1068,7 +1099,7 @@ export class MapEngine {
       const l = this.local(m)
       const p = cam.project(l.x, l.y, 0)
       if (p && Math.hypot(p[0] - sx, p[1] - sy) <= 10 + slack) {
-        return { index: -1, id: m.id, name: m.name, category: "", categoryName: "", layer: "", color: m.color, x: m.x, y: m.y, marker: true }
+        return { index: -1, id: m.id, name: m.name, category: "", categoryName: "", layer: "", color: m.color ?? this.style.signal, x: m.x, y: m.y, marker: true }
       }
     }
     const [gx, gy] = cam.unproject(sx, sy)
@@ -1107,7 +1138,7 @@ export class MapEngine {
       category: cat?.id ?? "",
       categoryName: cat?.name ?? "",
       layer: layer?.id ?? "",
-      color: layer?.color ?? "#e2e8f0",
+      color: this.layerColor(layer),
       x: at.x,
       y: at.y,
       marker: false,

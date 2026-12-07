@@ -121,7 +121,7 @@ const program = Effect.gen(function*() {
 
   // Categories --------------------------------------------------------------
   const categories = new Map<string, Category>()
-  const ensureCategory = (c: Omit<Category, "count" | "keywords" | "icon" | "color"> & { icon?: string }) => {
+  const ensureCategory = (c: Omit<Category, "count" | "keywords" | "icon" | "color" | "tone"> & { icon?: string }) => {
     const existing = categories.get(c.id)
     if (existing) return existing
     const layer = layers.find((l) => l.id === c.layer)
@@ -130,6 +130,7 @@ const program = Effect.gen(function*() {
       ...c,
       icon: c.icon ?? categoryIcon[c.id] ?? layer.icon,
       color: layer.color,
+      tone: layer.tone,
       count: 0,
       keywords: [...(keywords[c.id] ?? []), ...(keywords[c.layer] ?? [])]
     }

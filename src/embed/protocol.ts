@@ -13,7 +13,8 @@
 
 export type Point = { readonly x: number; readonly y: number }
 export type Insets = { readonly top: number; readonly right: number; readonly bottom: number; readonly left: number }
-export type BridgeMarker = { readonly id: string; readonly name: string; readonly x: number; readonly y: number; readonly color: string; readonly label: boolean }
+/** A highlighted place; without a colour it takes the theme's signal. */
+export type BridgeMarker = { readonly id: string; readonly name: string; readonly x: number; readonly y: number; readonly color?: string; readonly label: boolean }
 
 export type Command =
   | { readonly type: "flyTo"; readonly x: number; readonly y: number; readonly zoom: number | null }
@@ -28,6 +29,8 @@ export type Command =
   | { readonly type: "setMe"; readonly me: Point | null }
   | { readonly type: "tilt"; readonly on: boolean }
   | { readonly type: "setInsets"; readonly insets: Insets }
+  /** Switches the map to a theme (src/theme/themes) live; an unknown id falls back to the default. */
+  | { readonly type: "setTheme"; readonly theme: string }
 
 export type PlaceRef = {
   readonly id: string
@@ -63,7 +66,7 @@ const isStr = (u: unknown): u is string => typeof u === "string"
 const isPoint = (u: unknown): u is Point => isObject(u) && isNum(u.x) && isNum(u.y)
 const isPair = (u: unknown): u is readonly [number, number] => Array.isArray(u) && u.length === 2 && isNum(u[0]) && isNum(u[1])
 const isMarker = (u: unknown): u is BridgeMarker =>
-  isObject(u) && isStr(u.id) && isStr(u.name) && isNum(u.x) && isNum(u.y) && isStr(u.color) && typeof u.label === "boolean"
+  isObject(u) && isStr(u.id) && isStr(u.name) && isNum(u.x) && isNum(u.y) && (u.color === undefined || isStr(u.color)) && typeof u.label === "boolean"
 const isInsets = (u: unknown): u is Insets => isObject(u) && isNum(u.top) && isNum(u.right) && isNum(u.bottom) && isNum(u.left)
 const optNum = (u: unknown): number | null | undefined => (u === undefined || u === null ? null : isNum(u) ? u : undefined)
 const arrayOf = <A>(u: unknown, is: (v: unknown) => v is A): ReadonlyArray<A> | undefined => (Array.isArray(u) && u.every(is) ? u : undefined)
@@ -111,6 +114,8 @@ export const decodeCommand = (input: unknown): Command | null => {
       return typeof u.on === "boolean" ? { type: "tilt", on: u.on } : null
     case "setInsets":
       return isInsets(u.insets) ? { type: "setInsets", insets: u.insets } : null
+    case "setTheme":
+      return isStr(u.theme) ? { type: "setTheme", theme: u.theme } : null
     default:
       return null
   }

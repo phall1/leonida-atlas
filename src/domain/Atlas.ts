@@ -19,6 +19,14 @@ export const Confidence = Schema.Literals(["game-files", "community", "estimated
 export type Confidence = typeof Confidence.Type
 
 /**
+ * A category's semantic colour: the theme (src/theme) says what each tone
+ * looks like, so a theme recolours every layer without rebuilding the data.
+ */
+export const TONES = ["brass", "clay", "sea", "slate", "sage", "dusk", "bone"] as const
+export const Tone = Schema.Literals(TONES)
+export type Tone = typeof Tone.Type
+
+/**
  * A layer is what a person toggles on the map: "Collectibles", "Vehicles",
  * "Shops". Categories belong to exactly one layer.
  */
@@ -26,7 +34,9 @@ export const Layer = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
   description: Schema.String,
+  /** The tone in the default theme, as hex (kept for API clients that predate `tone`). */
   color: Schema.String,
+  tone: Tone,
   icon: Schema.String,
   /** Hidden until asked for, because it is dense (vehicle spawns, street furniture). */
   dense: Schema.Boolean,
@@ -40,7 +50,9 @@ export const Category = Schema.Struct({
   name: Schema.String,
   description: Schema.String,
   icon: Schema.String,
+  /** The layer's tone in the default theme, as hex (kept for API clients that predate `tone`). */
   color: Schema.String,
+  tone: Tone,
   /** A set to complete, such as 36 cards of one suit. */
   collectible: Schema.Boolean,
   total: Schema.optionalKey(Schema.Finite),

@@ -1,6 +1,10 @@
-/** How the engine draws the island: the static shell's colours, line widths by zoom. */
+/**
+ * How the engine draws the island in a theme: the theme's map colours
+ * (src/theme), and the line widths by zoom, which are the same in every theme.
+ */
+import { over } from "../theme/color.ts"
+import type { PageTheme } from "../theme/css.ts"
 import type { Style } from "./engine/gl.ts"
-import { MAP_COLORS as C } from "./shell.ts"
 
 /** Line width by zoom, growing exponentially between stops like a road on a real map. */
 const widths = (...stops: Array<[number, number]>) => (zoom: number) => {
@@ -13,40 +17,48 @@ const widths = (...stops: Array<[number, number]>) => (zoom: number) => {
   return stops[stops.length - 1]![1]
 }
 
-/**
- * `color` at `alpha` over the land, as one opaque colour. Roads draw opaque:
- * where two segments of a road overlap (every join), a translucent stroke
- * would darken into beads.
- */
-const over = (color: string, alpha: number, base: string = C.land) => {
-  const n = (hex: string) => Number.parseInt(hex.slice(1), 16)
-  const a = n(color), b = n(base)
-  const ch = (shift: number) => Math.round(((a >> shift) & 255) * alpha + ((b >> shift) & 255) * (1 - alpha))
-  return `#${((ch(16) << 16) | (ch(8) << 8) | ch(0)).toString(16).padStart(6, "0")}`
-}
-
-export const MAP_STYLE: Style = {
-  water: C.water,
-  land: C.land,
-  cover: { urban: C.urban, vegetation: C.green, sand: C.sand, wetland: C.wetland },
-  lines: {
-    coast: { color: "#3f6f6a", alpha: 0.55, width: widths([9, 0.8], [14, 1.6], [18, 2.4]), minZoom: 0 },
-    path: { color: over(C.path, 0.9), alpha: 1, width: widths([14, 1], [18, 2]), minZoom: 14.5, dash: 6 },
-    track: { color: over("#4a4936", 0.9), alpha: 1, width: widths([13, 0.7], [16, 1.6], [19, 4]), minZoom: 13 },
-    minor: {
-      color: C.minor,
-      alpha: 1,
-      width: widths([12, 0.5], [15, 1.8], [18, 7], [19.5, 12]),
-      minZoom: 12.2,
-      casing: { color: "#11171f", width: 1.4, minZoom: 15 }
+export const mapStyle = (theme: PageTheme): Style => {
+  const m = theme.map
+  const { major, minor, track, path } = m.roads
+  // Roads draw opaque over the land (color.ts, `over`): a translucent stroke would bead at every join.
+  const onLand = (color: string, opacity: number) => (opacity >= 1 ? color : over(color, opacity, m.land))
+  return {
+    water: m.water,
+    land: m.land,
+    cover: { urban: m.cover.urban, vegetation: m.cover.vegetation, sand: m.cover.sand, wetland: m.cover.wetland },
+    shallows: m.shallows,
+    shoreline: m.shoreline,
+    shorelineStrength: m.shorelineStrength,
+    horizon: m.horizon,
+    fog: m.fog,
+    shading: m.shading,
+    lines: {
+      coast: { color: m.coast.color, alpha: m.coast.opacity, width: widths([9, 0.8], [14, 1.6], [18, 2.4]), minZoom: 0 },
+      path: { color: onLand(path.color, path.opacity), alpha: 1, width: widths([14, 1], [18, 2]), minZoom: 14.5, dash: 6 },
+      track: { color: onLand(track.color, track.opacity), alpha: 1, width: widths([13, 0.7], [16, 1.6], [19, 4]), minZoom: 13 },
+      minor: {
+        color: onLand(minor.color, minor.opacity),
+        alpha: 1,
+        width: widths([12, 0.5], [15, 1.8], [18, 7], [19.5, 12]),
+        minZoom: 12.2,
+        casing: { color: minor.casing, width: 1.4, minZoom: 15 }
+      },
+      major: {
+        color: onLand(major.color, major.opacity),
+        alpha: 1,
+        width: widths([9, 0.45], [12, 0.95], [15, 2.4], [18, 8], [19.5, 14]),
+        minZoom: 0,
+        casing: { color: major.casing, width: 1.8, minZoom: 13.2 },
+        ...(major.glow > 0 ? { glow: { alpha: major.glow, width: 2.8, minZoom: 11.5 } } : {})
+      }
     },
-    major: {
-      color: over(C.road, 0.82),
-      alpha: 1,
-      width: widths([9, 0.45], [12, 0.95], [15, 2.4], [18, 8], [19.5, 14]),
-      minZoom: 0,
-      casing: { color: "#0d1218", width: 1.8, minZoom: 13.2 },
-      glow: { alpha: 0.07, width: 2.8, minZoom: 11.5 }
-    }
+    route: { color: theme.ui.signal, casing: m.routeCasing },
+    tones: theme.tones,
+    places: m.places,
+    signal: theme.ui.signal,
+    onSignal: theme.ui.onSignal,
+    labels: m.labels,
+    fonts: theme.type,
+    glyphStroke: theme.glyph.mapStroke
   }
 }

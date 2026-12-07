@@ -3,9 +3,10 @@ import { Mount } from "effect/ui"
 import { type Hit, MapEngine, type Padding } from "./engine/index.ts"
 import { buzz, HAPTIC } from "./haptics.ts"
 import { glyphAtlas } from "./icons.ts"
-import { MAP_STYLE } from "./mapStyle.ts"
+import { mapStyle } from "./mapStyle.ts"
 import { whenIdle } from "./pwa.ts"
 import { DESKTOP_MIN_WIDTH, FIT_PADDING, FLY_HREF, iconMask, SHELL_BOUNDS } from "./shell.ts"
+import { currentThemeId, onThemeChange, themeById } from "./theme.ts"
 import world from "./world.json"
 
 /** What the map reports back to the app. */
@@ -15,8 +16,8 @@ export type MapEvent =
 
 const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
 const MapLayer = Schema.Struct({ id: Schema.String, visible: Schema.Boolean })
-/** A highlighted place; `label` false draws it unnamed (a car's other spawns, after the first). */
-const Marker = Schema.Struct({ id: Schema.String, name: Schema.String, x: Schema.Finite, y: Schema.Finite, color: Schema.String, label: Schema.Boolean })
+/** A highlighted place, in the theme's signal colour; `label` false draws it unnamed (a car's other spawns, after the first). */
+const Marker = Schema.Struct({ id: Schema.String, name: Schema.String, x: Schema.Finite, y: Schema.Finite, label: Schema.Boolean })
 
 /**
  * The island view shows no places (DESIGN.md, "The first view"), unless the
@@ -216,11 +217,11 @@ export const AttachMap = Mount.makeStream(
             lo: `/world/${world.lo.file}`,
             hi: `/world/${world.hi.file}`,
             ids: `/world/${world.ids.file}`,
-            style: MAP_STYLE,
+            style: mapStyle(themeById(currentThemeId())),
             // The centre stays over the island (and a little sea); past it, the map rubber-bands back.
             bounds: { minX: SHELL_BOUNDS.minX - 600, minY: SHELL_BOUNDS.minY - 600, maxX: SHELL_BOUNDS.maxX + 600, maxY: SHELL_BOUNDS.maxY + 600 },
             padding,
-            glyphs: (categories) => glyphAtlas(categories, 128),
+            glyphs: (categories, stroke) => glyphAtlas(categories, stroke, 128),
             onFirstFrame: () => {
               performance.mark("map-idle")
               revealMap(node)
@@ -258,6 +259,9 @@ export const AttachMap = Mount.makeStream(
       )
       // Reachable from the console and from browser tests.
       ;(globalThis as { __atlasMap?: MapEngine }).__atlasMap = engine
+      // A theme picked in the sheet: the same map, in its colours, with no reload.
+      const unwatchTheme = onThemeChange((theme) => engine.setStyle(mapStyle(theme)))
+      yield* Effect.addFinalizer(() => Effect.sync(unwatchTheme))
       tip = makeTip(node)
       sync = controls(node, engine).syncTilt
       engine.jumpToBounds(SHELL_BOUNDS, padding())

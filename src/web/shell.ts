@@ -6,6 +6,7 @@
  * at exactly the same place, then this is removed (Map.ts). There is no
  * landing: the map is the first view.
  */
+import type { Tone } from "../domain/Atlas.ts"
 
 /** The traced island's extent in game metres (public/basemap/meta.json). */
 export const SHELL_BOUNDS = { minX: -9600, minY: -7936, maxX: 2432, maxY: 9472 } as const
@@ -20,19 +21,6 @@ export const DESKTOP_MIN_WIDTH = 640
 export const FIT_PADDING = {
   desktop: { top: 28, right: 72, bottom: 28, left: 440 },
   phone: { top: 64, right: 6, bottom: 104, left: 6 }
-} as const
-
-/** The map at night (DESIGN.md): mangrove-black water, warm dark land, sodium-lit highways. */
-export const MAP_COLORS = {
-  water: "#0a1416",
-  land: "#1a211d",
-  urban: "#212a26",
-  green: "#162619",
-  sand: "#3a3527",
-  wetland: "#13282a",
-  road: "#c79a5b",
-  minor: "#3e4a45",
-  path: "#34403b"
 } as const
 
 /** The 3D world (/3d/), opened at a view over Vice City at golden hour. */
@@ -59,13 +47,13 @@ export const iconMask = (name: keyof typeof ICON) => `--ico:url("data:image/svg+
 
 /**
  * The four precomputed answers (IntentData.ts), offered as suggestions under
- * the search. `color` is the answer's muted tone (DESIGN.md, "Category colour"); its places are marked in sodium on the map.
+ * the search. `tone` is the answer's category tone (DESIGN.md, "Category colour"); its places are marked in the signal colour on the map.
  */
-export const INTENTS: ReadonlyArray<{ readonly id: IntentId; readonly color: string }> = [
-  { id: "cars", color: "#96a9c4" },
-  { id: "scores", color: "#d39c87" },
-  { id: "flamingos", color: "#c4ab7c" },
-  { id: "plan", color: "#93b394" }
+export const INTENTS: ReadonlyArray<{ readonly id: IntentId; readonly tone: Tone }> = [
+  { id: "cars", tone: "slate" },
+  { id: "scores", tone: "clay" },
+  { id: "flamingos", tone: "brass" },
+  { id: "plan", tone: "sage" }
 ]
 
 /** The search field's placeholder, here and in the app. */
@@ -95,22 +83,29 @@ export const PEEK_HEIGHT = 88
 const box = (p: { readonly top: number; readonly right: number; readonly bottom: number; readonly left: number }) =>
   `top:${p.top}px;right:${p.right}px;bottom:${p.bottom}px;left:${p.left}px;width:calc(100% - ${p.left + p.right}px);height:calc(100% - ${p.top + p.bottom}px)`
 
-/** The search field's magnifier, as style.css draws it in the app's field. */
-const SEARCH_GLYPH = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%239ea89f' stroke-width='2.2' stroke-linecap='round' d='M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13zM15.5 15.5 20 20'/%3E%3C/svg%3E")`
+/** The search field's magnifier, as style.css draws it in the app's field: a mask in the muted text colour. */
+const SEARCH_GLYPH = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' d='M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13zM15.5 15.5 20 20'/%3E%3C/svg%3E")`
 
-/** First-paint CSS: the island exactly where the map will fit it, and the panel where the app's will be. */
+/**
+ * First-paint CSS: the island exactly where the map will fit it, and the
+ * panel where the app's will be. Every colour is a theme custom property
+ * (src/theme/css.ts, inlined just before this), so the first paint is
+ * already in the chosen theme.
+ */
 export const shellCss = () =>
   [
-    `#shell{position:fixed;inset:0;z-index:1;pointer-events:none;background:${MAP_COLORS.water}}`,
+    `#shell{position:fixed;inset:0;z-index:1;pointer-events:none;background:var(--map-water)}`,
     `#shell svg{position:absolute;${box(FIT_PADDING.phone)}}`,
+    `#shell .sl{fill:var(--map-land)}#shell .sg{fill:var(--map-vegetation)}#shell .su{fill:var(--map-urban)}#shell .sr{stroke:var(--map-road)}`,
     // Under the app the server-rendered summary is not seen; it stays in the page for crawlers and agents.
     `#about{visibility:hidden}`,
-    `.sp{position:absolute;left:0;right:0;bottom:0;height:calc(${PEEK_HEIGHT}px + env(safe-area-inset-bottom));box-sizing:border-box;padding:28px 12px 0;background:#121b18;box-shadow:inset 0 1px 0 rgba(241,234,220,.1);border-radius:20px 20px 0 0}`,
+    `.sp{position:absolute;left:0;right:0;bottom:0;height:calc(${PEEK_HEIGHT}px + env(safe-area-inset-bottom));box-sizing:border-box;padding:28px 12px 0;background:var(--sheet);box-shadow:inset 0 1px 0 var(--lit);border-radius:var(--radius-sheet) var(--radius-sheet) 0 0}`,
     // The grab handle, as Sheet.ts draws it.
-    `.sp:before{content:"";position:absolute;left:50%;top:9px;width:36px;height:5px;margin-left:-18px;border-radius:3px;background:rgba(241,234,220,.28)}`,
-    `.sp-r{display:flex;gap:8px}.sp-b{flex:none;width:48px;height:48px;box-sizing:border-box;border:1px solid rgba(241,234,220,.12);border-radius:6px;background:#1b2622}`,
-    `.sp-i{flex:1;height:48px;box-sizing:border-box;display:flex;align-items:center;padding:0 14px 0 44px;border:1px solid rgba(241,234,220,.12);border-radius:6px;background:#1b2622 ${SEARCH_GLYPH} no-repeat 14px center/19px;color:#9ea89f;font:16px ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}`,
+    `.sp:before{content:"";position:absolute;left:50%;top:9px;width:36px;height:5px;margin-left:-18px;border-radius:3px;background:var(--rule-strong)}`,
+    `.sp-r{display:flex;gap:8px}.sp-b{flex:none;width:48px;height:48px;box-sizing:border-box;border:1px solid var(--rule);border-radius:var(--radius-plate);background:var(--raised)}`,
+    `.sp-i{position:relative;flex:1;height:48px;box-sizing:border-box;display:flex;align-items:center;padding:0 14px 0 44px;border:1px solid var(--rule);border-radius:var(--radius-plate);background:var(--raised);color:var(--muted);font:16px ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}`,
+    `.sp-i:before{content:"";position:absolute;left:14px;top:calc(50% - 9.5px);width:19px;height:19px;background:var(--muted);-webkit-mask:${SEARCH_GLYPH} center/19px no-repeat;mask:${SEARCH_GLYPH} center/19px no-repeat}`,
     `@media (min-width:${DESKTOP_MIN_WIDTH}px){#shell svg{${box(FIT_PADDING.desktop)}}` +
-      `.sp{left:12px;top:12px;bottom:12px;width:400px;height:auto;padding:12px;border:1px solid rgba(241,234,220,.12);border-radius:12px}.sp:before{display:none}` +
+      `.sp{left:12px;top:12px;bottom:12px;width:400px;height:auto;padding:12px;border:1px solid var(--rule);border-radius:var(--radius-panel)}.sp:before{display:none}` +
       `.sp-r{margin-top:32px}.sp-i{height:44px;font-size:14px}.sp-b{width:44px;height:44px}}`
   ].join("")

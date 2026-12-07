@@ -188,7 +188,8 @@ export const AttachEdgeSwipe = Mount.makeStream(
         rightOnly: true,
         draw: (dx) => {
           node.style.transform = dx ? `translate3d(${dx}px,0,0)` : ""
-          node.style.boxShadow = dx > 0 ? `-12px 0 24px -12px rgba(0,0,0,${Math.min(0.6, dx / 200)})` : ""
+          // The theme's shadow colour, deepening with the drag.
+          node.style.boxShadow = dx > 0 ? `-12px 0 24px -12px rgb(from var(--shadow) r g b / ${Math.min(0.6, dx / 200)})` : ""
           node.style.opacity = dx > 0 ? String(1 - Math.min(0.5, dx / (node.offsetWidth || 360))) : ""
         },
         done: () => Queue.offerUnsafe(queue, undefined)
