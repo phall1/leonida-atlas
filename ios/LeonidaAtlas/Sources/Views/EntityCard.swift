@@ -29,9 +29,12 @@ struct EntityCard: View {
             Section {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
-                        Label(EntityType.name(e.type), systemImage: EntityType.symbol(e.type))
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(color)
+                        Label {
+                            Text(EntityType.name(e.type)).foregroundStyle(Theme.salt)
+                        } icon: {
+                            Image(systemName: EntityType.symbol(e.type)).foregroundStyle(color)
+                        }
+                        .archivo(.text(weight: 600), 14, relativeTo: .footnote)
                         ChapterBadge(chapter: e.chapterInfo.chapter)
                         Spacer()
                         StatusDot(status: e.verification)
@@ -48,15 +51,16 @@ struct EntityCard: View {
                     }
                     if let take = e.take {
                         Text(take)
-                            .display(34, weight: 850, width: 112, relativeTo: .largeTitle)
-                            .foregroundStyle(Theme.accent)
+                            .display(44, relativeTo: .largeTitle)
+                            .foregroundStyle(Theme.bleach)
                             .accessibilityLabel("Take \(take)")
                     }
                 }
                 .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+                .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 12, trailing: 20))
+                .listRowSeparator(.hidden)
             }
-            .listRowBackground(Theme.raised)
+            .listRowBackground(Theme.asphalt)
 
             if !ratings.isEmpty {
                 Section("Ratings") {
@@ -71,7 +75,7 @@ struct EntityCard: View {
                         .accessibilityLabel("\(r.label) \(String(format: "%.1f", r.value)) out of 10, \(r.status.name)")
                     }
                 }
-                .listRowBackground(Theme.raised)
+                .listRowBackground(Theme.asphalt)
             }
 
             if !places.isEmpty {
@@ -89,7 +93,7 @@ struct EntityCard: View {
                 } header: {
                     Text(e.type == "vehicle" ? "Spawns" : "On the map")
                 }
-                .listRowBackground(Theme.raised)
+                .listRowBackground(Theme.asphalt)
             }
 
             if !lines.isEmpty {
@@ -104,7 +108,7 @@ struct EntityCard: View {
                         .accessibilityElement(children: .combine)
                     }
                 }
-                .listRowBackground(Theme.raised)
+                .listRowBackground(Theme.asphalt)
             }
 
             let linked = detail.linked
@@ -125,7 +129,7 @@ struct EntityCard: View {
                         .cardSource(.entity(l.id), in: cards)
                     }
                 }
-                .listRowBackground(Theme.raised)
+                .listRowBackground(Theme.asphalt)
             }
 
             if !detail.unknown.isEmpty {
@@ -138,7 +142,7 @@ struct EntityCard: View {
                 } footer: {
                     Text("These stay unknown until a source records them. Know one? Open a data correction on GitHub.")
                 }
-                .listRowBackground(Theme.raised)
+                .listRowBackground(Theme.asphalt)
             }
 
             if !detail.citations.isEmpty {
@@ -154,7 +158,7 @@ struct EntityCard: View {
                         }
                     }
                 }
-                .listRowBackground(Theme.raised)
+                .listRowBackground(Theme.asphalt)
             }
         }
         .sheetList()
@@ -195,13 +199,13 @@ struct EntityCard: View {
             }
             if e.type == "collectible", e.id == "collectible:\(Hunt.flamingoCategory)" {
                 Button { model.open(intent: .flamingos) } label: { Label("Hunt", systemImage: "bird.fill").dockButton() }
-                    .buttonStyle(.bordered)
+                    .secondaryAction()
             }
             if let url = URL(string: e.url) {
                 ShareLink(item: url, subject: Text(e.name)) {
                     Image(systemName: "square.and.arrow.up").font(.body.weight(.semibold)).frame(width: 28)
                 }
-                .buttonStyle(.bordered)
+                .secondaryAction()
                 .accessibilityLabel("Share \(e.name)")
             }
         }

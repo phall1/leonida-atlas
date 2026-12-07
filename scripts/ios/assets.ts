@@ -7,7 +7,7 @@
  */
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { INK, markSvg } from "../../src/web/brand.ts"
+import { INK, markSvg, SODIUM } from "../../src/web/brand.ts"
 
 const { default: sharp } = await import("sharp")
 const root = new URL("../../", import.meta.url).pathname
@@ -46,7 +46,7 @@ for (const scale of [1, 2, 3]) {
   await sharp(Buffer.from(svg)).png({ compressionLevel: 9 }).toFile(join(launch, `LaunchMark@${scale}x.png`))
 }
 set("LaunchBackground.colorset", { colors: [{ color: rgb(INK), idiom: "universal" }], info })
-set("AccentColor.colorset", { colors: [{ color: rgb("#ffb05c"), idiom: "universal" }], info })
+set("AccentColor.colorset", { colors: [{ color: rgb(SODIUM), idiom: "universal" }], info })
 
 // The landing's hero: our own render of Vice City at golden hour.
 const hero = set("Hero.imageset", { images: [{ filename: "Hero.jpg", idiom: "universal" }], info })

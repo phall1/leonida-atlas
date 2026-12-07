@@ -23,7 +23,7 @@ struct RankingView: View {
                 } footer: {
                     if let note = bundle.page.coverage.first?.note { Text(note) }
                 }
-                .listRowBackground(Theme.raised)
+                .listRowBackground(Theme.asphalt)
             case let .failed(error):
                 FailureView(error: error) { await model.loadRanking(intent) }
             default:
@@ -115,7 +115,7 @@ struct ScoreRowView: View {
             if let take = row.take {
                 Text(take)
                     .font(.headline.monospacedDigit())
-                    .foregroundStyle(Theme.accent)
+                    .foregroundStyle(Theme.bleach)
                     .accessibilityLabel("Take \(take)")
             }
         }

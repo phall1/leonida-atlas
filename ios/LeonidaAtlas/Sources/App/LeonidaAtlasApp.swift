@@ -11,7 +11,8 @@ struct LeonidaAtlasApp: App {
             RootView()
                 .environment(model)
                 .preferredColorScheme(.dark)
-                .tint(Theme.sun)
+                .tint(Theme.sodium)
+                .foregroundStyle(Theme.bleach, Theme.salt)
                 .task {
                     // `-AtlasOpenURL leonida-atlas://…` at launch (UI checks, `simctl launch`): open a link without the system prompt.
                     if let link = UserDefaults.standard.string(forKey: "AtlasOpenURL"), let url = URL(string: link) { model.openLink(url) }

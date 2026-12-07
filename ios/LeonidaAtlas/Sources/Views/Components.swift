@@ -12,9 +12,9 @@ struct PlaceRowLabel: View {
             Circle()
                 .fill(Color(hex: color))
                 .frame(width: 10, height: 10)
-                .overlay { Circle().stroke(.white.opacity(0.25), lineWidth: 1) }
+                .overlay { Circle().stroke(Theme.night.opacity(0.6), lineWidth: 1) }
             VStack(alignment: .leading, spacing: 2) {
-                Text(name).font(.body.weight(.medium)).lineLimit(1)
+                Text(name).archivo(.text(weight: 600), 16).lineLimit(1)
                 if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
             }
             Spacer(minLength: 4)
@@ -41,11 +41,12 @@ struct ChapterBadge: View {
 
     var body: some View {
         if let chapter {
-            Text("CH \(chapter)")
-                .font(.caption2.weight(.bold).monospacedDigit())
-                .tracking(0.6)
-                .foregroundStyle(.secondary)
-                .accessibilityLabel("Chapter \(chapter)")
+            Text("Chapter \(chapter)")
+                .archivo(.text(weight: 600), 12, relativeTo: .caption1)
+                .foregroundStyle(Theme.salt)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(Theme.kerb, in: .rect(cornerRadius: Theme.Radius.tag))
         }
     }
 }
@@ -53,31 +54,31 @@ struct ChapterBadge: View {
 /// A 0–10 rating as a bar.
 struct RatingBar: View {
     let value: Double
-    var color: Color = Theme.sun
+    var color: Color = Theme.sodium
 
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.1))
-                Capsule().fill(color).frame(width: max(6, geo.size.width * min(1, value / 10)))
+                Rectangle().fill(Theme.rule)
+                Rectangle().fill(color).frame(width: max(4, geo.size.width * min(1, value / 10)))
             }
         }
-        .frame(height: 6)
+        .frame(height: 4)
+        .clipShape(.rect(cornerRadius: 1))
         .accessibilityHidden(true)
     }
 }
 
-/// A big rank number for ranked lists, in the display face.
+/// The rank, set large like a magazine's top ten; the leader larger still.
 struct RankNumber: View {
     let rank: Int
     let color: Color
 
     var body: some View {
         Text("\(rank)")
-            .display(26, weight: 850, width: 112, relativeTo: .title2)
-            .monospacedDigit()
-            .foregroundStyle(rank <= 3 ? color : Color.white.opacity(0.35))
-            .frame(minWidth: 34, alignment: .leading)
+            .display(rank == 1 ? 44 : 28, relativeTo: rank == 1 ? .largeTitle : .title1)
+            .foregroundStyle(rank == 1 ? Theme.bleach : Theme.salt)
+            .frame(minWidth: 36, alignment: .leading)
             .accessibilityHidden(true)
     }
 }
@@ -94,7 +95,7 @@ struct FailureView: View {
             Text(error.message)
         } actions: {
             Button("Try again") { Task { await retry() } }
-                .buttonStyle(.bordered)
+                .secondaryAction()
         }
     }
 }
@@ -105,7 +106,7 @@ struct LoadingRows: View {
 
     var body: some View {
         ForEach(0..<count, id: \.self) { _ in
-            PlaceRowLabel(name: "Loading a place name", detail: "Category · Area", color: "#334155", trailing: nil)
+            PlaceRowLabel(name: "Loading a place name", detail: "Category · Area", color: "#3e4a45", trailing: nil)
                 .redacted(reason: .placeholder)
         }
         .accessibilityLabel("Loading")
@@ -118,36 +119,29 @@ struct Dock<Content: View>: View {
 
     var body: some View {
         HStack(spacing: 10) { content }
-            .controlSize(.large)
             .padding(.horizontal, 16)
             .padding(.top, 10)
             .padding(.bottom, 6)
-            .background(alignment: .top) { Rectangle().fill(Theme.rule).frame(height: 0.5) }
-            .background(.bar)
+            .background(alignment: .top) { Rectangle().fill(Theme.rule).frame(height: 1) }
+            .background(Theme.asphalt)
     }
 }
 
 extension View {
-    /// A prominent dock button that fills the width it gets.
+    /// A dock button's label, filling the width it gets.
     func dockButton() -> some View {
-        font(.body.weight(.semibold)).frame(maxWidth: .infinity)
+        frame(maxWidth: .infinity)
     }
 }
 
 extension View {
-    /// A list in the sheet: grouped, on the sheet's glass, starting right under the bar.
+    /// A list in the sheet: rows on hairline rules, on asphalt, nothing boxed.
     func sheetList() -> some View {
-        listStyle(.insetGrouped)
+        listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .background(Theme.ink)
-            .listSectionSpacing(.compact)
+            .background(Theme.asphalt)
+            .listRowSeparatorTint(Theme.rule)
+            .listSectionSeparator(.hidden)
             .contentMargins(.top, 4, for: .scrollContent)
-    }
-}
-
-extension View {
-    /// The one primary action on a screen: accent fill, ink text.
-    func primaryAction() -> some View {
-        buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(Theme.ink)
     }
 }

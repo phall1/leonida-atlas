@@ -25,8 +25,9 @@ enum Intent: String, CaseIterable, Identifiable, Hashable, Sendable, Codable {
         }
     }
 
-    /// The chrome has one accent; an intent's own colour (`hex`) marks its places on the map.
-    var color: Color { Theme.accent }
+    /// Marks in the chrome are bleach: sodium is kept for the one action per view, and an
+    /// intent's own colour (`hex`) marks its places on the map.
+    var color: Color { Theme.bleach }
 
     var hex: String {
         switch self {
@@ -87,6 +88,29 @@ enum BundledData {
     static func ranking(_ intent: Intent) -> RankingBundle? { load(RankingBundle.self, "intent-\(intent.rawValue).json") }
     static var plan: PlanBundle? { load(PlanBundle.self, "intent-plan.json") }
     static var hunt: HuntBundle? { load(HuntBundle.self, "intent-flamingos.json") }
+}
+
+/// The number each intent leads with on the landing (`intentFigure` in `src/web/shell.ts`):
+/// cars ranked, scores ranked, flamingos, chapters planned. Read once from the bundled answers.
+enum IntentFigure {
+    private struct Total: Decodable {
+        struct Page: Decodable { var total: Double }
+        var page: Page
+    }
+
+    private struct Chapters: Decodable {
+        struct Chapter: Decodable { var chapter: Int }
+        var chapters: [Chapter]
+    }
+
+    static let all: [Intent: Int] = {
+        var out: [Intent: Int] = [.flamingos: Hunt.flamingoTotal]
+        for intent in [Intent.cars, .scores] {
+            if let t = BundledData.load(Total.self, "intent-\(intent.rawValue).json"), t.page.total > 0 { out[intent] = Int(t.page.total) }
+        }
+        if let c = BundledData.load(Chapters.self, "intent-plan.json"), !c.chapters.isEmpty { out[.plan] = c.chapters.count }
+        return out
+    }()
 }
 
 /// Queries the API answers the same intents with, when nothing was bundled.

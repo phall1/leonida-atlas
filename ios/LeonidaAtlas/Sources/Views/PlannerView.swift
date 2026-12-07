@@ -12,13 +12,14 @@ struct PlannerView: View {
             Section {
                 chapterPicker(chapter)
                     .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                    .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 8, trailing: 20))
+                    .listRowSeparator(.hidden)
             } header: {
                 Text("Your chapter")
             } footer: {
                 Text("The planner shows what is open by then, with the evidence for each lock.")
             }
-            .listRowBackground(Theme.raised)
+            .listRowBackground(Theme.asphalt)
             switch model.plans[chapter] ?? .idle {
             case let .loaded(plan):
                 ForEach(plan.sections.filter { !$0.candidates.isEmpty }) { section in
@@ -29,7 +30,7 @@ struct PlannerView: View {
                     } footer: {
                         Text(section.note).lineLimit(3)
                     }
-                    .listRowBackground(Theme.raised)
+                    .listRowBackground(Theme.asphalt)
                 }
             case let .failed(error):
                 FailureView(error: error) { await model.loadPlan(chapter) }
@@ -48,16 +49,16 @@ struct PlannerView: View {
         HStack(spacing: 0) {
             ForEach(1...5, id: \.self) { n in
                 Button {
-                    withAnimation(.snappy(duration: 0.3)) { model.setChapter(n) }
+                    withAnimation(Motion.small) { model.setChapter(n) }
                 } label: {
                     VStack(spacing: 6) {
                         Text("\(n)")
-                            .display(28, weight: n == current ? 850 : 500, width: 112, relativeTo: .title2)
-                            .foregroundStyle(n == current ? Color.white : Color.white.opacity(0.4))
+                            .display(28, relativeTo: .title2)
+                            .foregroundStyle(n == current ? Theme.bleach : Theme.salt)
                         ZStack {
                             Rectangle().fill(Theme.rule).frame(height: 1)
                             if n == current {
-                                Rectangle().fill(Theme.accent).frame(height: 3).matchedGeometryEffect(id: "chapter", in: pill)
+                                Rectangle().fill(Theme.sodium).frame(height: 3).matchedGeometryEffect(id: "chapter", in: pill)
                             }
                         }
                         .frame(height: 3)
@@ -90,7 +91,7 @@ struct PlannerView: View {
                 }
                 Spacer(minLength: 8)
                 if let value = Planner.value(kind, c) {
-                    Text(value).font(.subheadline.weight(.semibold).monospacedDigit()).foregroundStyle(Theme.accent)
+                    Text(value).display(20, relativeTo: .headline).foregroundStyle(Theme.bleach)
                 }
             }
         }

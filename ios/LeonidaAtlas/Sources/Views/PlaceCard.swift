@@ -47,9 +47,10 @@ struct PlaceCard: View {
                     .foregroundStyle(.secondary)
                 }
                 .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
+                .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 12, trailing: 20))
+                .listRowSeparator(.hidden)
             }
-            .listRowBackground(Theme.raised)
+            .listRowBackground(Theme.asphalt)
 
             if let described = model.placeEntities[id], !described.isEmpty {
                 Section("About it") {
@@ -72,7 +73,7 @@ struct PlaceCard: View {
                         .cardSource(.entity(d.id), in: cards)
                     }
                 }
-                .listRowBackground(Theme.raised)
+                .listRowBackground(Theme.asphalt)
             }
 
             if !detail.nearby.isEmpty {
@@ -84,7 +85,7 @@ struct PlaceCard: View {
                         }
                     }
                 }
-                .listRowBackground(Theme.raised)
+                .listRowBackground(Theme.asphalt)
             }
 
             Section {
@@ -92,7 +93,7 @@ struct PlaceCard: View {
                 LabeledContent("Sources", value: p.sources.joined(separator: ", "))
                 LabeledContent("Confidence", value: p.confidence)
             }
-            .listRowBackground(Theme.raised)
+            .listRowBackground(Theme.asphalt)
             .font(.footnote)
         }
         .sheetList()
@@ -117,7 +118,7 @@ struct PlaceCard: View {
                 } label: {
                     Label(found ? "Found" : "Mark found", systemImage: found ? "checkmark.circle.fill" : "circle").dockButton()
                 }
-                .buttonStyle(.bordered)
+                .secondaryAction()
                 .tint(found ? .green : nil)
                 .accessibilityAddTraits(found ? .isSelected : [])
             }
@@ -125,7 +126,7 @@ struct PlaceCard: View {
                 ShareLink(item: url, subject: Text(p.name)) {
                     Image(systemName: "square.and.arrow.up").font(.body.weight(.semibold)).frame(width: 28)
                 }
-                .buttonStyle(.bordered)
+                .secondaryAction()
                 .accessibilityLabel("Share \(p.name)")
             }
         }
@@ -143,7 +144,7 @@ struct CategoryView: View {
         List {
             if let cat {
                 Section { Text(cat.description).font(.subheadline).foregroundStyle(.secondary) }
-                .listRowBackground(Theme.raised)
+                .listRowBackground(Theme.asphalt)
             }
             switch model.categoryPlaces[id] ?? .idle {
             case let .loaded(hits):
@@ -154,6 +155,7 @@ struct CategoryView: View {
                                           trailing: hit.distance.map { Distance.text($0) })
                         }
                         .cardSource(.place(hit.place.id), in: cards)
+                        .listRowBackground(Theme.asphalt)
                         .swipeActions(edge: .trailing) {
                             Button("Map", systemImage: "map") { model.show(hit.place.position) }.tint(.blue)
                         }
@@ -190,7 +192,7 @@ struct ResultsView: View {
                             }
                         }
                     }
-                    .listRowBackground(Theme.raised)
+                    .listRowBackground(Theme.asphalt)
                 }
                 Section(result.hits.isEmpty ? "Nothing found" : "\(Int(result.total)) places") {
                     ForEach(result.hits) { hit in
@@ -199,6 +201,7 @@ struct ResultsView: View {
                                           color: model.category(hit.place.category)?.color ?? "#94a3b8", trailing: hit.distance.map { Distance.text($0) })
                         }
                         .cardSource(.place(hit.place.id), in: cards)
+                        .listRowBackground(Theme.asphalt)
                     }
                 }
                 if let things = model.local(query)?.things, !things.isEmpty {
@@ -209,7 +212,7 @@ struct ResultsView: View {
                             }
                         }
                     }
-                    .listRowBackground(Theme.raised)
+                    .listRowBackground(Theme.asphalt)
                 }
             case let .failed(error):
                 FailureView(error: error) { await model.loadResults(query) }

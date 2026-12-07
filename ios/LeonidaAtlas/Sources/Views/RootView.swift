@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The map, always there, with the landing over it until the player picks
-/// something, then the sheet and a few glass controls.
+/// something, then the sheet and a few plates over the map.
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @State private var safeTop: CGFloat = 59
@@ -30,7 +30,8 @@ struct RootView: View {
                 .presentationDetents(SheetHeight.all, selection: $model.detent)
                 .presentationBackgroundInteraction(.enabled(upThrough: .medium))
                 .presentationDragIndicator(.visible)
-                .presentationBackground(Theme.ink)
+                .presentationBackground(Theme.asphalt)
+                .presentationCornerRadius(Theme.Radius.sheet)
                 .interactiveDismissDisabled()
                 .onGeometryChange(for: CGFloat.self) { ($0.size.height / 8).rounded() * 8 } action: { height in
                     model.map.send(.setInsets(MapInsets(top: safeTop + 52, right: 60, bottom: min(height, 520), left: 8)))
@@ -49,47 +50,41 @@ struct RootView: View {
     }
 }
 
-/// Glass controls over the map: home, layers, tilt; a peek at a held place; a toast.
+/// Plates over the map (DESIGN.md HUD buttons): home, layers, tilt; a peek at a held place; a toast.
 struct MapChrome: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 10) {
             HStack(alignment: .top) {
                 Button { model.goHome() } label: {
-                    AtlasMark(size: 20)
-                        .frame(width: 44, height: 44)
+                    AtlasMark(size: 18)
                 }
-                .glassEffect(.regular.interactive(), in: .circle)
+                .buttonStyle(PlateButtonStyle())
                 .accessibilityLabel("Home")
 
                 Spacer()
 
-                GlassEffectContainer(spacing: 8) {
-                    VStack(spacing: 8) {
-                        LayersMenu()
-                        Button { model.toggleTilt() } label: {
-                            Text(model.tilted ? "2D" : "3D")
-                                .font(.callout.weight(.bold).monospaced())
-                                .frame(width: 44, height: 44)
-                        }
-                        .glassEffect(.regular.interactive(), in: .circle)
-                        .accessibilityLabel(model.tilted ? "Flat map" : "Tilt the map into 3D")
-                        Button { model.map.send(.reset) } label: {
-                            Image(systemName: "scope")
-                                .font(.system(size: 17, weight: .semibold))
-                                .frame(width: 44, height: 44)
-                        }
-                        .glassEffect(.regular.interactive(), in: .circle)
-                        .accessibilityLabel("Show all of Leonida")
+                VStack(spacing: 8) {
+                    LayersMenu()
+                    Button { model.toggleTilt() } label: {
+                        Text("3D").display(17, relativeTo: .callout)
                     }
+                    .buttonStyle(PlateButtonStyle(on: model.tilted))
+                    .accessibilityLabel(model.tilted ? "Flat map" : "Tilt the map into 3D")
+                    .accessibilityAddTraits(model.tilted ? .isSelected : [])
+                    Button { model.map.send(.reset) } label: {
+                        Image(systemName: "scope").font(.system(size: 17, weight: .semibold))
+                    }
+                    .buttonStyle(PlateButtonStyle())
+                    .accessibilityLabel("Show all of Leonida")
                 }
             }
-            .foregroundStyle(.white)
 
             if let peek = model.peek {
                 PeekCard(peek: peek)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
             Spacer()
         }
@@ -98,15 +93,15 @@ struct MapChrome: View {
             if let toast = model.toast {
                 Toast(text: toast)
                     .padding(.top, 4)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                     .task(id: toast) {
                         try? await Task.sleep(for: .seconds(3.2))
                         withAnimation { model.toast = nil }
                     }
             }
         }
-        .animation(.spring(duration: 0.35), value: model.peek)
-        .animation(.spring(duration: 0.35), value: model.toast)
+        .animation(Motion.page(reduced: reduceMotion), value: model.peek)
+        .animation(Motion.page(reduced: reduceMotion), value: model.toast)
     }
 }
 
@@ -129,11 +124,12 @@ struct LayersMenu: View {
                 Text("Layers load with the catalog")
             }
         } label: {
-            Image(systemName: model.hiddenLayers.isEmpty ? "square.3.layers.3d" : "square.3.layers.3d.top.filled")
+            Image(systemName: "square.3.layers.3d")
                 .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(model.hiddenLayers.isEmpty ? Theme.bleach : Theme.sodium)
                 .frame(width: 44, height: 44)
+                .plate()
         }
-        .glassEffect(.regular.interactive(), in: .circle)
         .accessibilityLabel("Map layers")
     }
 }
@@ -143,11 +139,12 @@ struct Toast: View {
 
     var body: some View {
         Text(text)
-            .font(.subheadline.weight(.semibold))
+            .archivo(.text(weight: 600), 14, relativeTo: .subheadline)
+            .foregroundStyle(Theme.bleach)
             .multilineTextAlignment(.center)
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .glassEffect(.regular, in: .capsule)
+            .plate()
             .padding(.horizontal, 64)
             .accessibilityAddTraits(.updatesFrequently)
     }
@@ -163,31 +160,33 @@ struct PeekCard: View {
         HStack(spacing: 12) {
             Circle().fill(Color(hex: place.color)).frame(width: 12, height: 12)
             VStack(alignment: .leading, spacing: 2) {
-                Text(place.name).font(.headline).lineLimit(1)
+                Text(place.name).archivo(.text(weight: 600), 16).foregroundStyle(Theme.bleach).lineLimit(1)
                 HStack(spacing: 6) {
-                    Text(place.categoryName).foregroundStyle(Color(hex: place.color))
+                    Text(place.categoryName)
                     if let me = model.me {
-                        Text(Distance.text(Distance.between(me, place.position))).foregroundStyle(.secondary)
+                        Text(Distance.text(Distance.between(me, place.position)))
                     }
                 }
                 .font(.footnote)
+                .foregroundStyle(Theme.salt)
             }
             Spacer(minLength: 4)
             Button("Open") {
                 model.peek = nil
                 model.open(.place(place.id))
             }
-            .buttonStyle(.glassProminent)
+            .buttonStyle(PrimaryButtonStyle())
+            .fixedSize()
             Button {
                 model.peek = nil
             } label: {
-                Image(systemName: "xmark").font(.footnote.weight(.bold))
+                Image(systemName: "xmark").font(.footnote.weight(.bold)).foregroundStyle(Theme.salt).frame(width: 36, height: 44)
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.plain)
             .accessibilityLabel("Close")
         }
         .padding(12)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        .plate(radius: 12)
         .task(id: peek) {
             try? await Task.sleep(for: .seconds(6))
             if model.peek == peek { model.peek = nil }

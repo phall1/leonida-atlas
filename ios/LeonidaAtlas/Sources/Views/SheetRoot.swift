@@ -72,9 +72,11 @@ struct SheetHome: View {
                     startHere
                 }
             }
-            .listStyle(.insetGrouped)
+            .listStyle(.plain)
+            .listRowSeparatorTint(Theme.rule)
+            .listSectionSeparator(.hidden)
             .scrollContentBackground(.hidden)
-            .background(Theme.ink)
+            .background(Theme.asphalt)
             .scrollDismissesKeyboard(.immediately)
             .contentMargins(.top, 0, for: .scrollContent)
         }
@@ -87,13 +89,13 @@ struct SheetHome: View {
 
     @ViewBuilder private var startHere: some View {
         Section {
-            ForEach(Array(Intent.allCases.enumerated()), id: \.element) { n, intent in
-                IntentRow(number: n + 1, intent: intent, subtitle: intent.subtitle) { model.open(intent: intent) }
+            ForEach(Intent.allCases) { intent in
+                IntentRow(intent: intent, figure: IntentFigure.all[intent], subtitle: intent.subtitle) { model.open(intent: intent) }
                     .cardSource(.intent(intent), in: cards)
                     .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
             }
         }
-        .listRowBackground(Theme.raised)
+        .listRowBackground(Theme.asphalt)
 
         if !model.recents.isEmpty {
             Section("Recent") {
@@ -104,7 +106,7 @@ struct SheetHome: View {
                     .swipeActions { Button("Forget", systemImage: "trash", role: .destructive) { model.forgetRecent(q) } }
                 }
             }
-            .listRowBackground(Theme.raised)
+            .listRowBackground(Theme.asphalt)
         }
 
         Section("Popular") {
@@ -114,7 +116,7 @@ struct SheetHome: View {
                 }
             }
         }
-        .listRowBackground(Theme.raised)
+        .listRowBackground(Theme.asphalt)
 
         Section {
             Link(destination: URL(string: "https://gta.phall.io/about")!) {
@@ -126,7 +128,7 @@ struct SheetHome: View {
         } footer: {
             Text("A fan project. Not affiliated with Rockstar Games or Take-Two Interactive. Facts carry their source; unknown means no source says.")
         }
-        .listRowBackground(Theme.raised)
+        .listRowBackground(Theme.asphalt)
     }
 }
 
@@ -154,8 +156,8 @@ struct SearchField: View {
         }
         .padding(.horizontal, 14)
         .frame(minHeight: 48)
-        .background(Theme.raised, in: .rect(cornerRadius: 12))
-        .overlay { RoundedRectangle(cornerRadius: 12).stroke(Theme.rule, lineWidth: 0.5) }
+        .background(Theme.kerb, in: .rect(cornerRadius: Theme.Radius.plate))
+        .overlay { RoundedRectangle(cornerRadius: Theme.Radius.plate).stroke(Theme.rule, lineWidth: 1) }
     }
 }
 
@@ -182,7 +184,7 @@ struct LocalResults: View {
                 .foregroundStyle(.primary)
                 .cardSource(.intent(intent), in: cards)
             }
-            .listRowBackground(Theme.raised)
+            .listRowBackground(Theme.asphalt)
         }
         if !found.things.isEmpty {
             Section("Records") {
@@ -201,7 +203,7 @@ struct LocalResults: View {
                     .cardSource(.entity(thing.id), in: cards)
                 }
             }
-            .listRowBackground(Theme.raised)
+            .listRowBackground(Theme.asphalt)
         }
         if !found.places.isEmpty {
             Section("Places") {
@@ -216,7 +218,7 @@ struct LocalResults: View {
                     }
                 }
             }
-            .listRowBackground(Theme.raised)
+            .listRowBackground(Theme.asphalt)
         }
         if !found.categories.isEmpty {
             Section("Kinds of place") {
@@ -226,13 +228,13 @@ struct LocalResults: View {
                     }
                 }
             }
-            .listRowBackground(Theme.raised)
+            .listRowBackground(Theme.asphalt)
         }
         Section {
             Button { model.submit(found.query) } label: {
                 Label("Search the atlas for “\(found.query)”", systemImage: "text.magnifyingglass")
             }
         }
-        .listRowBackground(Theme.raised)
+        .listRowBackground(Theme.asphalt)
     }
 }

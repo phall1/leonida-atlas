@@ -12,15 +12,16 @@ struct HuntView: View {
             Section {
                 HuntHeader(found: progress.found, total: progress.total, measuredFromMe: model.me != nil)
                     .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                    .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 8, trailing: 20))
+                    .listRowSeparator(.hidden)
             }
-            .listRowBackground(Theme.raised)
+            .listRowBackground(Theme.asphalt)
             switch model.hunt {
             case let .loaded(hits):
                 let open = hits.filter { !model.isFound($0.place.id) }
                 let done = hits.filter { model.isFound($0.place.id) }
                 Section("To find · \(open.count)") {
-                    ForEach(open) { hit in row(hit, found: false) }
+                    ForEach(open) { hit in row(hit, found: false).listRowBackground(Theme.asphalt) }
                 }
                 if !done.isEmpty {
                     Section(isExpanded: $showFound) {
@@ -28,7 +29,7 @@ struct HuntView: View {
                     } header: {
                         Text("Found · \(done.count)")
                     }
-                    .listRowBackground(Theme.raised)
+                    .listRowBackground(Theme.asphalt)
                 }
             case let .failed(error):
                 FailureView(error: error) { await model.loadHunt() }
@@ -52,7 +53,7 @@ struct HuntView: View {
                 }
             }
         }
-        .animation(.snappy, value: model.found)
+        .animation(Motion.small, value: model.found)
         .task { await model.loadHunt() }
     }
 
@@ -97,7 +98,7 @@ struct HuntView: View {
         }
         .swipeActions(edge: .trailing) {
             Button("Map", systemImage: "map") { model.show(hit.place.position, zoom: 17) }.tint(.blue)
-            Button("Route", systemImage: "car") { Task { await model.requestRoute(to: hit.place.position) } }.tint(Theme.sun)
+            Button("Route", systemImage: "car") { Task { await model.requestRoute(to: hit.place.position) } }.tint(Theme.sodium)
         }
         .contextMenu {
             Button(found ? "Mark not found" : "Mark found", systemImage: found ? "arrow.uturn.backward" : "checkmark") { model.toggleFound(hit.place.id) }
@@ -115,13 +116,13 @@ struct HuntHeader: View {
     var body: some View {
         HStack(spacing: 18) {
             ZStack {
-                Circle().stroke(.white.opacity(0.1), lineWidth: 9)
+                Circle().stroke(Theme.rule, lineWidth: 6)
                 Circle()
                     .trim(from: 0, to: CGFloat(found) / CGFloat(max(total, 1)))
-                    .stroke(Intent.flamingos.color, style: StrokeStyle(lineWidth: 9, lineCap: .round))
+                    .stroke(Intent.flamingos.color, style: StrokeStyle(lineWidth: 6, lineCap: .butt))
                     .rotationEffect(.degrees(-90))
                 VStack(spacing: 0) {
-                    Text("\(found)").display(30, weight: 850, width: 112, relativeTo: .title1).monospacedDigit().contentTransition(.numericText())
+                    Text("\(found)").display(30, relativeTo: .title1).monospacedDigit().contentTransition(.numericText())
                     Text("of \(total)").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                 }
             }
