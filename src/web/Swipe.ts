@@ -152,7 +152,8 @@ const horizontalDrag = (node: HTMLElement, d: Drag) => {
   }
 }
 
-const SIDEWAYS = ".chip-row, .shelf, input"
+/** What moves sideways itself (text selection in the search), so a swipe there is not a gesture. */
+const SIDEWAYS = "input"
 
 export const AttachSwipe = Mount.makeStream(
   "AttachSwipe",

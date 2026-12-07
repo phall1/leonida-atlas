@@ -269,20 +269,12 @@ export class Overlay {
     ctx.globalAlpha = 1
   }
 
-  /** A result pin: a soft glow, a coloured disc and a white rim, with a shadow so it sits on the map. */
-  marker(x: number, y: number, color: string, selected: boolean, t: number, alpha = 1, scale = 1) {
+  /** A result pin: a solid disc with a dark rim and a small shadow so it sits on the map. No glow. */
+  marker(x: number, y: number, color: string, selected: boolean, _t: number, alpha = 1, scale = 1) {
     if (alpha <= 0.01) return
     const ctx = this.ctx
     ctx.globalAlpha = alpha
-    const r = (selected ? 9 : 7) * scale
-    const pulse = selected ? 1 + 0.25 * Math.sin(t / 260) : 1
-    const glow = ctx.createRadialGradient(x, y, r * 0.5, x, y, r * 2.4 * pulse)
-    glow.addColorStop(0, `${color}55`)
-    glow.addColorStop(1, `${color}00`)
-    ctx.fillStyle = glow
-    ctx.beginPath()
-    ctx.arc(x, y, r * 2.4 * pulse, 0, Math.PI * 2)
-    ctx.fill()
+    const r = (selected ? 8 : 6.5) * scale
     ctx.beginPath()
     ctx.arc(x, y + 1.5, r + 1.5, 0, Math.PI * 2)
     ctx.fillStyle = "rgba(4,8,16,0.45)"
@@ -291,8 +283,8 @@ export class Overlay {
     ctx.arc(x, y, r, 0, Math.PI * 2)
     ctx.fillStyle = color
     ctx.fill()
-    ctx.lineWidth = 2.25
-    ctx.strokeStyle = "#ffffff"
+    ctx.lineWidth = 2
+    ctx.strokeStyle = "#0b1311"
     ctx.stroke()
     ctx.globalAlpha = 1
     if (alpha > 0.5) this.reserve(x, y, r + 2)
@@ -312,13 +304,13 @@ export class Overlay {
     ctx.arc(x, y, r, 0, Math.PI * 2)
     ctx.fillStyle = color
     ctx.fill()
-    ctx.lineWidth = 2.25
-    ctx.strokeStyle = "#ffffff"
+    ctx.lineWidth = 2
+    ctx.strokeStyle = "#0b1311"
     ctx.stroke()
     ctx.font = `700 ${count > 99 ? 10.5 : 12}px ${FONT}`
     ctx.textAlign = "center"
     ctx.textBaseline = "middle"
-    ctx.fillStyle = "#06101a"
+    ctx.fillStyle = "#1a1204"
     ctx.fillText(String(count), x, y + 0.5)
     ctx.globalAlpha = 1
     this.reserve(x, y, r + 2)
@@ -334,30 +326,30 @@ export class Overlay {
       ctx.beginPath()
       ctx.arc(x, y, 16 + 22 * e, 0, Math.PI * 2)
       ctx.lineWidth = 2.5 * (1 - k) + 0.5
-      ctx.strokeStyle = `rgba(255,255,255,${0.55 * (1 - k)})`
+      ctx.strokeStyle = `rgba(241,234,220,${0.55 * (1 - k)})`
       ctx.stroke()
       this.animating = true
     }
     // The ring settles in with a small overshoot.
     const s = age < 260 ? 0.6 + 0.4 * Math.sin((age / 260) * Math.PI * 0.62) / Math.sin(Math.PI * 0.62) : 1
     if (age < 260) this.animating = true
-    this.ring(x, y, 16 * s, "#ffffff")
+    this.ring(x, y, 16 * s, "#f1eadc")
   }
 
-  /** The player: a blue dot with a breathing halo. */
+  /** The player ("you"): a sodium dot with a paper rim and a breathing halo. */
   me(x: number, y: number, t: number) {
     const ctx = this.ctx
     const k = (t % 2000) / 2000
     ctx.beginPath()
     ctx.arc(x, y, 8 + 22 * k, 0, Math.PI * 2)
-    ctx.fillStyle = `rgba(56,189,248,${0.35 * (1 - k)})`
+    ctx.fillStyle = `rgba(255,174,26,${0.3 * (1 - k)})`
     ctx.fill()
     ctx.beginPath()
     ctx.arc(x, y, 7.5, 0, Math.PI * 2)
-    ctx.fillStyle = "#38bdf8"
+    ctx.fillStyle = "#ffae1a"
     ctx.fill()
     ctx.lineWidth = 2.5
-    ctx.strokeStyle = "#ffffff"
+    ctx.strokeStyle = "#f1eadc"
     ctx.stroke()
     this.reserve(x, y, 10)
   }

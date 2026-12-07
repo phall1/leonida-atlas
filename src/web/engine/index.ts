@@ -19,7 +19,7 @@
  */
 import { Camera, MAX_PITCH, MAX_ZOOM, MIN_ZOOM, type Padding, type View, scaleAt, wrapAngle } from "./camera.ts"
 import { cluster } from "./cluster.ts"
-import { type Frame, type Lines, type Mesh, type PlaceSet, Renderer, type Style } from "./gl.ts"
+import { type Frame, type Lines, type Mesh, type PlaceSet, Renderer, type Style, TIER_ZOOM } from "./gl.ts"
 import { Overlay } from "./labels.ts"
 import { loadPack, type Pack } from "./pack.ts"
 import { angleDelta, decayOffset, decayVelocity, project, rubberBandInverse, rubberClamp, type Spring, SPRING_SNAPPY, springAt, VelocityTracker } from "./physics.ts"
@@ -99,8 +99,6 @@ type Geometry = {
   readonly lineRanges: Record<string, Array<[number, number, number, number, number, number]>>
 }
 
-/** Where tiers appear (zoom); in step with the dot shader. */
-const TIER_ZOOM = [0, 11.6, 12.8, 14.4]
 /** Region kinds (city, island, nature, district, neighborhood): when their names show. */
 const REGION_ZOOM = [0, 11, 12.3, 12.3, 13.4]
 /** The detailed pack crossfades over the light one across this zoom band. */
@@ -161,6 +159,8 @@ export class MapEngine {
 
   // What the app asked for.
   private mask = 0xffffffff
+  /** Layers whose highlights (tiers 0 and 1) show from the island view: the few the player narrowed the map to. */
+  private early = 0
   private dim = false
   private found = new Set<string>()
   private markers: ReadonlyArray<Marker> = []
@@ -289,6 +289,7 @@ export class MapEngine {
     this.header = header
     this.renderer.quant = header.quant
     this.renderer.setColors(header.layers.map((l) => l.color))
+    this.setEarly(this.earlyIds)
     this.renderer.setHeight(pack.bytes("height"), header.height)
     const glyphs = this.options.glyphs?.(header.categories.map((c) => ({ id: c.id, layer: header.layers[c.layer]?.id ?? "" })))
     if (glyphs) {
@@ -381,6 +382,27 @@ export class MapEngine {
       this.mask = mask
       this.request()
     }
+  }
+
+  private earlyIds: ReadonlyArray<string> = []
+
+  /** Layers whose highlights show from the island view; the rest wait for a region's zoom. */
+  setEarly(ids: ReadonlyArray<string>) {
+    this.earlyIds = ids
+    let early = 0
+    this.header?.layers.forEach((l, i) => {
+      if (ids.includes(l.id)) early |= 1 << i
+    })
+    if (early !== this.early) {
+      this.early = early
+      this.request()
+    }
+  }
+
+  /** The zoom from which a place shows, in step with the dot shader. */
+  private minZoomOf(g: number) {
+    const tier = this.ptier[g]!
+    return tier <= 1 && (this.early >>> this.player[g]!) & 1 ? 0 : TIER_ZOOM[tier]!
   }
 
   setDim(dim: boolean) {
@@ -732,7 +754,7 @@ export class MapEngine {
 
   /** Blip radius for a highlight at this zoom, in CSS pixels; in step with the dot shader. */
   private blipRadius(zoom: number) {
-    return 6.5 + 6 * Math.max(0, Math.min(1, (zoom - 10.5) / 4.5))
+    return 7.5 + 5 * Math.max(0, Math.min(1, (zoom - 13) / 3.5))
   }
 
   /**
@@ -810,7 +832,7 @@ export class MapEngine {
   private draw(t: number) {
     const { style } = this.options
     const r = this.renderer
-    const f: Frame = { camera: this.camera, dpr: this.dpr, tilt: this.tilt(), mask: this.mask, dim: this.dim ? 0.16 : 1 }
+    const f: Frame = { camera: this.camera, dpr: this.dpr, tilt: this.tilt(), mask: this.mask, early: this.early, dim: this.dim ? 0.16 : 1 }
     const zoom = this.camera.zoom
     const arrive = this.hi ? Math.min(1, (t - this.hiAt) / 400) : 0
     // The detail pack fades over the light one through a band of zoom (and as it arrives), never popping in.
@@ -851,7 +873,7 @@ export class MapEngine {
     }
     if (this.route && this.routeCount > 1) {
       r.drawLines(this.route, [[0, this.routeCount]], "#05090c", 1, 9, f, style)
-      r.drawLines(this.route, [[0, this.routeCount]], "#f472b6", 1, 5, f, style)
+      r.drawLines(this.route, [[0, this.routeCount]], "#ffae1a", 1, 5, f, style)
     }
     // Places: the dense hi set under the lo set, and in the lo set tier 1 under tier 0.
     // Only the runs on screen whose tier shows at the nearest point's zoom; dense tiers first, highlights on top.
@@ -860,7 +882,7 @@ export class MapEngine {
     const view = this.camera.footprint(40)
     let fading = hiT > 0 && arrive < 1
     for (let tier = 3; tier >= 0; tier--) {
-      if (near < TIER_ZOOM[tier]! - 0.1) continue
+      if (near < TIER_ZOOM[tier]! - 0.1 && !(tier <= 1 && this.early)) continue
       for (const s of this.sets) {
         const ranges: Array<[number, number]> = []
         for (const c of s.chunks) {
@@ -890,7 +912,7 @@ export class MapEngine {
   }
 
   private heightScale() {
-    return this.renderer.zs({ camera: this.camera, dpr: this.dpr, tilt: this.tilt(), mask: this.mask, dim: 1 })
+    return this.renderer.zs({ camera: this.camera, dpr: this.dpr, tilt: this.tilt(), mask: this.mask, early: this.early, dim: 1 })
   }
 
   private projectPlace(g: number) {
@@ -1056,7 +1078,7 @@ export class MapEngine {
     const zoom = cam.zoom
     this.forEachIn({ minX: gx - reach, minY: gy - reach, maxX: gx + reach, maxY: gy + reach }, (g) => {
       const tier = this.ptier[g]!
-      if (zoom < TIER_ZOOM[tier]! + 0.25 || !((this.mask >>> this.player[g]!) & 1) || this.isHidden(g)) return
+      if (zoom < this.minZoomOf(g) + 0.25 || !((this.mask >>> this.player[g]!) & 1) || this.isHidden(g)) return
       const p = this.projectPlace(g)
       if (!p) return
       const r = tier === 0 ? 11 : zoom > 15.6 ? 9 : 4

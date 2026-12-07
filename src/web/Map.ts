@@ -18,7 +18,18 @@ const MapLayer = Schema.Struct({ id: Schema.String, visible: Schema.Boolean })
 /** A highlighted place; `label` false draws it unnamed (a car's other spawns, after the first). */
 const Marker = Schema.Struct({ id: Schema.String, name: Schema.String, x: Schema.Finite, y: Schema.Finite, color: Schema.String, label: Schema.Boolean })
 
-const isPhone = () => globalThis.innerWidth < DESKTOP_MIN_WIDTH
+/**
+ * The island view shows no places (DESIGN.md, "The first view"), unless the
+ * player narrowed the map to a few layers: then those layers' highlights show
+ * from the start, as small dots.
+ */
+const EARLY_MAX = 3
+const narrowed = (layers: ReadonlyArray<{ readonly visible: boolean }>) => {
+  const on = layers.filter((l) => l.visible).length
+  return on > 0 && on <= EARLY_MAX
+}
+
+const isPhone = () =>globalThis.innerWidth < DESKTOP_MIN_WIDTH
 
 /** Space beside the panel on desktop, above the sheet on phones; the same as the static shell's. */
 const padding = (): Padding => ({ ...(isPhone() ? FIT_PADDING.phone : FIT_PADDING.desktop) })
@@ -264,7 +275,9 @@ export const AttachMap = Mount.makeStream(
       const apply = (args: typeof initial, previous: typeof initial | undefined) => {
         me = args.me
         if (!previous || previous.layers !== args.layers) {
-          engine.setLayers(args.layers.length === 0 ? null : args.layers.filter((l) => l.visible).map((l) => l.id))
+          const on = args.layers.filter((l) => l.visible).map((l) => l.id)
+          engine.setLayers(args.layers.length === 0 ? null : on)
+          engine.setEarly(narrowed(args.layers) ? on : [])
         }
         if (!previous || previous.dim !== args.dim) engine.setDim(args.dim)
         if (!previous || previous.found !== args.found) engine.setFound(args.found)

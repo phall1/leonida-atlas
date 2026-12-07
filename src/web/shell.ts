@@ -59,13 +59,13 @@ export const iconMask = (name: keyof typeof ICON) => `--ico:url("data:image/svg+
 
 /**
  * The four precomputed answers (IntentData.ts), offered as suggestions under
- * the search. `color` marks an answer's places on the map (data, not chrome).
+ * the search. `color` is the answer's muted tone (DESIGN.md, "Category colour"); its places are marked in sodium on the map.
  */
 export const INTENTS: ReadonlyArray<{ readonly id: IntentId; readonly color: string }> = [
-  { id: "cars", color: "#ffb05c" },
-  { id: "scores", color: "#ff6a6a" },
-  { id: "flamingos", color: "#ff7cc3" },
-  { id: "plan", color: "#7fd1b9" }
+  { id: "cars", color: "#96a9c4" },
+  { id: "scores", color: "#d39c87" },
+  { id: "flamingos", color: "#c4ab7c" },
+  { id: "plan", color: "#93b394" }
 ]
 
 /** The search field's placeholder, here and in the app. */

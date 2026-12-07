@@ -10,7 +10,7 @@ import { FindEntities, GetEntity, GetPlace, LoadCatalog, Nearby, Plan, PlanRoute
 import { chapterOf, entityIdsFor, linkedEntities, mergedFacts, placesOf, STATUS_COLOR, STATUS_NAME, TYPE_NAME } from "./Entities.ts"
 import { find as findLocal } from "./Find.ts"
 import { buzz, HAPTIC } from "./haptics.ts"
-import { blipDataUrl, glyphFor } from "./icons.ts"
+import { glyphFor, glyphMask } from "./icons.ts"
 import { CENTRE, HuntBundle, huntQuery, measuredFrom, PLAN_LIMIT, PlanBundle, PREVIEWS, RANKING_QUERY, RankingBundle } from "./IntentData.ts"
 import { candidateValue, INTENT_TITLE, intentFor, PLAN_SECTION, RATING_KEYS, ratingsOf, scoreRow, suggestionLabel, uniqueByName, vehicleRow } from "./Intents.ts"
 import { AttachMap, type MapEvent } from "./Map.ts"
@@ -30,6 +30,8 @@ const CHAPTERS = [1, 2, 3, 4, 5] as const
 const RECENT_KEY = "leonida-atlas:recent"
 /** How many recent searches are kept and offered. */
 const RECENT_MAX = 6
+/** Collectible sets listed before "All": the ones in progress first, then the biggest. */
+const SETS_SHOWN = 5
 
 /** Found collectibles are stored as `category|id`, so progress can be counted per category. */
 const foundEntry = (category: string, id: string) => `${category}|${id}`
@@ -59,7 +61,10 @@ const ListIntent = Schema.Literals(["cars", "scores", "plan"])
 type ListIntent = typeof ListIntent.Type
 const INTENT_IDS: ReadonlyArray<string> = ["cars", "scores", "flamingos", "plan", "map"]
 const asIntent = (value: string | null): IntentId | "map" | null => (value && INTENT_IDS.includes(value) ? (value as IntentId | "map") : null)
-const intentColor = (id: string) => INTENTS.find((i) => i.id === id)?.color ?? "#ff5a9e"
+const intentColor = (id: string) => INTENTS.find((i) => i.id === id)?.color ?? SALT
+/** The signal (DESIGN.md): what the player asked for, on the map. */
+const SODIUM = "#ffae1a"
+const SALT = "#9ea89f"
 
 /** What the instant search found (Find.ts), as the model keeps it. */
 const Found = Schema.Struct({
@@ -105,6 +110,8 @@ const AppMessage = UiSchema.TaggedEnum({
   ReceivedEntity: { detail: EntityDetail },
   ClosedEntity: {},
   ToggledLayer: { id: Schema.String },
+  SetHiddenLayers: { hidden: Schema.Array(Schema.String) },
+  ToggledAllSets: {},
   ToggledPickMe: {},
   ClickedMap: { x: Schema.Finite, y: Schema.Finite },
   ClickedMapPlace: { id: Schema.String, x: Schema.Finite, y: Schema.Finite },
@@ -241,6 +248,8 @@ const AppModel = Schema.Struct({
     placeEntities: Schema.Array(EntityDetail),
     entity: Schema.NullOr(EntityDetail),
     hidden: Schema.Array(Schema.String),
+    /** Every collectible set listed, not just the first few. */
+    allSets: Schema.Boolean,
     pickingMe: Schema.Boolean,
     me: Schema.NullOr(Point),
     /** What to do once the player has said where they are. */
@@ -431,6 +440,7 @@ export const App = Html.component({
       placeEntities: [],
       entity: null,
       hidden: [],
+      allSets: false,
       pickingMe: false,
       me: readStored<Xy | null>(ME_KEY, null),
       routeTo: null,
@@ -607,6 +617,8 @@ export const App = Html.component({
       SnappedSheet: ($, { snap }) => $.evolve({ sheet: snap }),
       ToggledSheet: ($) => $.evolve({ sheet: nextSnap }),
       ToggledLayer: ($, { id }) => $.evolve({ hidden: (h) => (h.includes(id) ? h.filter((x) => x !== id) : [...h, id]) }),
+      SetHiddenLayers: ($, { hidden }) => $.evolve({ hidden: () => hidden }),
+      ToggledAllSets: ($) => $.evolve({ allSets: (all) => !all }),
       ToggledPickMe: ($) => $.evolve({ pickingMe: (p) => !p, routeTo: null, pendingQuery: null, nearestAfterPick: false, sheet: "peek" }),
       ClickedMap: ($, { x, y }) => {
         if ($.model.pickingMe) {
@@ -665,39 +677,45 @@ export const App = Html.component({
     const layerById = new Map(layers.map((l) => [l.id, l]))
     const categoryById = new Map((catalog?.categories ?? []).map((c) => [c.id, c]))
     const isVisible = (layer: AtlasLayer) => !model.hidden.includes(layer.id)
-    const colorOf = (hit: PlaceHit) => layerById.get(hit.layer)?.color ?? "#e5e7eb"
-    const blipStyle = (category: string, layer: string, color: string) => `background-image:${blipDataUrl(glyphFor(category, layer), color)}`
-    const blip = (category: string, layer: string, color: string, extra = "") => h.span.class(`blip ${extra}`).attr("style", blipStyle(category, layer, color))
+    const colorOf = (hit: PlaceHit) => layerById.get(hit.layer)?.color ?? SALT
+    /** A category's line glyph (src/web/icons.ts): in the text colour, or in `color` where colour means something. */
+    const glyph = (category: string, layer: string, extra = "", color?: string) =>
+      h.span
+        .class(`glyph ${extra}`)
+        .attr("aria-hidden", "true")
+        .attr("style", `${glyphMask(glyphFor(category, layer))}${color ? `;color:${color}` : ""}`)
     const huntCategory = model.hunt ? categoryById.get(model.hunt) : undefined
     const totalOf = (c: Category) => c.total ?? c.count
-    const ring = (found: number, total: number, color: string, size: number) =>
+    /** Progress through a set as a thin rule, filled in the set's tone. */
+    const progress = (found: number, total: number, color: string) =>
       h.span
-        .class("ring")
-        .attr("style", `--p:${total > 0 ? Math.min(1, found / total) : 0};--c:${color};width:${size}px;height:${size}px`)
+        .class("progress")
+        .attr("style", `--p:${total > 0 ? Math.min(1, found / total) : 0};--c:${color}`)
         .attr("role", "img")
         .attr("aria-label", `${found} of ${total}`)
 
     // What the map highlights: the open place, an entity's places, a ranking's leaders, results, or the hunt.
     // A search with goal suggestions lights only those (what was meant), not every place whose name matched.
+    // All of them are what the player asked for, so all are marked in the signal colour.
     const entityPlaces = model.entity ? placesOf(model.entity).slice(0, 60) : []
     const suggested = model.suggest?.options.flatMap((o) => o.places.slice(0, 3)) ?? []
     const resultHits = suggested.length > 0 ? suggested : model.search?.hits.slice(0, 20) ?? []
     const huntOpen = model.huntHits.filter((hit) => !isFound(model.found, hit.place.id))
     const leaders = model.intent && model.intent !== "plan"
-      ? model.previews.flatMap((d) => placesOf(d).slice(0, 12).map((p, i) => ({ ...p, name: d.entity.name, color: intentColor(model.intent!), label: i === 0 })))
+      ? model.previews.flatMap((d) => placesOf(d).slice(0, 12).map((p, i) => ({ ...p, name: d.entity.name, label: i === 0 })))
       : []
-    const markers: ReadonlyArray<{ id: string; name: string; x: number; y: number; color: string; label?: boolean }> = model.place
-      ? [{ id: model.place.hit.place.id, name: model.place.hit.place.name, ...model.place.hit.place.position, color: colorOf(model.place.hit) }]
+    const markers: ReadonlyArray<{ id: string; name: string; x: number; y: number; label?: boolean }> = model.place
+      ? [{ id: model.place.hit.place.id, name: model.place.hit.place.name, ...model.place.hit.place.position }]
       : model.entity
-      ? entityPlaces.map((p, i) => ({ ...p, name: model.entity!.entity.name, color: intentColor(model.intent ?? ""), label: i === 0 }))
+      ? entityPlaces.map((p, i) => ({ ...p, name: model.entity!.entity.name, label: i === 0 }))
       : model.intent
       ? leaders
       : resultHits.length > 0
-      ? resultHits.map((m) => ({ id: m.place.id, name: m.place.name, ...m.place.position, color: colorOf(m) }))
-      : huntOpen.map((m) => ({ id: m.place.id, name: m.place.name, ...m.place.position, color: colorOf(m) }))
+      ? resultHits.map((m) => ({ id: m.place.id, name: m.place.name, ...m.place.position }))
+      : huntOpen.map((m) => ({ id: m.place.id, name: m.place.name, ...m.place.position }))
     const uniqueMarkers = markers
       .filter((m, i) => markers.findIndex((n) => n.id === m.id) === i)
-      .map((m) => ({ id: m.id, name: m.name, x: m.x, y: m.y, color: m.color, label: m.label ?? true }))
+      .map((m) => ({ id: m.id, name: m.name, x: m.x, y: m.y, color: SODIUM, label: m.label ?? true }))
 
     const origin = globalThis.location?.origin ?? ""
 
@@ -789,7 +807,7 @@ export const App = Html.component({
           .class("row group min-w-0 flex-1")
           .on("click", AppMessage.OpenedPlace({ id: hit.place.id }))
           .children(
-            blip(hit.place.category, hit.layer, colorOf(hit)),
+            glyph(hit.place.category, hit.layer),
             h.span.class("min-w-0 flex-1").children(
               h.span.class("block truncate text-[15px] text-slate-100 group-hover:text-white").children(hit.place.name),
               h.span.class("block truncate text-xs text-slate-400").children(
@@ -834,9 +852,9 @@ export const App = Html.component({
         )
       )
 
-    const GroupTitle = (text: string, color: string, aside?: string) =>
+    const GroupTitle = (text: string, aside?: string) =>
       h.div.class("flex items-baseline gap-2 px-4 pb-1").children(
-        h.h2.class("group-title").attr("style", `--accent:${color}`).children(text),
+        h.h2.class("group-title").children(text),
         aside && h.span.class("truncate text-xs text-slate-400").children(aside)
       )
 
@@ -853,7 +871,7 @@ export const App = Html.component({
     const LocalPlaceRow = (p: Found["places"][number]) =>
       h.li.key(`${p.category}|${p.id}`).children(
         h.button.class("row group w-full").on("click", AppMessage.OpenedPlace({ id: p.id })).children(
-          blip(p.category, p.layer, p.color),
+          glyph(p.category, p.layer),
           h.span.class("min-w-0 flex-1").children(
             h.span.class("block truncate text-[15px] text-slate-100 group-hover:text-white").children(p.name),
             h.span.class("block truncate text-xs text-slate-400").children([p.categoryName, p.count > 1 ? `${p.count} places` : p.area].filter(Boolean).join(", "))
@@ -872,16 +890,16 @@ export const App = Html.component({
         found.intent &&
           h.ul.class("plain-list").children(SuggestionRow(found.intent)),
         found.things.length > 0 &&
-          h.section.children(GroupTitle("In the game", "#d9d3c5"), h.ul.class("px-1").children(found.things.map((t) => ThingRow(t, t.chapter)))),
+          h.section.children(GroupTitle("In the game"), h.ul.class("px-1").children(found.things.map((t) => ThingRow(t, t.chapter)))),
         places.length > 0 &&
-          h.section.children(GroupTitle(NEAR_ME.test(model.query) && me ? "Closest" : "Places", "#7dd3fc"), h.ul.class("px-1").children(places.map(LocalPlaceRow))),
+          h.section.children(GroupTitle(NEAR_ME.test(model.query) && me ? "Closest" : "Places"), h.ul.class("px-1").children(places.map(LocalPlaceRow))),
         found.categories.length > 0 &&
           h.section.children(
-            GroupTitle("Kinds of place", "#94a3b8"),
+            GroupTitle("Kinds of place"),
             h.ul.class("px-1").children(found.categories.map((c) =>
               h.li.key(c.id).children(
                 h.button.class("row group w-full").on("click", AppMessage.PickedChip({ query: c.name })).children(
-                  blip(c.id, c.layer, c.color),
+                  glyph(c.id, c.layer),
                   h.span.class("min-w-0 flex-1 truncate text-[15px] text-slate-100").children(c.name),
                   h.span.class("shrink-0 text-xs tabular-nums text-slate-400").children(`${c.count.toLocaleString("en-US")}`)
                 )
@@ -911,21 +929,20 @@ export const App = Html.component({
         model.suggest && model.suggest.options.length > 0 &&
           h.ul.class("flex flex-col gap-4").children(
             model.suggest.options.map((option) => {
-              const color = layerById.get(option.category.layer)?.color ?? "#e2e8f0"
               return h.li.key(option.category.id).children(
-                GroupTitle(option.category.name, color, option.title !== option.category.name ? option.title : undefined),
+                GroupTitle(option.category.name, option.title !== option.category.name ? option.title : undefined),
                 h.ul.class("px-1").children(GroupedHits(option.places, 3))
               )
             })
           ),
         things.length > 0 &&
           h.section.children(
-            GroupTitle("In the game", "#d9d3c5"),
+            GroupTitle("In the game"),
             h.ul.class("px-1").children(things.map((e) => ThingRow(e, chapterOf(e).chapter)))
           ),
         model.suggest && model.suggest.vehicles.length > 0 &&
           h.section.children(
-            GroupTitle("Vehicles", "#a3e635"),
+            GroupTitle("Vehicles"),
             h.ul.class("px-1").children(
               model.suggest.vehicles.map((v) =>
                 h.li.key(v.vehicle.id).children(
@@ -945,7 +962,7 @@ export const App = Html.component({
           ),
         model.search && model.search.hits.length > 0 &&
           h.section.children(
-            GroupTitle(model.nearMe ? "Closest" : "Places", "#7dd3fc", model.search.total > model.search.hits.length ? `${model.search.total}` : undefined),
+            GroupTitle(model.nearMe ? "Closest" : "Places", model.search.total > model.search.hits.length ? `${model.search.total}` : undefined),
             h.ul.class("px-1").children(GroupedHits(model.search.hits, 30))
           ),
         nothing && h.p.class("px-4 py-6 text-center text-sm text-slate-400").children(`Nothing for “${model.query}”.`)
@@ -995,7 +1012,7 @@ export const App = Html.component({
       const entities = model.placeEntities
       return h.article.class("card rise flex flex-col gap-4 pb-2").attr("style", `--accent:${color}`).onMount(AttachSwipe({}).pipe(Mount.map(() => AppMessage.SwipedCard()))).children(
         h.header.class("card-head").children(
-          blip(p.category, detail.hit.layer, color, "big"),
+          glyph(p.category, detail.hit.layer, "big", color),
           h.div.class("min-w-0 flex-1").children(
             h.h2.class("title text-white").children(p.name),
             h.p.class("card-sub").children(
@@ -1011,8 +1028,8 @@ export const App = Html.component({
               .class("btn ghost")
               .attr("aria-label", `Hunt ${detail.category.name}: ${foundIn(model.found, p.category)} of ${totalOf(detail.category)} found`)
               .on("click", AppMessage.StartedHunt({ category: p.category })).children(
-              ring(foundIn(model.found, p.category), totalOf(detail.category), color, 18),
-              `${foundIn(model.found, p.category)}/${totalOf(detail.category)}`
+              "Hunt",
+              h.span.class("tabular-nums text-slate-400").children(`${foundIn(model.found, p.category)}/${totalOf(detail.category)}`)
             ),
           Chapter(entities)
         ),
@@ -1030,7 +1047,7 @@ export const App = Html.component({
           ),
         Linked(entities.filter((e) => e.entity.type !== "collectible"), detail.vehicle ? [`vehicle:${detail.vehicle.id}`] : []),
         detail.nearby.length > 0 &&
-          h.section.children(GroupTitle("Nearby", "#94a3b8"), h.ul.class("px-1").children(detail.nearby.slice(0, 8).map((hit) => HitRow(hit)))),
+          h.section.children(GroupTitle("Nearby"), h.ul.class("px-1").children(detail.nearby.slice(0, 8).map((hit) => HitRow(hit)))),
         h.p.class("px-4 text-[11px] text-slate-400").children(
           `${p.position.x.toFixed(0)}, ${p.position.y.toFixed(0)}${p.position.z !== undefined ? `, ${p.position.z.toFixed(0)}` : ""} · ${detail.sources.map((s) => s.name).join(", ")} · `,
           h.a.class("underline decoration-slate-600 hover:text-slate-300").attr("href", detail.hit.url).children("Page")
@@ -1076,7 +1093,7 @@ export const App = Html.component({
         Linked([detail], []),
         places.length > 0 &&
           h.section.children(
-            GroupTitle(isVehicle ? "Spawns" : "On the map", accent, places.length > 8 ? `${places.length}` : undefined),
+            GroupTitle(isVehicle ? "Spawns" : "On the map", places.length > 8 ? `${places.length}` : undefined),
             h.ul.class("px-1").children(
               places.slice(0, 8).map((p) =>
                 h.li.key(p.id).children(
@@ -1101,48 +1118,68 @@ export const App = Html.component({
       .map((c) => ({ c, found: foundIn(model.found, c.id) }))
       .sort((a, b) => (b.found > 0 ? 1 : 0) - (a.found > 0 ? 1 : 0) || totalOf(b.c) - totalOf(a.c))
 
+    /** A section title with one quiet action at the right ("Hide all", "All 23"). */
+    const SectionHead = (title: string, action: false | { readonly label: string; readonly message: AppMessage }) =>
+      h.div.class("flex items-baseline justify-between gap-2 px-4 pb-1").children(
+        h.h2.class("group-title").children(title),
+        action && h.button.class("text-link").attr("type", "button").on("click", action.message).children(action.label)
+      )
+
     const HuntShelf = () =>
       collectibleSets.length > 0 &&
       h.section.children(
-        GroupTitle("Collectibles", "#fcd34d", `${model.found.length} found`),
-        h.div.class("shelf").children(
-          collectibleSets.map(({ c, found }) => {
-            const color = layerById.get(c.layer)?.color ?? "#f5b942"
-            return h.button.key(c.id).class("hunt-set").on("click", AppMessage.StartedHunt({ category: c.id })).children(
-              h.span.class("relative grid place-items-center").children(ring(found, totalOf(c), color, 44), blip(c.id, c.layer, color, "absolute")),
-              h.span.class("line-clamp-2 text-[13px] leading-tight text-slate-100").children(c.name),
-              h.span.class("text-xs tabular-nums text-slate-400").children(`${found}/${totalOf(c)}`)
+        SectionHead(
+          "Collectibles",
+          collectibleSets.length > SETS_SHOWN && { label: model.allSets ? "Fewer" : `All ${collectibleSets.length}`, message: AppMessage.ToggledAllSets() }
+        ),
+        h.ul.class("set-list").children(
+          (model.allSets ? collectibleSets : collectibleSets.slice(0, SETS_SHOWN)).map(({ c, found }) =>
+            h.li.key(c.id).children(
+              h.button.class("set-row").attr("type", "button").on("click", AppMessage.StartedHunt({ category: c.id })).children(
+                h.span.class("set-line").children(
+                  h.span.class("min-w-0 flex-1 truncate").children(c.name),
+                  h.span.class("tabular-nums text-slate-400").children(`${found}/${totalOf(c)}`)
+                ),
+                progress(found, totalOf(c), layerById.get(c.layer)?.color ?? SALT)
+              )
             )
-          })
+          )
         )
       )
 
-    const LayerList = () =>
-      h.section.children(
-        GroupTitle("On the map", "#94a3b8"),
-        h.ul.class("grid grid-cols-2 gap-1 px-2").children(
+    const LayerList = () => {
+      const anyOn = layers.some(isVisible)
+      return h.section.children(
+        SectionHead(
+          "On the map",
+          layers.length > 0 && { label: anyOn ? "Hide all" : "Show all", message: AppMessage.SetHiddenLayers({ hidden: anyOn ? layers.map((l) => l.id) : [] }) }
+        ),
+        h.ul.class("layer-list").children(
           layers.map((layer) => {
             const count = catalog?.categories.filter((c) => c.layer === layer.id).reduce((n, c) => n + c.count, 0) ?? 0
             const visible = isVisible(layer)
             return h.li.key(layer.id).children(
               h.button
                 .class(`layer ${visible ? "on" : ""}`)
+                .attr("type", "button")
                 .attr("aria-pressed", visible ? "true" : "false")
                 .attr("title", layer.description)
-                .attr("style", `--accent:${layer.color}`)
                 .on("click", AppMessage.ToggledLayer({ id: layer.id }))
                 .children(
-                  h.span.class(`blip ${visible ? "" : "grayscale"}`).attr("style", blipStyle("", layer.id, layer.color)),
-                  h.span.class("min-w-0 flex-1 leading-tight").children(layer.name),
-                  h.span.class("tabular-nums text-slate-400").children(count.toLocaleString())
+                  // Colour only on a layer that is on: the tone its places have on the map.
+                  glyph("", layer.id, "", visible ? layer.color : undefined),
+                  h.span.class("min-w-0 flex-1 truncate").children(layer.name),
+                  h.span.class("count").children(count.toLocaleString("en-US")),
+                  h.span.class("toggle").attr("aria-hidden", "true")
                 )
             )
           })
         )
       )
+    }
 
     const HuntPanel = (category: Category) => {
-      const color = layerById.get(category.layer)?.color ?? "#f5b942"
+      const color = layerById.get(category.layer)?.color ?? SALT
       const found = foundIn(model.found, category.id)
       const total = totalOf(category)
       const me = model.me
@@ -1151,10 +1188,11 @@ export const App = Html.component({
       const done = model.huntHits.filter((hit) => isFound(model.found, hit.place.id))
       return h.article.class("rise flex flex-col gap-4 pb-2").attr("style", `--accent:${color}`).children(
         h.header.class("card-head").children(
-          h.span.class("relative grid place-items-center").children(ring(found, total, color, 56), blip(category.id, category.layer, color, "absolute big")),
+          glyph(category.id, category.layer, "big", color),
           h.div.class("min-w-0 flex-1").children(
             h.h2.class("title text-white").children(category.name),
-            h.p.class("text-[15px] tabular-nums").attr("style", `color:${color}`).children(`${found} of ${total}`)
+            h.p.class("text-[15px] tabular-nums text-slate-400").children(`${found} of ${total} found`),
+            progress(found, total, color)
           ),
           h.button.class("close").attr("aria-label", "Stop hunting").on("click", AppMessage.EndedHunt())
         ),
@@ -1165,7 +1203,7 @@ export const App = Html.component({
         model.huntHits.length === 0 ? Skeleton() : h.ul.class("px-1").children(open.slice(0, 60).map((hit) => HitRow(hit, { check: true }))),
         done.length > 0 &&
           h.section.class("opacity-60").children(
-            GroupTitle("Found", "#6ee7b7", `${done.length}`),
+            GroupTitle("Found", `${done.length}`),
             h.ul.class("px-1").children(done.map((hit) => HitRow(hit, { check: true })))
           )
       )
@@ -1177,9 +1215,9 @@ export const App = Html.component({
       if (!huntCategory || !model.huntTarget || !model.route || model.place) return false
       const target = model.huntHits.find((hit) => hit.place.id === model.huntTarget)
       if (!target) return false
-      const color = layerById.get(huntCategory.layer)?.color ?? "#f5b942"
+      const color = layerById.get(huntCategory.layer)?.color ?? SALT
       return h.div.class("target rise mx-3 mb-2").attr("style", `--accent:${color}`).children(
-        blip(target.place.category, target.layer, color),
+        glyph(target.place.category, target.layer, "", color),
         h.button.class("min-w-0 flex-1 text-left").on("click", AppMessage.OpenedPlace({ id: target.place.id })).children(
           h.span.class("block truncate text-[15px] font-medium text-white").children(target.place.name),
           h.span.class("block text-xs tabular-nums text-pink-200").children(`${fmtDistance(model.route.distance)}, ~${fmtTime(model.route.seconds)}`)
@@ -1303,7 +1341,7 @@ export const App = Html.component({
           ? h.div.class("flex flex-col gap-5").children(
             model.plan.sections.filter((section) => section.candidates.length > 0).map((section) =>
               h.section.key(section.kind).children(
-                GroupTitle(PLAN_SECTION[section.kind] ?? section.kind, "#7fd1b9", section.total > section.candidates.length ? `${section.total}` : undefined),
+                GroupTitle(PLAN_SECTION[section.kind] ?? section.kind, section.total > section.candidates.length ? `${section.total}` : undefined),
                 h.ul.class("px-1").children(
                   section.candidates.map((c) =>
                     h.li.key(c.id).children(
@@ -1362,16 +1400,16 @@ export const App = Html.component({
         h.button
           // Left of the right-hand buttons, never over them.
           .class("hud-pill absolute left-[calc(12px+env(safe-area-inset-left))] top-[max(12px,env(safe-area-inset-top))] z-[5] max-w-[calc(100vw-132px)] sm:left-[424px] sm:max-w-none")
-          .attr("style", `--accent:${layerById.get(huntCategory.layer)?.color ?? "#f5b942"}`)
+          .attr("style", `--accent:${layerById.get(huntCategory.layer)?.color ?? SALT}`)
           .on("click", AppMessage.ShowedHunt())
           .children(
-            ring(foundIn(model.found, huntCategory.id), totalOf(huntCategory), layerById.get(huntCategory.layer)?.color ?? "#f5b942", 26),
+            glyph(huntCategory.id, huntCategory.layer, "", layerById.get(huntCategory.layer)?.color),
             h.span.class("min-w-0 truncate").children(huntCategory.name),
             h.span.class("tabular-nums text-slate-300").children(`${foundIn(model.found, huntCategory.id)}/${totalOf(huntCategory)}`)
           ),
       model.pickingMe &&
         h.div.class("rise hud-pill pointer-events-none absolute left-1/2 top-[max(12px,env(safe-area-inset-top))] z-[6] -translate-x-1/2 whitespace-nowrap sm:left-[calc(50%+210px)]")
-          .attr("style", "--accent:#38bdf8")
+          .attr("style", `--accent:${SODIUM}`)
           .children(h.span.class("pulse"), "Tap where you are"),
       h.aside
         .class("sheet")

@@ -8,6 +8,16 @@
 import type { Camera } from "./camera.ts"
 
 const INK = [0.027, 0.063, 0.082] as const
+/** The blip's plate: asphalt (DESIGN.md), the sheet's colour. */
+const PLATE = [0.071, 0.106, 0.094] as const
+/**
+ * Zoom from which each tier of places shows. The island view (zoom 11.3 on a
+ * phone, 11.9 on a desktop) shows none: highlights arrive at a region's view.
+ */
+export const TIER_ZOOM = [12.2, 12.6, 13.2, 14.4] as const
+/** Highlights turn from dots into glyph blips here, a district's view. */
+const ICON_ZOOM = 13.0
+const tierMinZoom = `tier == 0u ? ${TIER_ZOOM[0].toFixed(1)} : tier == 1u ? ${TIER_ZOOM[1].toFixed(1)} : tier == 2u ? ${TIER_ZOOM[2].toFixed(1)} : ${TIER_ZOOM[3].toFixed(1)}`
 
 const HEAD = `#version 300 es
 precision highp float;
@@ -208,6 +218,7 @@ uniform float u_dpr;
 uniform float u_q;
 uniform float u_zoom;
 uniform uint u_mask;
+uniform uint u_early;
 uniform vec3 u_colors[32];
 uniform float u_dim;
 uniform float u_glyphCols;
@@ -225,15 +236,18 @@ void main() {
   if (c.w < 0.5 || ((u_mask >> layer) & 1u) == 0u || (a_state.x & 2u) == 2u) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   // Tilted, the far side of the map is further away: detail follows each place's own zoom.
   float zoom = u_zoom - log2(max(c.w / u_dist, 0.05));
-  float minz = tier == 0u ? 0.0 : tier == 1u ? 11.6 : tier == 2u ? 12.8 : 14.4;
+  // The island view stays calm: no places until a region's view, except the
+  // highlights of the few layers the player narrowed the map to (u_early).
+  bool early = tier <= 1u && ((u_early >> layer) & 1u) == 1u;
+  float minz = early ? 0.0 : ${tierMinZoom};
   float fade = clamp((zoom - minz) / 0.7, 0.0, 1.0);
   if (fade <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   bool found = (a_state.x & 1u) == 1u;
-  // Highlights are small dots over the whole island and become glyph blips from zoom 12, a district's view.
-  float icon = ((tier == 0u && zoom > 12.0) || zoom > 15.6) ? 1.0 : 0.0;
-  float r = tier == 0u ? (icon > 0.5 ? mix(7.5, 12.5, clamp((zoom - 12.0) / 3.5, 0.0, 1.0)) : mix(2.6, 4.4, clamp((zoom - 9.5) / 2.5, 0.0, 1.0)))
+  // Highlights are small dots, then line-glyph blips from ICON_ZOOM, a district's view.
+  float icon = ((tier == 0u && zoom > ${ICON_ZOOM.toFixed(1)}) || zoom > 15.6) ? 1.0 : 0.0;
+  float r = tier == 0u ? (icon > 0.5 ? mix(7.5, 12.5, clamp((zoom - ${ICON_ZOOM.toFixed(1)}) / 3.5, 0.0, 1.0)) : mix(2.6, 4.4, clamp((zoom - 9.5) / 2.5, 0.0, 1.0)))
     : icon > 0.5 ? mix(8.0, 11.0, clamp((zoom - 15.6) / 2.5, 0.0, 1.0))
-    : mix(2.6, 6.0, clamp((zoom - 12.0) / 3.6, 0.0, 1.0));
+    : mix(2.2, 5.0, clamp((zoom - 12.6) / 3.0, 0.0, 1.0));
   vec2 corner = vec2(VID % 2 == 0 ? -1.0 : 1.0, VID < 2 ? -1.0 : 1.0);
   float span = (r + 4.0) * u_dpr;
   c.xy += corner * span / u_vs * 2.0 * c.w;
@@ -241,7 +255,9 @@ void main() {
   v_uv = corner * (r + 4.0) / r;
   v_aa = 1.4 / (r * u_dpr);
   v_color = u_colors[layer];
-  v_alpha = fade * (found ? 0.28 : 1.0) * u_dim;
+  // Detail dots (below the highlights) stay low-contrast: a density, not a field of marks.
+  float quiet = icon < 0.5 && tier > 0u ? 0.7 : 1.0;
+  v_alpha = fade * quiet * (found ? 0.28 : 1.0) * u_dim;
   v_icon = icon;
   float g = float(a_state.y);
   v_cell = vec2(mod(g, u_glyphCols), floor(g / u_glyphCols));
@@ -258,21 +274,25 @@ uniform sampler2D u_glyphs;
 uniform float u_glyphCols;
 out vec4 o;
 const vec3 INK = vec3(${INK.join(", ")});
+const vec3 PLATE = vec3(${PLATE.join(", ")});
 void main() {
   float d = length(v_uv);
   float R = 0.92;
   float disc = 1.0 - smoothstep(R - v_aa, R + v_aa, d);
-  float shadow = (1.0 - smoothstep(R * 0.8, R * 1.32, length(v_uv - vec2(0.0, -0.1)))) * 0.55 * v_icon;
-  float ring = smoothstep(R - 0.16 - v_aa, R - 0.16 + v_aa, d);
-  vec3 fill = v_color * (1.0 + 0.18 * v_icon * (0.4 - v_uv.y) * (1.0 - ring));
-  fill = mix(fill, INK, ring * 0.92);
+  vec3 fill;
   if (v_icon > 0.5) {
+    // A dark plate with a thin rim and a line glyph, both in the layer's muted tone.
+    float rim = smoothstep(R - 0.11 - v_aa, R - 0.11 + v_aa, d);
+    fill = mix(PLATE, v_color, rim * 0.7);
     vec2 uv = (v_cell + (v_uv * vec2(1.0, -1.0) / R * 0.5 + 0.5)) / u_glyphCols;
     float g = d < R ? texture(u_glyphs, uv).a : 0.0;
-    fill = mix(fill, INK, g);
+    fill = mix(fill, v_color, g);
+  } else {
+    // A small dot of the tone with a dark edge, so it reads on roads.
+    float edge = smoothstep(R - 0.3 - v_aa, R - 0.3 + v_aa, d);
+    fill = mix(v_color, INK, edge * 0.85);
   }
-  vec4 col = vec4(0.0, 0.0, 0.0, shadow) * (1.0 - disc) + vec4(fill, 1.0) * disc;
-  o = col * v_alpha;
+  o = vec4(fill, 1.0) * disc * v_alpha;
 }`
 
 const STALK_VS = HEAD + CORNER + TERRAIN + `
@@ -284,13 +304,15 @@ uniform float u_dpr;
 uniform float u_q;
 uniform float u_zoom;
 uniform uint u_mask;
+uniform uint u_early;
 uniform vec3 u_colors[32];
 out vec3 v_color;
 out float v_t;
 void main() {
   uint layer = a_attr.x & 255u;
   uint tier = a_attr.x >> 8u;
-  float minz = tier == 0u ? 0.0 : tier == 1u ? 11.6 : tier == 2u ? 12.8 : 14.4;
+  bool early = tier <= 1u && ((u_early >> layer) & 1u) == 1u;
+  float minz = early ? 0.0 : ${tierMinZoom};
   vec2 p = a_pos.xy * u_q;
   float top = a_pos.z * 0.1 * u_zs;
   float ground = groundAt(p) * u_zs;
@@ -482,6 +504,8 @@ export type Frame = {
   /** 0 straight down, 1 fully tilted: drives height exaggeration and fog. */
   readonly tilt: number
   readonly mask: number
+  /** Layers whose highlights show from the island view (bit per layer). */
+  readonly early: number
   readonly dim: number
 }
 
@@ -882,6 +906,7 @@ export class Renderer {
     gl.uniform1f(p.u.u_q!, this.quant)
     gl.uniform1f(p.u.u_zoom!, f.camera.zoom)
     gl.uniform1ui(p.u.u_mask!, f.mask >>> 0)
+    gl.uniform1ui(p.u.u_early!, f.early >>> 0)
     gl.uniform3fv(p.u.u_colors!, this.colors)
     gl.uniform1f(p.u.u_alpha!, Math.min(1, f.tilt * 2) * f.dim)
     this.terrain(p, f)
@@ -900,6 +925,7 @@ export class Renderer {
     gl.uniform1f(p.u.u_q!, this.quant)
     gl.uniform1f(p.u.u_zoom!, f.camera.zoom)
     gl.uniform1ui(p.u.u_mask!, f.mask >>> 0)
+    gl.uniform1ui(p.u.u_early!, f.early >>> 0)
     gl.uniform3fv(p.u.u_colors!, this.colors)
     gl.uniform1f(p.u.u_dim!, f.dim)
     gl.uniform1f(p.u.u_glyphCols!, this.glyphCols)

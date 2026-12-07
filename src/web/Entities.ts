@@ -75,11 +75,11 @@ export const mergedFacts = (entity: Entity): ReadonlyArray<{ readonly key: strin
 
 /** Status colours: one dot per fact, named for screen readers. */
 export const STATUS_COLOR: Record<Verification, string> = {
-  confirmed: "#34d399",
-  "community-reported": "#fbbf24",
-  estimated: "#60a5fa",
-  speculative: "#f472b6",
-  unknown: "#64748b"
+  confirmed: "#93b394",
+  "community-reported": "#c4ab7c",
+  estimated: "#96a9c4",
+  speculative: "#bf9db6",
+  unknown: "#5f6a64"
 }
 
 export const STATUS_NAME: Record<Verification, string> = {
