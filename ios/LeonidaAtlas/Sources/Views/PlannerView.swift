@@ -13,8 +13,10 @@ struct PlannerView: View {
                 chapterPicker(chapter)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+            } header: {
+                Text("Your chapter")
             } footer: {
-                Text("Where you are in the story. The planner shows what is open by then, with the evidence.")
+                Text("The planner shows what is open by then, with the evidence for each lock.")
             }
             switch model.plans[chapter] ?? .idle {
             case let .loaded(plan):
@@ -35,36 +37,38 @@ struct PlannerView: View {
         }
         .sheetList()
         .navigationTitle("What can I do?")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
         .task(id: chapter) { await model.loadPlan(chapter) }
     }
 
+    /// Chapters as numerals on a rule; an accent bar slides under the one you're on.
     private func chapterPicker(_ current: Int) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 0) {
             ForEach(1...5, id: \.self) { n in
                 Button {
                     withAnimation(.snappy(duration: 0.3)) { model.setChapter(n) }
                 } label: {
-                    VStack(spacing: 0) {
-                        Text("Chapter").font(.caption2.weight(.semibold)).opacity(0.7)
-                        Text("\(n)").font(.system(.title3, design: .rounded, weight: .heavy))
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 54)
-                    .foregroundStyle(n == current ? Theme.ink : .primary)
-                    .background {
-                        if n == current {
-                            Capsule().fill(Intent.plan.color.gradient).matchedGeometryEffect(id: "chapter", in: pill)
+                    VStack(spacing: 6) {
+                        Text("\(n)")
+                            .display(28, weight: n == current ? 850 : 500, width: 112, relativeTo: .title2)
+                            .foregroundStyle(n == current ? Color.white : Color.white.opacity(0.4))
+                        ZStack {
+                            Rectangle().fill(Theme.rule).frame(height: 1)
+                            if n == current {
+                                Rectangle().fill(Theme.accent).frame(height: 3).matchedGeometryEffect(id: "chapter", in: pill)
+                            }
                         }
+                        .frame(height: 3)
                     }
-                    .contentShape(.capsule)
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Chapter \(n)")
                 .accessibilityAddTraits(n == current ? .isSelected : [])
             }
         }
-        .padding(5)
-        .glassEffect(.regular, in: .capsule)
+        .padding(.horizontal, 16)
     }
 
     private func candidate(_ c: PlannerCandidate, kind: String) -> some View {
@@ -84,7 +88,7 @@ struct PlannerView: View {
                 }
                 Spacer(minLength: 8)
                 if let value = Planner.value(kind, c) {
-                    Text(value).font(.system(.subheadline, design: .rounded, weight: .bold).monospacedDigit()).foregroundStyle(Intent.plan.color)
+                    Text(value).font(.subheadline.weight(.semibold).monospacedDigit()).foregroundStyle(Theme.accent)
                 }
             }
         }

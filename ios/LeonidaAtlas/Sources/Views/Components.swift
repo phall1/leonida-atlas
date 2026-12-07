@@ -41,11 +41,10 @@ struct ChapterBadge: View {
 
     var body: some View {
         if let chapter {
-            Text("Ch \(chapter)")
+            Text("CH \(chapter)")
                 .font(.caption2.weight(.bold).monospacedDigit())
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .background(.white.opacity(0.1), in: .capsule)
+                .tracking(0.6)
+                .foregroundStyle(.secondary)
                 .accessibilityLabel("Chapter \(chapter)")
         }
     }
@@ -60,7 +59,7 @@ struct RatingBar: View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
                 Capsule().fill(.white.opacity(0.1))
-                Capsule().fill(color.gradient).frame(width: max(6, geo.size.width * min(1, value / 10)))
+                Capsule().fill(color).frame(width: max(6, geo.size.width * min(1, value / 10)))
             }
         }
         .frame(height: 6)
@@ -68,16 +67,17 @@ struct RatingBar: View {
     }
 }
 
-/// A big rank number for ranked lists.
+/// A big rank number for ranked lists, in the display face.
 struct RankNumber: View {
     let rank: Int
     let color: Color
 
     var body: some View {
         Text("\(rank)")
-            .font(.system(.title3, design: .rounded, weight: .heavy).monospacedDigit())
-            .foregroundStyle(rank <= 3 ? AnyShapeStyle(color.gradient) : AnyShapeStyle(.secondary))
-            .frame(width: 30, alignment: .leading)
+            .display(26, weight: 850, width: 112, relativeTo: .title2)
+            .monospacedDigit()
+            .foregroundStyle(rank <= 3 ? color : Color.white.opacity(0.35))
+            .frame(minWidth: 34, alignment: .leading)
             .accessibilityHidden(true)
     }
 }
@@ -94,7 +94,7 @@ struct FailureView: View {
             Text(error.message)
         } actions: {
             Button("Try again") { Task { await retry() } }
-                .buttonStyle(.glass)
+                .buttonStyle(.bordered)
         }
     }
 }
@@ -112,24 +112,25 @@ struct LoadingRows: View {
     }
 }
 
-/// The card's actions, at the bottom where a thumb rests.
+/// The card's actions, at the bottom where a thumb rests: one primary, the rest quiet.
 struct Dock<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        GlassEffectContainer(spacing: 10) {
-            HStack(spacing: 10) { content }
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 4)
+        HStack(spacing: 10) { content }
+            .controlSize(.large)
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            .padding(.bottom, 6)
+            .background(alignment: .top) { Rectangle().fill(Theme.rule).frame(height: 0.5) }
+            .background(.bar)
     }
 }
 
 extension View {
     /// A prominent dock button that fills the width it gets.
     func dockButton() -> some View {
-        font(.body.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 34)
+        font(.body.weight(.semibold)).frame(maxWidth: .infinity)
     }
 }
 
@@ -140,5 +141,12 @@ extension View {
             .scrollContentBackground(.hidden)
             .listSectionSpacing(.compact)
             .contentMargins(.top, 4, for: .scrollContent)
+    }
+}
+
+extension View {
+    /// The one primary action on a screen: accent fill, ink text.
+    func primaryAction() -> some View {
+        buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(Theme.ink)
     }
 }

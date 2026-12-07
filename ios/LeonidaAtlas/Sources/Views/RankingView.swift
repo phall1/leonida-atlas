@@ -31,7 +31,7 @@ struct RankingView: View {
         }
         .sheetList()
         .navigationTitle(intent.title)
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
         .task { await model.loadRanking(intent) }
     }
 
@@ -78,7 +78,7 @@ struct VehicleRowView: View {
             Spacer(minLength: 8)
             if let speed = row.speed {
                 VStack(alignment: .trailing, spacing: 4) {
-                    Text(String(format: "%.1f", speed)).font(.system(.headline, design: .rounded).monospacedDigit())
+                    Text(String(format: "%.1f", speed)).font(.headline.monospacedDigit())
                     RatingBar(value: speed, color: Intent.cars.color).frame(width: 56)
                 }
                 .accessibilityElement(children: .ignore)
@@ -113,8 +113,8 @@ struct ScoreRowView: View {
             Spacer(minLength: 8)
             if let take = row.take {
                 Text(take)
-                    .font(.system(.headline, design: .rounded).monospacedDigit())
-                    .foregroundStyle(Intent.scores.color)
+                    .font(.headline.monospacedDigit())
+                    .foregroundStyle(Theme.accent)
                     .accessibilityLabel("Take \(take)")
             }
         }

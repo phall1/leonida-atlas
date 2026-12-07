@@ -46,6 +46,8 @@ let project = Project(
                 "UIUserInterfaceStyle": "Dark",
                 "ITSAppUsesNonExemptEncryption": false,
                 "LSApplicationCategoryType": "public.app-category.reference",
+                // Archivo (SIL OFL 1.1, Resources/Fonts/Archivo-OFL.txt), the web wordmark's face, as a variable font.
+                "UIAppFonts": ["Archivo.ttf"],
                 // leonida-atlas://vehicles/thrax, leonida-atlas://?intent=cars, leonida-atlas://?find=gun
                 "CFBundleURLTypes": [["CFBundleURLName": "io.phall.leonida-atlas", "CFBundleURLSchemes": ["leonida-atlas"]]],
             ]),

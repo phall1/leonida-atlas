@@ -15,7 +15,7 @@ struct EntityCard: View {
             default: ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
         .task(id: id) { await model.loadEntity(id) }
     }
 
@@ -36,17 +36,13 @@ struct EntityCard: View {
                         Spacer()
                         StatusDot(status: e.verification)
                     }
-                    Text(e.name)
-                        .font(.title.weight(.bold))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityAddTraits(.isHeader)
                     if !e.summary.isEmpty {
                         Text(e.summary).font(.body).foregroundStyle(.secondary)
                     }
                     if let take = e.take {
                         Text(take)
-                            .font(.system(.largeTitle, design: .rounded, weight: .heavy).monospacedDigit())
-                            .foregroundStyle(Intent.scores.color.gradient)
+                            .display(34, weight: 850, width: 112, relativeTo: .largeTitle)
+                            .foregroundStyle(Theme.accent)
                             .accessibilityLabel("Take \(take)")
                     }
                 }
@@ -148,6 +144,7 @@ struct EntityCard: View {
             }
         }
         .sheetList()
+        .navigationTitle(e.name)
         .safeAreaInset(edge: .bottom) { dock(detail) }
     }
 
@@ -162,24 +159,24 @@ struct EntityCard: View {
                 } label: {
                     Label(route.map { "\(Distance.text($0.distance)) · \(Distance.time($0.seconds))" } ?? "Route", systemImage: "car.fill").dockButton()
                 }
-                .buttonStyle(.glassProminent)
+                .primaryAction()
             } else if places.count > 1 {
                 Button {
                     model.showAll(places.map(\.position))
                 } label: {
                     Label(e.type == "vehicle" ? "See \(places.count) spawns" : "See \(places.count) on the map", systemImage: "map.fill").dockButton()
                 }
-                .buttonStyle(.glassProminent)
+                .primaryAction()
             }
             if e.type == "collectible", e.id == "collectible:\(Hunt.flamingoCategory)" {
                 Button { model.open(intent: .flamingos) } label: { Label("Hunt", systemImage: "bird.fill").dockButton() }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.bordered)
             }
             if let url = URL(string: e.url) {
                 ShareLink(item: url, subject: Text(e.name)) {
-                    Image(systemName: "square.and.arrow.up").font(.body.weight(.semibold)).frame(width: 34, height: 34)
+                    Image(systemName: "square.and.arrow.up").font(.body.weight(.semibold)).frame(width: 28)
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(.bordered)
                 .accessibilityLabel("Share \(e.name)")
             }
         }

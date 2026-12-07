@@ -36,7 +36,7 @@ struct HuntView: View {
         }
         .sheetList()
         .navigationTitle("Cocaine flamingos")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
         .safeAreaInset(edge: .bottom) {
             if let next = model.nextFlamingo {
                 Dock {
@@ -45,7 +45,7 @@ struct HuntView: View {
                     } label: {
                         Label(nextLabel(next), systemImage: "location.north.line.fill").dockButton()
                     }
-                    .buttonStyle(.glassProminent)
+                    .primaryAction()
                     .tint(Intent.flamingos.color)
                 }
             }
@@ -116,10 +116,10 @@ struct HuntHeader: View {
                 Circle().stroke(.white.opacity(0.1), lineWidth: 9)
                 Circle()
                     .trim(from: 0, to: CGFloat(found) / CGFloat(max(total, 1)))
-                    .stroke(Intent.flamingos.color.gradient, style: StrokeStyle(lineWidth: 9, lineCap: .round))
+                    .stroke(Intent.flamingos.color, style: StrokeStyle(lineWidth: 9, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                 VStack(spacing: 0) {
-                    Text("\(found)").font(.system(.title, design: .rounded, weight: .heavy).monospacedDigit()).contentTransition(.numericText())
+                    Text("\(found)").display(30, weight: 850, width: 112, relativeTo: .title1).monospacedDigit().contentTransition(.numericText())
                     Text("of \(total)").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                 }
             }

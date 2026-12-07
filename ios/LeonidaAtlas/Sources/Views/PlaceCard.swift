@@ -14,7 +14,7 @@ struct PlaceCard: View {
             default: ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
         .task(id: id) { await model.loadPlace(id) }
     }
 
@@ -28,7 +28,6 @@ struct PlaceCard: View {
                     Label(detail.category.name, systemImage: "circle.fill")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(color)
-                    Text(p.name).font(.title.weight(.bold)).accessibilityAddTraits(.isHeader)
                     if !p.area.isEmpty {
                         Text(p.area.joined(separator: ", ")).font(.subheadline).foregroundStyle(.secondary)
                     }
@@ -93,6 +92,7 @@ struct PlaceCard: View {
             .font(.footnote)
         }
         .sheetList()
+        .navigationTitle(p.name)
         .safeAreaInset(edge: .bottom) { dock(detail) }
         .onDisappear { if model.screen != .place(id) { model.clearRoute() } }
     }
@@ -106,22 +106,22 @@ struct PlaceCard: View {
             } label: {
                 Label(model.routeFor(p.position) == nil ? "Route" : "Route shown", systemImage: "car.fill").dockButton()
             }
-            .buttonStyle(.glassProminent)
+            .primaryAction()
             if detail.category.collectible {
                 Button {
                     model.toggleFound(p.id)
                 } label: {
                     Label(found ? "Found" : "Mark found", systemImage: found ? "checkmark.circle.fill" : "circle").dockButton()
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(.bordered)
                 .tint(found ? .green : nil)
                 .accessibilityAddTraits(found ? .isSelected : [])
             }
             if let url = URL(string: detail.hit.url) {
                 ShareLink(item: url, subject: Text(p.name)) {
-                    Image(systemName: "square.and.arrow.up").font(.body.weight(.semibold)).frame(width: 34, height: 34)
+                    Image(systemName: "square.and.arrow.up").font(.body.weight(.semibold)).frame(width: 28)
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(.bordered)
                 .accessibilityLabel("Share \(p.name)")
             }
         }
@@ -162,7 +162,7 @@ struct CategoryView: View {
         }
         .sheetList()
         .navigationTitle(cat?.name ?? "Places")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
         .task(id: id) { await model.loadCategory(id) }
     }
 }
@@ -212,7 +212,7 @@ struct ResultsView: View {
         }
         .sheetList()
         .navigationTitle("“\(query)”")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
         .task(id: query) { await model.loadResults(query) }
     }
 }

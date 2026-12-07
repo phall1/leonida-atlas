@@ -4,6 +4,8 @@ import SwiftUI
 struct LeonidaAtlasApp: App {
     @State private var model = AppModel()
 
+    init() { Typeface.styleNavigationBars() }
+
     var body: some Scene {
         WindowGroup {
             RootView()

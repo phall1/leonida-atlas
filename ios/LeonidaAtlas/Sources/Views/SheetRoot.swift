@@ -86,25 +86,11 @@ struct SheetHome: View {
 
     @ViewBuilder private var startHere: some View {
         Section {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                ForEach(Intent.allCases) { intent in
-                    Button { model.open(intent: intent) } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: intent.symbol).font(.title3.weight(.semibold)).foregroundStyle(intent.color).frame(width: 28)
-                            Text(intent.title).font(.subheadline.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(12)
-                        .frame(maxWidth: .infinity, minHeight: 62)
-                        .background(intent.color.opacity(0.14), in: .rect(cornerRadius: 18))
-                        .contentShape(.rect(cornerRadius: 18))
-                    }
-                    .buttonStyle(.plain)
+            ForEach(Array(Intent.allCases.enumerated()), id: \.element) { n, intent in
+                IntentRow(number: n + 1, intent: intent, subtitle: intent.subtitle) { model.open(intent: intent) }
                     .cardSource(.intent(intent), in: cards)
-                }
+                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
             }
-            .listRowInsets(EdgeInsets())
-            .listRowBackground(Color.clear)
         }
 
         if !model.recents.isEmpty {
@@ -163,7 +149,8 @@ struct SearchField: View {
         }
         .padding(.horizontal, 14)
         .frame(minHeight: 48)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .background(Theme.raised, in: .rect(cornerRadius: 12))
+        .overlay { RoundedRectangle(cornerRadius: 12).stroke(Theme.rule, lineWidth: 0.5) }
     }
 }
 

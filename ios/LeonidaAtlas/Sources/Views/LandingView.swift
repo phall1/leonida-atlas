@@ -1,42 +1,49 @@
 import SwiftUI
 
 /// The first screen: a golden-hour render of Vice City from our own 3D world,
-/// the wordmark, and what people come for, all within a thumb's reach.
+/// the wordmark, and the four things people come for as a numbered index,
+/// all in the bottom half where a thumb reaches.
 struct LandingView: View {
     @Environment(AppModel.self) private var model
     @State private var tapped: Intent?
 
-    private let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
-
     var body: some View {
         ZStack(alignment: .bottom) {
             hero
-            VStack(alignment: .leading, spacing: 14) {
-                Spacer()
+            VStack(alignment: .leading, spacing: 0) {
+                Spacer(minLength: 0)
                 header
-                Spacer()
+                    .padding(.bottom, 22)
                 searchButton
-                LazyVGrid(columns: columns, spacing: 10) {
-                    ForEach(Intent.allCases) { intent in
-                        IntentTile(intent: intent, subtitle: subtitle(intent)) {
+                    .padding(.bottom, 10)
+                VStack(spacing: 0) {
+                    ForEach(Array(Intent.allCases.enumerated()), id: \.element) { n, intent in
+                        IntentRow(number: n + 1, intent: intent, subtitle: subtitle(intent)) {
                             tapped = intent
                             model.open(intent: intent)
                         }
+                        if n < Intent.allCases.count - 1 { Rectangle().fill(Theme.rule).frame(height: 0.5).padding(.leading, 52) }
                     }
                 }
                 Button {
                     model.enterMap(detent: SheetHeight.peek)
                 } label: {
-                    Label("Explore the map", systemImage: "map")
-                        .font(.body.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 50)
+                    HStack(spacing: 6) {
+                        Text("Explore the map")
+                        Image(systemName: "arrow.right")
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.accent)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(.rect)
                 }
-                .buttonStyle(.glass)
-                .tint(.white)
+                .buttonStyle(.plain)
+                .padding(.top, 6)
             }
-            .padding(.horizontal, 18)
-            .padding(.bottom, 8)
+            .padding(.horizontal, 22)
+            .padding(.bottom, 4)
         }
+        .background(Theme.ink)
         .sensoryFeedback(.impact(flexibility: .soft), trigger: tapped)
     }
 
@@ -45,38 +52,35 @@ struct LandingView: View {
             Image("Hero")
                 .resizable()
                 .scaledToFill()
-                .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+                .frame(width: geo.size.width, height: geo.size.height * 0.62, alignment: .top)
                 .clipped()
                 .overlay {
                     LinearGradient(stops: [
-                        .init(color: .black.opacity(0.35), location: 0),
-                        .init(color: .clear, location: 0.22),
-                        .init(color: Theme.ink.opacity(0.25), location: 0.45),
-                        .init(color: Theme.ink.opacity(0.92), location: 0.72),
+                        .init(color: .black.opacity(0.3), location: 0),
+                        .init(color: .clear, location: 0.25),
+                        .init(color: Theme.ink.opacity(0.55), location: 0.7),
                         .init(color: Theme.ink, location: 1),
                     ], startPoint: .top, endPoint: .bottom)
                 }
+                .frame(maxHeight: .infinity, alignment: .top)
         }
         .ignoresSafeArea()
         .accessibilityHidden(true)
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                AtlasMark(size: 30)
-                Text("LEONIDA ATLAS")
-                    .font(Theme.wordmark(.title2))
-                    .tracking(1.5)
-                    .foregroundStyle(.white)
-                    .minimumScaleFactor(0.7)
-                    .lineLimit(1)
-            }
-            Text("Every known place in GTA VI")
-                .font(.title3.weight(.medium))
-                .foregroundStyle(.white.opacity(0.85))
+        VStack(alignment: .leading, spacing: 10) {
+            AtlasMark(size: 22)
+            Text("Leonida\nAtlas")
+                .display(46, weight: 900, width: 125, relativeTo: .largeTitle)
+                .textCase(.uppercase)
+                .lineSpacing(-6)
+                .foregroundStyle(.white)
+                .minimumScaleFactor(0.6)
+            Text("Every known place in GTA VI, with its source.")
+                .font(.callout)
+                .foregroundStyle(.white.opacity(0.7))
         }
-        .shadow(color: .black.opacity(0.4), radius: 12, y: 2)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }
@@ -91,13 +95,14 @@ struct LandingView: View {
                 Text("Search places, cars, scores")
                 Spacer()
             }
-            .foregroundStyle(.white.opacity(0.75))
-            .padding(.horizontal, 18)
-            .frame(minHeight: 52)
-            .contentShape(.capsule)
+            .foregroundStyle(.white.opacity(0.6))
+            .padding(.horizontal, 14)
+            .frame(minHeight: 50)
+            .background(Theme.raised, in: .rect(cornerRadius: 12))
+            .overlay { RoundedRectangle(cornerRadius: 12).stroke(Theme.rule, lineWidth: 0.5) }
+            .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .capsule)
         .accessibilityLabel("Search Leonida")
     }
 
@@ -108,37 +113,39 @@ struct LandingView: View {
     }
 }
 
-struct IntentTile: View {
+/// One of the four intents as an index line: a big numeral, the title, what it gives you.
+struct IntentRow: View {
+    let number: Int
     let intent: Intent
     let subtitle: String
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 10) {
-                Image(systemName: intent.symbol)
-                    .font(.title2.weight(.semibold))
-                    .foregroundStyle(intent.color)
-                    .frame(width: 30, height: 30, alignment: .leading)
-                Spacer(minLength: 0)
+            HStack(alignment: .firstTextBaseline, spacing: 14) {
+                Text(String(format: "%02d", number))
+                    .display(15, weight: 700, width: 112, relativeTo: .subheadline)
+                    .foregroundStyle(Theme.accent)
+                    .frame(width: 38, alignment: .leading)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(intent.title)
-                        .font(.headline)
+                        .display(21, weight: 760, width: 112, relativeTo: .title3)
                         .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
                     Text(subtitle)
                         .font(.footnote)
-                        .foregroundStyle(.white.opacity(0.65))
-                        .lineLimit(1)
+                        .foregroundStyle(.white.opacity(0.55))
                 }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.35))
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, minHeight: 112, alignment: .leading)
-            .contentShape(.rect(cornerRadius: 24))
+            .padding(.vertical, 13)
+            .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.tint(intent.color.opacity(0.18)).interactive(), in: .rect(cornerRadius: 24))
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(intent.title), \(subtitle)")
+        .accessibilityAddTraits(.isButton)
     }
 }

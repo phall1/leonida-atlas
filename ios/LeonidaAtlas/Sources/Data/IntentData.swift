@@ -25,14 +25,8 @@ enum Intent: String, CaseIterable, Identifiable, Hashable, Sendable, Codable {
         }
     }
 
-    var color: Color {
-        switch self {
-        case .cars: Color(hex: "#ffb05c")
-        case .scores: Color(hex: "#ff6a6a")
-        case .flamingos: Color(hex: "#ff7cc3")
-        case .plan: Color(hex: "#5ad7ff")
-        }
-    }
+    /// The chrome has one accent; an intent's own colour (`hex`) marks its places on the map.
+    var color: Color { Theme.accent }
 
     var hex: String {
         switch self {
