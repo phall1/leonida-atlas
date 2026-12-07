@@ -10,6 +10,8 @@ test("intent words rank instead of matching places", () => {
   expect(intentFor("biggest heists")).toBe("scores")
   expect(intentFor("flamingos")).toBe("flamingos")
   expect(intentFor("what can I do now?")).toBe("plan")
+  expect(intentFor("Robbery targets")).toBe("scores")
+  expect(intentFor("plan by chapter")).toBe("plan")
   expect(intentFor("car wash")).toBeNull()
   expect(intentFor("fleeca")).toBeNull()
 })

@@ -128,7 +128,7 @@ export const SLANG: Readonly<Record<string, ReadonlyArray<string>>> = {
   loot: ["treasure", "safe", "vault"]
 }
 
-/** Words that, alone or with a "fast"/"best", ask for one of the landing's intents. */
+/** Words that, alone or with a "fast"/"best", ask for one of the four precomputed answers. */
 const INTENT_SLANG: ReadonlyArray<readonly [IntentId, ReadonlySet<string>]> = [
   ["cars", new Set(["car", "whip", "ride", "supercar", "hypercar", "fastest", "fast", "quickest"])],
   ["scores", new Set(["score", "heist", "lick", "robbery", "biggest", "money", "payout"])],

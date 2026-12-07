@@ -35,7 +35,7 @@ const writeSnapshots = async (sql: string, layers: ReadonlyArray<string>) => {
     let written: number
     try {
       written = await renderSnapshots(layers, handler, (path, body) => Bun.write(`${staging}${path}`, body))
-      // The landing's four answers, precomputed for an instant tile tap (src/web/IntentData.ts).
+      // The four suggested answers, precomputed for an instant tap (src/web/IntentData.ts).
       const bundles = await renderIntentBundles(async (path) => {
         const response = await handler(new Request(`https://gta.phall.io${path}`))
         if (response.status !== 200) throw new Error(`Unexpected intent response for ${path}: ${response.status}`)

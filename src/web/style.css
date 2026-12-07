@@ -58,112 +58,6 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
-/* ------------------------------------------------------------------ landing */
-
-.landing {
-  position: fixed; inset: 0; z-index: 30; overflow: hidden;
-  background: var(--ink); color: #fff;
-  transition: opacity .5s var(--out), visibility 0s linear 0s;
-}
-.landing[data-state="closed"] { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .38s ease, visibility 0s linear .38s; }
-.landing .hero { position: absolute; inset: 0; display: block; }
-.landing .hero img {
-  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 0;
-  /* A slow push in toward the sun. It starts after the first frame (no backwards fill), so the still paints at once. */
-  transform-origin: 14% 24%; animation: push 22s cubic-bezier(.3, .1, .3, 1) .5s forwards;
-  transition: transform .6s var(--out);
-}
-/* Leaving, the camera keeps flying in. */
-.landing[data-state="closed"] .hero img { transform: scale(1.14); animation: none; }
-.landing .hero::after {
-  content: ""; position: absolute; inset: 0;
-  background: linear-gradient(180deg, rgba(11, 19, 17, 0) 32%, rgba(11, 19, 17, .55) 46%, rgba(11, 19, 17, .92) 58%, var(--night) 72%);
-}
-@keyframes push { to { transform: scale(1.06); } }
-
-.ld {
-  position: relative; z-index: 1; height: 100%; box-sizing: border-box;
-  display: flex; flex-direction: column;
-  padding: calc(env(safe-area-inset-top) + 26px) calc(env(safe-area-inset-right) + 20px) calc(env(safe-area-inset-bottom) + 6px) calc(env(safe-area-inset-left) + 20px);
-}
-.ld-top { padding: 0 2px; }
-/* The wordmark: wide and heavy, set in dusk plum against the sunset sky. */
-.wm {
-  margin: 0; font: 800 clamp(38px, 11.4vw, 64px)/.94 "Atlas Wordmark", var(--ui);
-  letter-spacing: -.01em; color: #22132f;
-}
-.ld-sub { margin: 10px 0 0; font-size: 16px; font-weight: 600; color: rgba(34, 19, 47, .72); }
-
-.ld-main { margin-top: auto; display: flex; flex-direction: column; animation: lift .6s var(--ease) .12s both; }
-.ld-search input {
-  width: 100%; height: 52px; box-sizing: border-box; padding: 0 16px 0 46px; border-radius: 6px;
-  border: 1px solid var(--rule); outline: none;
-  background: var(--kerb) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='%23f1eadc' stroke-opacity='.7' stroke-width='2.2' stroke-linecap='round' d='M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13zM15.5 15.5 20 20'/%3E%3C/svg%3E") no-repeat 15px center / 18px;
-  color: var(--bleach); font: 400 17px var(--ui); -webkit-appearance: none; appearance: none;
-  transition: border-color .18s var(--ease);
-}
-.ld-search input::placeholder { color: var(--salt); }
-.ld-search input:focus { border-color: var(--sodium); }
-.ld-search input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
-
-/* The four answers: a ranked list led by numbers, rows on rules. */
-.answers { display: flex; flex-direction: column; margin: 10px 0 14px; }
-.answer {
-  display: flex; align-items: baseline; gap: 16px; min-height: 62px; box-sizing: border-box; padding: 10px 2px 9px;
-  border-bottom: 1px solid var(--rule); color: var(--bleach); text-decoration: none;
-  transition: transform .18s var(--ease);
-}
-.answer:active { transform: translateX(4px); }
-.answer-n {
-  flex: none; width: 3.1ch; font: 800 40px/1 var(--display); letter-spacing: -.01em; text-align: right;
-  font-variant-numeric: tabular-nums lining-nums; color: var(--bleach);
-}
-/* The intent's own colour, as a small mark: a tick under its number. */
-.answer-n::after { content: ""; display: block; width: 14px; height: 3px; margin: 5px 0 0 auto; background: var(--c); }
-.answer-t { display: flex; flex-direction: column; min-width: 0; }
-.answer-t b { font: 600 17px/1.2 var(--ui); }
-.answer-t span { margin-top: 2px; font-size: 14px; color: var(--salt); }
-
-.go {
-  display: flex; align-items: center; justify-content: center; height: 54px; border-radius: 6px;
-  background: var(--sodium); color: var(--on-sodium); text-decoration: none;
-  font: 800 21px/1 var(--display); letter-spacing: .005em;
-  transition: transform .18s var(--ease), background-color .18s var(--ease);
-}
-.go:active { transform: scale(.98); background: #f29f00; }
-.ld-foot { display: flex; flex-wrap: wrap; gap: 0 18px; margin: 4px 0 0; padding: 0 2px; }
-.ld-foot a { display: inline-flex; align-items: center; min-height: 44px; font-size: 14px; color: var(--salt); text-decoration: none; }
-.ld-foot a:first-child { color: var(--bleach); }
-.ld-foot a:hover { color: var(--bleach); text-decoration: underline; text-underline-offset: 3px; }
-@media (hover: hover) {
-  .answer:hover .answer-t b { text-decoration: underline; text-decoration-color: var(--sodium); text-underline-offset: 4px; }
-  .go:hover { background: #ffbb3d; }
-}
-@keyframes lift { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
-
-/* Short phones: the list tightens before anything scrolls. */
-@media (max-height: 700px) {
-  .ld { padding-top: calc(env(safe-area-inset-top) + 16px); }
-  .answer { min-height: 52px; padding: 7px 2px 6px; }
-  .answer-n { font-size: 32px; }
-  .answers { margin: 6px 0 10px; }
-  .ld-search input { height: 48px; }
-  .go { height: 50px; }
-}
-
-/* Wide screens: the column sits where the map's side panel will be; the sky gets the wordmark. */
-@media (min-width: 640px) {
-  .landing .hero img { object-position: 50% 40%; transform-origin: 50% 30%; }
-  .landing .hero::after {
-    background:
-      linear-gradient(90deg, rgba(11, 19, 17, .94) 0, rgba(11, 19, 17, .6) 420px, rgba(11, 19, 17, 0) 740px),
-      linear-gradient(180deg, rgba(11, 19, 17, 0) 55%, rgba(11, 19, 17, .65) 100%);
-  }
-  .ld { max-width: 460px; padding: 40px 32px 20px 40px; }
-  .wm { font-size: 60px; color: var(--bleach); }
-  .ld-sub { color: rgba(241, 234, 220, .82); }
-}
-
 /* ------------------------------------------------------------------ map */
 
 /* The map engine's two canvases fill their container; the labels canvas lets every touch through to the map. */
@@ -187,7 +81,7 @@ body {
 .hud-btn.atlas-compass.shown { opacity: 1; transform: none; pointer-events: auto; }
 .atlas-compass i {
   width: 8px; height: 26px; transform: rotate(var(--bearing, 0rad));
-  background: linear-gradient(var(--sodium) 0 50%, var(--salt) 50% 100%);
+  background: linear-gradient(var(--bleach) 0 50%, rgba(241, 234, 220, .3) 50% 100%);
   clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
 }
 @media (min-width: 640px) { .hud-btn.atlas-compass { top: 152px; } }
@@ -242,7 +136,7 @@ body:has(> #app:not(:empty)) { overflow: hidden; }
   display: flex; flex-direction: column;
   height: calc(100dvh - 56px);
   /* Before Sheet.ts measures, sit at peek so the first frame matches the placeholder. */
-  transform: translate3d(0, calc(100dvh - 56px - 136px - env(safe-area-inset-bottom)), 0);
+  transform: translate3d(0, calc(100dvh - 56px - 88px - env(safe-area-inset-bottom)), 0);
   padding-bottom: env(safe-area-inset-bottom);
   border-radius: 20px 20px 0 0;
   background: var(--asphalt);
@@ -268,7 +162,7 @@ body:has(> #app:not(:empty)) { overflow: hidden; }
   }
   .sheet [data-sheet-peek], .sheet-body { touch-action: auto; }
   .sheet-body { overflow-y: auto; }
-  .handle { display: none; }
+  .sheet .handle { display: none; }
   /* The hunt target sits under the search on desktop (on phones it tops the sheet, to show at peek). */
   .sheet [data-sheet-peek] { display: flex; flex-direction: column; }
   .sheet [data-sheet-peek] > .target { order: 1; margin: 0 12px 12px; }
@@ -276,9 +170,8 @@ body:has(> #app:not(:empty)) { overflow: hidden; }
 .handle { display: flex; justify-content: center; width: 100%; height: 28px; padding-top: 9px; background: none; border: 0; cursor: grab; }
 .handle span { width: 36px; height: 5px; border-radius: 3px; background: rgba(241, 234, 220, .28); }
 
-.wordmark { display: flex; align-items: center; gap: 10px; padding: 0; background: none; border: 0; font: 800 17px/1 "Atlas Wordmark", var(--ui); color: var(--bleach); cursor: pointer; }
-.wordmark .mark, .brand-btn .mark { width: 10px; height: 10px; transform: rotate(45deg); border-radius: 1px; background: var(--sodium); }
-.brand-btn { display: grid; place-items: center; }
+.wordmark { display: flex; align-items: center; gap: 9px; padding: 0; background: none; border: 0; font: 700 14px/1 var(--ui); color: var(--bleach); cursor: pointer; }
+.wordmark .mark { width: 7px; height: 7px; transform: rotate(45deg); border-radius: 1px; background: var(--salt); }
 
 /* The command bar. */
 .cmd input {
@@ -289,7 +182,7 @@ body:has(> #app:not(:empty)) { overflow: hidden; }
   transition: border-color .15s var(--ease);
 }
 .cmd input::placeholder { color: var(--salt); }
-.cmd input:focus { border-color: var(--sodium); }
+.cmd input:focus { border-color: rgba(241, 234, 220, .34); }
 #atlas-search::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
 @media (min-width: 640px) { .cmd input { height: 44px; font-size: 14px; } }
 
@@ -314,21 +207,13 @@ body:has(> #app:not(:empty)) { overflow: hidden; }
 .me-btn.on { border-color: var(--sodium); }
 @media (min-width: 640px) { .me-btn { width: 44px; height: 44px; } }
 
-/* Chips: a 44px target around a compact pill. Intents lead, in their colours. */
-.chip-row { display: flex; gap: 2px; margin: 6px -12px 0; padding: 0 8px; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; }
-.chip-row::-webkit-scrollbar { display: none; }
-.chip { flex: none; height: 44px; padding: 0 3px; background: none; border: 0; cursor: pointer; }
-.chip span {
-  display: flex; align-items: center; gap: 7px; height: 34px; padding: 0 12px; border-radius: 4px;
-  border: 1px solid var(--rule); background: none;
-  color: var(--bleach); font-size: 14px; font-weight: 500; white-space: nowrap; transition: border-color .15s var(--ease), transform .12s var(--ease);
-}
-.chip.intent span { padding-left: 10px; font-weight: 600; background: var(--kerb); }
-.chip.intent .ico { width: 16px; height: 16px; color: var(--c); }
-.chip:hover span { border-color: rgba(241, 234, 220, .3); }
-.chip:active span { transform: scale(.96); }
-.chip.on span { color: var(--night); border-color: transparent; background: var(--bleach); }
-.chip.on .ico { color: var(--night); }
+/* Plain rows: suggestions, recent searches, "search everything". Text on hairlines, nothing else. */
+.plain-list { display: flex; flex-direction: column; margin: 0; padding: 0 16px; list-style: none; }
+.plain-list > li + li, .plain-list + .plain-list > li:first-child { border-top: 1px solid var(--rule); }
+.plain-row { display: flex; align-items: center; width: 100%; min-height: 48px; padding: 0 2px; background: none; border: 0; text-align: left; color: var(--bleach); font: 400 16px/1.3 var(--ui); cursor: pointer; }
+.plain-row.recent { color: var(--salt); }
+.plain-row:hover span, .plain-row:focus-visible span { text-decoration: underline; text-decoration-color: rgba(241, 234, 220, .4); text-underline-offset: 4px; }
+.plain-row:focus-visible { outline: none; }
 
 /* List rows and their found checks. */
 .row { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 6px 12px; border-radius: 4px; text-align: left; background: none; border: 0; color: inherit; cursor: pointer; }
@@ -342,18 +227,15 @@ body:has(> #app:not(:empty)) { overflow: hidden; }
 .tick.on::after { width: 4px; height: 8px; border-width: 0 2px 2px 0; }
 .pin-dot { flex: none; width: 10px; height: 10px; margin: 0 6px; border-radius: 50%; background: var(--accent, var(--pink)); }
 
-/* Intent results: a header with the intent's icon, then a ranking. */
+/* Intent results: a header, then a ranking. */
 .intent-head { display: flex; align-items: center; gap: 14px; padding: 4px 16px 2px; }
-.intent-icon { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 6px; color: var(--accent); background: var(--kerb); }
-.intent-icon .ico { width: 22px; height: 22px; }
 .rank-list { display: flex; flex-direction: column; margin: 0; padding: 0 16px; list-style: none; }
 .rank-list > li + li { border-top: 1px solid var(--rule); }
 .rank-row { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 64px; padding: 10px 2px; border-radius: 0; text-align: left; background: none; border: 0; color: inherit; cursor: pointer; transition: transform .18s var(--ease); }
-.rank-row:hover .rank-name, .rank-row:focus-visible .rank-name { text-decoration: underline; text-decoration-color: var(--sodium); text-underline-offset: 4px; }
+.rank-row:hover .rank-name, .rank-row:focus-visible .rank-name { text-decoration: underline; text-decoration-color: rgba(241, 234, 220, .4); text-underline-offset: 4px; }
 .rank-row:focus-visible { outline: none; }
 .rank-row:active { transform: translateX(4px); }
-.rank-n { flex: none; width: 2ch; font: 800 30px/1 var(--display); color: var(--bleach); font-variant-numeric: tabular-nums lining-nums; text-align: right; }
-.rank-list > li:first-child .rank-n { font-size: 44px; color: var(--sodium); }
+.rank-n { flex: none; width: 2ch; font: 800 22px/1 var(--display); color: var(--salt); font-variant-numeric: tabular-nums lining-nums; text-align: right; }
 .rank-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 600; color: var(--bleach); }
 .rank-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 3px; font-size: 13px; color: var(--muted); }
 .rank-stat { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
@@ -437,7 +319,7 @@ body:has(> #app:not(:empty)) { overflow: hidden; }
   transition: transform .15s var(--ease), color .15s var(--ease), border-color .15s var(--ease);
 }
 .hud-btn:active { transform: scale(.92); }
-.hud-btn.on { color: var(--sodium); border-color: var(--sodium); }
+.hud-btn.on { color: var(--night); border-color: transparent; background: var(--bleach); }
 .hud-pill {
   display: inline-flex; align-items: center; gap: 10px; height: 44px; padding: 0 16px 0 9px; border-radius: 999px;
   border: 1px solid var(--rule); border-left: 3px solid var(--accent);
@@ -451,19 +333,14 @@ body:has(> #app:not(:empty)) { overflow: hidden; }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 .rise { animation: rise .32s var(--out) both; }
 @media (prefers-reduced-motion: reduce) {
-  .rise, .atlas-tip, .pulse::after, .ld-main, .landing .hero img { animation: none; transition: none; }
-  .landing, .landing[data-state="closed"] { transition: none; }
-  .landing[data-state="closed"] .hero img { transform: none; }
-  .btn, .chip span, .cmd input, .answer, .go, .hud-btn, .rank-row, .seg button { transition: none; }
-  .answer:active, .rank-row:active { transform: none; }
+  .rise, .atlas-tip, .pulse::after { animation: none; transition: none; }
+  .btn, .cmd input, .hud-btn, .rank-row, .seg button { transition: none; }
+  .rank-row:active { transform: none; }
 }
 :focus-visible { outline: 2px solid var(--sodium); outline-offset: 2px; }
-.cmd input:focus-visible, .ld-search input:focus-visible { outline: none; }
+.cmd input:focus-visible { outline: none; }
 
 /* ------------------------------------------------------------------ next level: dock, instant search, transitions */
-
-/* The wordmark always sets on two lines: reserve them, so the font's arrival moves nothing (CLS 0). */
-.wm { min-height: 1.88em; }
 
 /* The open card's actions, in the thumb's reach: pinned to the bottom of the screen on phones, under the panel on desktop. */
 .dock {
@@ -500,33 +377,17 @@ body:has(> #app:not(:empty)) { overflow: hidden; }
   background: var(--text); color: var(--ink); font-size: 14px; font-weight: 600; box-shadow: 0 12px 32px rgba(0, 0, 0, .5);
 }
 
-/* Instant results: the intent the words name, then names, then a way to ask the whole atlas. */
-.intent-row {
-  display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 10px 12px; border-radius: 6px; text-align: left; color: inherit; cursor: pointer;
-  border: 1px solid var(--rule); border-left: 3px solid var(--accent); background: var(--kerb);
-}
-.intent-row:active { transform: scale(.98); }
-.deep-row {
-  display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 14px; border-radius: 6px; text-align: left; cursor: pointer;
-  border: 1px dashed rgba(241, 234, 220, .2); background: none; color: var(--bleach); font-size: 14px;
-}
-.deep-row:hover { background: var(--kerb); }
-.deep-key { flex: none; padding: 2px 6px; border-radius: 3px; border: 1px solid var(--rule); color: var(--muted); font-size: 11px; }
-.chip.recent .ico { width: 14px; height: 14px; color: var(--muted); }
-
 /* A long press on the map: the peek is larger than a hover tip and says what a tap does. */
 .atlas-tip.peek { padding: 10px 14px; font-size: 14px; white-space: normal; }
 .atlas-tip-note { margin-top: 2px; font-size: 12px !important; font-weight: 500 !important; color: var(--muted); }
 
 /* 44px targets everywhere a finger goes. */
-.ld-foot a { min-height: 44px; }
 .btn.small { height: 44px; }
 .seg button { height: 44px; }
 
 /*
  * View transitions: the page itself never crossfades (the map stays live);
- * the sheet's content moves when a card opens or closes, and a landing
- * tile's icon flies into the answer's header.
+ * the sheet's content moves when a card opens or closes.
  */
 ::view-transition-old(root), ::view-transition-new(root) { animation: none; }
 .sheet-body { view-transition-name: sheet-body; }
@@ -552,5 +413,5 @@ html:active-view-transition-type(card-back)::view-transition-new(sheet-body) { a
 .intent-head { padding-top: 8px; }
 
 /* Section heads in the sheet: display face, a small mark in the section colour. */
-.group-title { display: flex; align-items: center; gap: 8px; margin: 0; font: 800 20px/1.1 var(--display); color: var(--bleach); }
-.group-title::before { content: ""; width: 8px; height: 8px; background: var(--accent); }
+.group-title { display: flex; align-items: center; gap: 8px; margin: 0; font: 600 15px/1.2 var(--ui); color: var(--bleach); }
+.group-title::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }

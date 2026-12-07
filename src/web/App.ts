@@ -1,6 +1,6 @@
-import { Duration, Effect, Layer, Schema, Stream } from "effect"
+import { Duration, Effect, Layer, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Command, Mount, Subscription, UiSchema } from "effect/ui"
+import { Command, Mount, UiSchema } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"
 import type { Category, Layer as AtlasLayer } from "../domain/Atlas.ts"
 import { EntityDetail, EntityPage, type Verification } from "../domain/Knowledge.ts"
@@ -12,12 +12,11 @@ import { find as findLocal } from "./Find.ts"
 import { buzz, HAPTIC } from "./haptics.ts"
 import { blipDataUrl, glyphFor } from "./icons.ts"
 import { CENTRE, HuntBundle, huntQuery, measuredFrom, PLAN_LIMIT, PlanBundle, PREVIEWS, RANKING_QUERY, RankingBundle } from "./IntentData.ts"
-import { candidateValue, INTENT_TITLE, intentFor, PLAN_SECTION, RATING_KEYS, ratingsOf, scoreRow, uniqueByName, vehicleRow } from "./Intents.ts"
-import { AttachLanding, type LandingEvent } from "./Landing.ts"
+import { candidateValue, INTENT_TITLE, intentFor, PLAN_SECTION, RATING_KEYS, ratingsOf, scoreRow, suggestionLabel, uniqueByName, vehicleRow } from "./Intents.ts"
 import { AttachMap, type MapEvent } from "./Map.ts"
 import { fetchJson, findIndex, intentUrl } from "./Prefetch.ts"
 import { AttachSheet, Snap } from "./Sheet.ts"
-import { answerSub, CHIPS, DEEP_PARAMS, FLAMINGOS, iconMask, INTENTS, type IntentId } from "./shell.ts"
+import { DEEP_PARAMS, FLAMINGOS, iconMask, INTENTS, type IntentId, SEARCH_PLACEHOLDER } from "./shell.ts"
 import { AttachEdgeSwipe, AttachSwipe } from "./Swipe.ts"
 
 
@@ -40,7 +39,7 @@ const foundIds = (found: ReadonlyArray<string>) => found.map((f) => f.slice(f.in
 
 const NEAR_ME = /\s*\bnear me\b\s*/i
 
-/** What the address bar asks for: a place, a search or an intent opens the map straight away. */
+/** What the address bar asks for: a place, a search or an intent opens at once. */
 const linkFromUrl = () => {
   try {
     const params = new URL(globalThis.location.href).searchParams
@@ -48,11 +47,10 @@ const linkFromUrl = () => {
       place: params.get("place"),
       query: params.get("q"),
       intent: params.get("intent"),
-      chapter: Number(params.get("chapter")),
-      deep: DEEP_PARAMS.some((key) => params.has(key))
+      chapter: Number(params.get("chapter"))
     }
   } catch {
-    return { place: null, query: null, intent: null, chapter: Number.NaN, deep: false }
+    return { place: null, query: null, intent: null, chapter: Number.NaN }
   }
 }
 
@@ -88,9 +86,10 @@ const AppMessage = UiSchema.TaggedEnum({
   TypedQuery: { query: Schema.String },
   SubmittedQuery: {},
   PickedChip: { query: Schema.String },
-  RotatedHint: {},
   ClearedQuery: {},
   PressedFocusSearch: {},
+  FocusedSearch: {},
+  PressedHome: {},
   PressedEscape: {},
   // `asked` is what was in the box when the search went out; a later keystroke makes the answer stale.
   ReceivedSearch: { asked: Schema.String, result: SearchResult },
@@ -121,15 +120,11 @@ const AppMessage = UiSchema.TaggedEnum({
   SnappedSheet: { snap: Snap },
   ToggledSheet: {},
   PickedIntent: { intent: Schema.String },
-  SearchedLanding: { query: Schema.String },
-  OpenedLanding: {},
-  PoppedHistory: { map: Schema.Boolean },
   ReceivedIntent: { intent: ListIntent, page: EntityPage },
   ReceivedPreview: { intent: ListIntent, detail: EntityDetail },
   PickedChapter: { chapter: Schema.Finite },
   ReceivedPlan: { chapter: Schema.Finite, plan: PlannerResult },
   ReceivedLocal: { result: Found },
-  TypedLanding: { query: Schema.String },
   ReceivedIntentBundle: { intent: ListIntent, page: EntityPage, previews: Schema.Array(EntityDetail) },
   MissedIntentBundle: { intent: Schema.String, chapter: Schema.Finite },
   ReceivedRoutePreview: { x: Schema.Finite, y: Schema.Finite, route: Route },
@@ -169,11 +164,6 @@ const fmtDistance = (m: number) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 10
 const fmtTime = (s: number) => (s < 90 ? `${Math.round(s)} s` : `${Math.round(s / 60)} min`)
 const distance = (a: Xy, b: Xy) => Math.hypot(a.x - b.x, a.y - b.y)
 const near = (me: Xy | null) => (me ? { x: me.x, y: me.y } : {})
-
-const fromLanding = (event: LandingEvent): AppMessage =>
-  event._tag === "Intent" ? AppMessage.PickedIntent({ intent: event.intent })
-  : event._tag === "Typed" ? AppMessage.TypedLanding({ query: event.query })
-  : AppMessage.SearchedLanding({ query: event.query })
 
 const fromMap = (event: MapEvent): AppMessage =>
   event._tag === "ClickedPlace" ? AppMessage.ClickedMapPlace({ id: event.id, x: event.x, y: event.y }) : AppMessage.ClickedMap({ x: event.x, y: event.y })
@@ -264,12 +254,6 @@ const AppModel = Schema.Struct({
     huntHits: Schema.Array(PlaceHit),
     huntTarget: Schema.NullOr(Schema.String),
     sheet: Snap,
-    /** Which example the search box suggests right now. */
-    hint: Schema.Finite,
-    /** The landing is up (over the map). */
-    landing: Schema.Boolean,
-    /** The map has started: from the first time the landing gives way, so the landing alone stays light. */
-    mapOn: Schema.Boolean,
     /** A ranked intent in the sheet, its page, and the leaders in full (their places light the map). */
     intent: Schema.NullOr(ListIntent),
     intentPage: Schema.NullOr(EntityPage),
@@ -394,27 +378,27 @@ const cleared: Partial<AppModel> = {
 
 /**
  * What an intent needs: a ranking (cars, scores), the planner, the flamingo
- * hunt, or just the map. Leaving the landing for the map is part of it.
+ * hunt, or just the map, cleared.
  */
 const intentPlan = (model: AppModel, intent: IntentId | "map") => {
   const sync = SyncUrl.make({ place: null }).pipe(Command.asNoop)
   switch (intent) {
     case "map":
       // A clean map: whatever the last visit left open would read as a stale answer.
-      return { fields: { ...cleared, landing: false, intent: null, query: "", hunt: null, huntHits: [], huntTarget: null, route: null, sheet: "peek" } satisfies Partial<AppModel>, commands: [sync] }
+      return { fields: { ...cleared, intent: null, query: "", hunt: null, huntHits: [], huntTarget: null, route: null, sheet: "peek" } satisfies Partial<AppModel>, commands: [sync] }
     case "flamingos":
       return {
-        fields: { ...cleared, landing: false, intent: null, query: "", hunt: FLAMINGOS.category, huntHits: [], huntTarget: null, route: null, sheet: "half" } satisfies Partial<AppModel>,
+        fields: { ...cleared, intent: null, query: "", hunt: FLAMINGOS.category, huntHits: [], huntTarget: null, route: null, sheet: "half" } satisfies Partial<AppModel>,
         commands: [sync, loadIntent("flamingos", model)]
       }
     case "plan":
       return {
-        fields: { ...cleared, landing: false, intent: "plan", query: INTENT_TITLE.plan, sheet: "half" } satisfies Partial<AppModel>,
+        fields: { ...cleared, intent: "plan", query: INTENT_TITLE.plan, sheet: "half" } satisfies Partial<AppModel>,
         commands: [sync, loadIntent("plan", model)]
       }
     default:
       return {
-        fields: { ...cleared, landing: false, intent, query: INTENT_TITLE[intent], sheet: "half" } satisfies Partial<AppModel>,
+        fields: { ...cleared, intent, query: INTENT_TITLE[intent], sheet: "half" } satisfies Partial<AppModel>,
         commands: [sync, loadIntent(intent, model)]
       }
   }
@@ -425,9 +409,7 @@ const queryPlan = (model: AppModel, raw: string) => {
   const intent = intentFor(raw)
   if (intent) return intentPlan(model, intent)
   const plan = searchPlan(raw, model.me)
-  return plan
-    ? { fields: { ...plan.fields, landing: false }, commands: plan.commands }
-    : { fields: { query: raw, pickingMe: true, pendingQuery: raw, sheet: "peek", landing: false } satisfies Partial<AppModel>, commands: [] }
+  return plan ?? { fields: { query: raw, pickingMe: true, pendingQuery: raw, sheet: "peek" } satisfies Partial<AppModel>, commands: [] }
 }
 
 export const App = Html.component({
@@ -460,9 +442,6 @@ export const App = Html.component({
       huntHits: [],
       huntTarget: null,
       sheet: "peek",
-      hint: 0,
-      landing: true,
-      mapOn: false,
       intent: null,
       intentPage: null,
       previews: [],
@@ -479,11 +458,11 @@ export const App = Html.component({
     // A shared plan carries its chapter (`?intent=plan&chapter=3`).
     const chapter = Number.isInteger(link.chapter) && link.chapter >= 1 && link.chapter <= 5 ? link.chapter : null
     const base = chapter !== null ? start.evolve({ chapter }).run(StoreChapter.make({ chapter }).pipe(Command.asNoop)) : start
-    const opened = link.place ? base.evolve({ landing: false }).run(getPlace(link.place))
+    const opened = link.place ? base.run(getPlace(link.place))
       : intent ? base.evolve(intentPlan(base.model, intent).fields).run(...intentPlan(base.model, intent).commands)
       : link.query ? base.evolve(queryPlan(base.model, link.query).fields).run(...queryPlan(base.model, link.query).commands)
-      : base.evolve({ landing: !link.deep })
-    return opened.evolve({ mapOn: !opened.model.landing }).run(sync)
+      : base
+    return opened.run(sync)
   },
   update: {
       // Every keystroke searches the local index; what the sheet showed gives way to the results.
@@ -493,9 +472,6 @@ export const App = Html.component({
         return $.evolve({ query, search: null, suggest: null, things: null, searching: false, intent: null, intentPage: null, previews: [], plan: null, place: null, placeEntities: [], entity: null, error: null })
           .run(LocalFind.make({ query }), ...(showing ? [SyncUrl.make({ place: null }).pipe(Command.asNoop)] : []))
       },
-      TypedLanding: ($, { query }) =>
-        $.evolve({ ...cleared, landing: false, mapOn: true, intent: null, query, sheet: "full" })
-          .run(LocalFind.make({ query }), SyncUrl.make({ place: null }).pipe(Command.asNoop), SyncHistory.make({ map: true }).pipe(Command.asNoop)),
       ReceivedLocal: ($, { result }) => ($.model.query === result.query ? $.evolve({ local: result }) : $),
       SubmittedQuery: ($) => {
         const q = $.model.query.trim()
@@ -517,15 +493,15 @@ export const App = Html.component({
         const id = asIntent(intent)
         if (!id) return $
         const plan = intentPlan($.model, id)
-        return $.evolve({ ...plan.fields, mapOn: true }).run(...plan.commands, SyncHistory.make({ map: true }).pipe(Command.asNoop))
+        return $.evolve(plan.fields).run(...plan.commands)
       },
-      SearchedLanding: ($, { query }) => {
-        const plan = queryPlan($.model, query)
-        const remembered = rememberSearch($.model, query)
-        return $.evolve({ ...plan.fields, mapOn: true, recent: remembered.recent }).run(...plan.commands, remembered.store, SyncHistory.make({ map: true }).pipe(Command.asNoop))
+      // The wordmark: back to a clean map.
+      PressedHome: ($) => {
+        const plan = intentPlan($.model, "map")
+        return $.evolve({ ...plan.fields, pickingMe: false }).run(...plan.commands)
       },
-      OpenedLanding: ($) => $.evolve({ landing: true }).run(SyncHistory.make({ map: false }).pipe(Command.asNoop)),
-      PoppedHistory: ($, { map }) => ($.model.landing === !map ? $ : $.evolve({ landing: !map, mapOn: true })),
+      // Focusing the search raises the sheet, so the suggestions (and the results to come) sit above the keyboard.
+      FocusedSearch: ($) => ($.model.sheet === "full" ? $ : $.evolve({ sheet: "full" })),
       ReceivedIntent: ($, { intent, page }) => {
         if ($.model.intent !== intent || intent === "plan") return $
         const ids = page.items.slice(0, PREVIEWS[intent]).map((e) => e.id)
@@ -546,7 +522,6 @@ export const App = Html.component({
         $.evolve({ chapter, plan: $.model.chapter === chapter ? $.model.plan : null })
           .run(StoreChapter.make({ chapter }).pipe(Command.asNoop), ...($.model.intent === "plan" ? [loadIntent("plan", $.model, chapter)] : [])),
       ReceivedPlan: ($, { chapter, plan }) => ($.model.intent === "plan" && $.model.chapter === chapter ? $.evolve({ plan }) : $),
-      RotatedHint: ($) => $.evolve({ hint: (i) => i + 1 }),
       ClearedQuery: ($) => $.evolve({ query: "", search: null, suggest: null, things: null, local: null, error: null, searching: false, nearMe: false, intent: null, intentPage: null, previews: [], plan: null }),
       PressedFocusSearch: ($) => $.run(FocusSearch.make({}).pipe(Command.asNoop)),
       PressedEscape: ($) =>
@@ -734,6 +709,33 @@ export const App = Html.component({
         .on("click", AppMessage.PressedShare({ title, url }))
         .children(h.i.class("ico").attr("aria-hidden", "true").attr("style", iconMask("share")))
 
+    const flamingoSet = categoryById.get(FLAMINGOS.category)
+    const flamingos = { found: foundIn(model.found, FLAMINGOS.category), total: flamingoSet ? totalOf(flamingoSet) : FLAMINGOS.total }
+
+    /** One of the four answers, as a plain row of text. */
+    const SuggestionRow = (id: IntentId) =>
+      h.li.key(`intent:${id}`).children(
+        h.button.class("plain-row").attr("type", "button").on("click", AppMessage.PickedIntent({ intent: id })).children(
+          h.span.class("min-w-0 flex-1 truncate").children(suggestionLabel(id, flamingos))
+        )
+      )
+
+    /** What the search offers before anything is typed: recent searches, then the four answers. */
+    const Suggestions = () =>
+      h.section.class("flex flex-col").attr("aria-label", "Suggestions").children(
+        model.recent.length > 0 &&
+          h.ul.class("plain-list").attr("aria-label", "Recent searches").children(
+            model.recent.map((query) =>
+              h.li.key(`recent:${query}`).children(
+                h.button.class("plain-row recent").attr("type", "button").attr("aria-label", `Search again: ${query}`).on("click", AppMessage.PickedChip({ query })).children(
+                  h.span.class("min-w-0 flex-1 truncate").children(query)
+                )
+              )
+            )
+          ),
+        h.ul.class("plain-list").children(INTENTS.map((intent) => SuggestionRow(intent.id)))
+      )
+
     /** The open card's actions, in the bottom third where a thumb rests: Route first. */
     const Dock = () => {
       const place = model.place
@@ -866,13 +868,9 @@ export const App = Html.component({
       const me = model.me
       const places = NEAR_ME.test(model.query) && me ? [...found.places].sort((a, b) => distance(a, me) - distance(b, me)) : found.places
       const none = !found.intent && found.places.length + found.things.length + found.categories.length === 0
-      const intent = found.intent ? INTENTS.find((i) => i.id === found.intent) : undefined
       return h.div.class("flex flex-col gap-5").children(
-        intent &&
-          h.button.class("intent-row mx-3").attr("style", `--accent:${intent.color}`).on("click", AppMessage.PickedIntent({ intent: intent.id })).children(
-            h.span.class("intent-icon").attr("aria-hidden", "true").children(h.i.class("ico").attr("style", iconMask(intent.id))),
-            h.span.class("min-w-0 flex-1").children(h.span.class("rank-name").children(intent.title), h.span.class("rank-meta").children(intent.sub))
-          ),
+        found.intent &&
+          h.ul.class("plain-list").children(SuggestionRow(found.intent)),
         found.things.length > 0 &&
           h.section.children(GroupTitle("In the game", "#d9d3c5"), h.ul.class("px-1").children(found.things.map((t) => ThingRow(t, t.chapter)))),
         places.length > 0 &&
@@ -891,9 +889,12 @@ export const App = Html.component({
             ))
           ),
         none && h.p.class("px-4 pt-2 text-sm text-slate-300").children(`No names match “${q}”.`),
-        h.button.class("deep-row mx-3").attr("type", "button").on("click", AppMessage.SubmittedQuery()).children(
-          h.span.class("min-w-0 flex-1 truncate").children(`Search everything for “${q}”`),
-          h.span.class("deep-key").attr("aria-hidden", "true").children("Enter")
+        h.ul.class("plain-list").children(
+          h.li.children(
+            h.button.class("plain-row").attr("type", "button").on("click", AppMessage.SubmittedQuery()).children(
+              h.span.class("min-w-0 flex-1 truncate").children(`Search everything for “${q}”`)
+            )
+          )
         )
       )
     }
@@ -947,7 +948,7 @@ export const App = Html.component({
             GroupTitle(model.nearMe ? "Closest" : "Places", "#7dd3fc", model.search.total > model.search.hits.length ? `${model.search.total}` : undefined),
             h.ul.class("px-1").children(GroupedHits(model.search.hits, 30))
           ),
-        nothing && h.p.class("px-4 py-6 text-center text-sm text-slate-400").children(`Nothing for “${model.query}”. Try one of the chips under the search.`)
+        nothing && h.p.class("px-4 py-6 text-center text-sm text-slate-400").children(`Nothing for “${model.query}”.`)
       )
     }
 
@@ -1103,7 +1104,7 @@ export const App = Html.component({
     const HuntShelf = () =>
       collectibleSets.length > 0 &&
       h.section.children(
-        GroupTitle("Hunt", "#fcd34d", `${model.found.length} found`),
+        GroupTitle("Collectibles", "#fcd34d", `${model.found.length} found`),
         h.div.class("shelf").children(
           collectibleSets.map(({ c, found }) => {
             const color = layerById.get(c.layer)?.color ?? "#f5b942"
@@ -1320,37 +1321,6 @@ export const App = Html.component({
       )
 
     const showingResults = model.searching || model.search !== null || model.suggest !== null || (model.local !== null && model.query.trim() !== "")
-    const hint = CHIPS[model.hint % CHIPS.length]!
-
-    const Chips = () =>
-      h.div.class("chip-row").children(
-        INTENTS.map((intent) =>
-          h.button
-            .key(intent.id)
-            .class(`chip intent ${model.intent === intent.id || (intent.id === "flamingos" && model.hunt === FLAMINGOS.category) ? "on" : ""}`)
-            .attr("type", "button")
-            .attr("style", `--c:${intent.color}`)
-            .on("click", AppMessage.PickedIntent({ intent: intent.id }))
-            .children(h.span.children(h.i.class("ico").attr("aria-hidden", "true").attr("style", iconMask(intent.id)), INTENT_TITLE[intent.id]))
-        ),
-        model.query === "" && model.recent.map((query) =>
-          h.button
-            .key(`recent:${query}`)
-            .class("chip recent")
-            .attr("type", "button")
-            .attr("aria-label", `Search again: ${query}`)
-            .on("click", AppMessage.PickedChip({ query }))
-            .children(h.span.children(h.i.class("ico").attr("aria-hidden", "true").attr("style", iconMask("recent")), query))
-        ),
-        (model.me ? [{ label: "near me", query: "near me" }, ...CHIPS] : CHIPS).filter((chip) => !(model.query === "" && model.recent.includes(chip.query))).map((chip) =>
-          h.button
-            .key(chip.label)
-            .class(`chip ${model.query === chip.query ? "on" : ""}`)
-            .attr("type", "button")
-            .on("click", AppMessage.PickedChip({ query: chip.query }))
-            .children(h.span.children(chip.label))
-        )
-      )
 
     const body = model.place
       ? PlaceCard(model.place)
@@ -1364,7 +1334,7 @@ export const App = Html.component({
       ? Results()
       : huntCategory
       ? HuntPanel(huntCategory)
-      : h.div.class("flex flex-col gap-5").children(HuntShelf(), LayerList())
+      : h.div.class("flex flex-col gap-6").children(Suggestions(), HuntShelf(), LayerList())
 
     // Read out by screen readers as results arrive.
     const localCount = model.local && model.local.query === model.query ? model.local.places.length + model.local.things.length + model.local.categories.length : 0
@@ -1375,21 +1345,8 @@ export const App = Html.component({
       : model.intentPage && model.intent ? `${INTENT_TITLE[model.intent]}: ${model.intentPage.items.length} ranked`
       : ""
 
-    const flamingoSet = categoryById.get(FLAMINGOS.category)
-    const flamingosFound = foundIn(model.found, FLAMINGOS.category)
-    const flamingoTotal = flamingoSet ? totalOf(flamingoSet) : FLAMINGOS.total
-
-    return h.div.class("relative h-dvh w-full overflow-hidden text-slate-200").onMount(
-      AttachLanding({
-        open: model.landing,
-        subs: {
-          flamingos: answerSub("flamingos", flamingoTotal, { found: flamingosFound }),
-          // Until a chapter is picked, the landing's own "5 chapters, planned".
-          plan: answerSub("plan", CHAPTERS.length, { chapter: readStored<number | null>(CHAPTER_KEY, null) === null ? null : model.chapter })
-        }
-      }).pipe(Mount.map(fromLanding))
-    ).children(
-      h.div.class("absolute inset-0").children(model.mapOn && h.div.class("h-full w-full").onMount(
+    return h.div.class("relative h-dvh w-full overflow-hidden text-slate-200").children(
+      h.div.class("absolute inset-0").children(h.div.class("h-full w-full").onMount(
         AttachMap({
           layers: layers.map((l) => ({ id: l.id, visible: isVisible(l) })),
           dim: uniqueMarkers.length > 0 || model.route !== null || model.intent === "plan",
@@ -1401,16 +1358,10 @@ export const App = Html.component({
           found: foundIds(model.found)
         }).pipe(Mount.map(fromMap))
       ), h.div.class("map-vignette")),
-      // Home: back to the landing. Phones only; the side panel's wordmark does it on desktop.
-      h.button
-        .class("hud-btn brand-btn absolute left-[calc(12px+env(safe-area-inset-left))] top-[max(12px,env(safe-area-inset-top))] z-[5] sm:hidden")
-        .attr("aria-label", "Leonida Atlas home")
-        .on("click", AppMessage.OpenedLanding())
-        .children(h.span.class("mark")),
       huntCategory &&
         h.button
-          // Between the home button and the right-hand buttons, never over them.
-          .class("hud-pill absolute left-[calc(64px+env(safe-area-inset-left))] top-[max(12px,env(safe-area-inset-top))] z-[5] max-w-[calc(100vw-180px)] sm:left-[424px] sm:max-w-none")
+          // Left of the right-hand buttons, never over them.
+          .class("hud-pill absolute left-[calc(12px+env(safe-area-inset-left))] top-[max(12px,env(safe-area-inset-top))] z-[5] max-w-[calc(100vw-132px)] sm:left-[424px] sm:max-w-none")
           .attr("style", `--accent:${layerById.get(huntCategory.layer)?.color ?? "#f5b942"}`)
           .on("click", AppMessage.ShowedHunt())
           .children(
@@ -1439,7 +1390,7 @@ export const App = Html.component({
             HuntTarget(),
             h.header.class("px-3 pb-3 sm:pt-3").children(
               h.div.class("mb-3 hidden items-center justify-between px-1 sm:flex").children(
-                h.button.class("wordmark").attr("aria-label", "Leonida Atlas home").on("click", AppMessage.OpenedLanding()).children(h.span.class("mark"), "Leonida Atlas"),
+                h.button.class("wordmark").attr("aria-label", "Leonida Atlas, clear the map").on("click", AppMessage.PressedHome()).children(h.span.class("mark"), "Leonida Atlas"),
                 h.nav.class("flex gap-3 text-xs text-slate-400").children(
                   h.a.class("hover:text-white").attr("href", "/api/docs").children("API"),
                   h.a.class("hover:text-white").attr("href", "/llms.txt").children("MCP"),
@@ -1453,9 +1404,10 @@ export const App = Html.component({
                     .attr("type", "search")
                     .attr("enterkeyhint", "search")
                     .attr("autocomplete", "off")
-                    .attr("placeholder", `Try “${hint.label}”`)
-                    .attr("aria-label", "Search places, or say what you want to do")
+                    .attr("placeholder", SEARCH_PLACEHOLDER)
+                    .attr("aria-label", SEARCH_PLACEHOLDER)
                     .value(model.query)
+                    .on("focus", AppMessage.FocusedSearch())
                     .on("input", ({ value }) => AppMessage.TypedQuery({ query: value })),
                   model.query === ""
                     ? h.kbd.class("pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 rounded border border-white/15 px-1.5 text-[11px] text-slate-400 sm:block").children("/")
@@ -1469,7 +1421,6 @@ export const App = Html.component({
                   .attr("aria-pressed", model.pickingMe ? "true" : "false")
                   .on("click", AppMessage.ToggledPickMe())
               ),
-              !model.place && !model.entity && Chips(),
               model.error && h.p.class("mt-2 px-1 text-xs text-rose-300").attr("role", "alert").children(model.error)
             )
           ),
@@ -1484,6 +1435,11 @@ export const App = Html.component({
                 h.kbd.class("rounded border border-white/10 px-1").children("/"), " search  ",
                 h.kbd.class("rounded border border-white/10 px-1").children("esc"), " back"
               ),
+              h.p.class("sm:hidden flex gap-4 pb-2 text-[13px]").children(
+                h.a.attr("href", "/about").children("About"),
+                h.a.attr("href", "/api/docs").children("API"),
+                h.a.attr("href", "/llms.txt").children("For AI agents")
+              ),
               h.p.children("Data: GTAVIMap · gtadb.org (CC BY 4.0) · DurtyFree · gta6help. Fan project, not affiliated with Rockstar Games.")
             )
           )
@@ -1492,17 +1448,11 @@ export const App = Html.component({
       model.toast && h.div.class("toast rise").attr("role", "status").children(model.toast)
     )
   },
-  subscriptions: ($) => [
+  subscriptions: () => [
     HtmlSubscription.keySequences([
       { key: "/", message: AppMessage.PressedFocusSearch() },
       { key: "Escape", message: AppMessage.PressedEscape(), whileTyping: true }
-    ]),
-    // The search box cycles through examples while it's empty (and on screen).
-    $.model.query === "" && !$.model.landing && Subscription.make("hint", Stream.tick("2600 millis").pipe(Stream.drop(1), Stream.map(() => AppMessage.RotatedHint()))),
-    // Back and forward move between the landing and the map.
-    Subscription.make("history", Stream.fromEventListener<PopStateEvent>(globalThis, "popstate").pipe(
-      Stream.map(() => AppMessage.PoppedHistory({ map: onMap() }))
-    ))
+    ])
   ]
 })
 
@@ -1527,21 +1477,6 @@ class SyncUrl extends Command.Service<SyncUrl>()("atlas/SyncUrl", { args: { plac
       else url.searchParams.delete("place")
       for (const key of [...DEEP_PARAMS, "chapter"]) if (key !== "place") url.searchParams.delete(key)
       if (url.href !== location.href) history.replaceState(history.state, "", url)
-    })))
-}
-
-const MAP_STATE = "leonida-atlas:map"
-const onMap = () => (history.state as { readonly atlas?: string } | null)?.atlas === MAP_STATE
-
-/**
- * Leaving the landing is a step in the browser's history, so Back (or the
- * edge swipe) returns to it; opening the landing again steps back.
- */
-class SyncHistory extends Command.Service<SyncHistory>()("atlas/SyncHistory", { args: { map: Schema.Boolean } }) {
-  static readonly layer = this.toLayer(Effect.succeed(({ map }) =>
-    Effect.sync(() => {
-      if (map && !onMap()) history.pushState({ atlas: MAP_STATE }, "", location.href)
-      else if (!map && onMap()) history.back()
     })))
 }
 
@@ -1580,7 +1515,7 @@ class LocalFind extends Command.Service<LocalFind>()("atlas/LocalFind", { args: 
 
 /**
  * An intent's answer from its precomputed bundle (IntentData.ts), which the
- * landing prefetched: a ranking with its leaders, a chapter's plan, or the
+ * page prefetched: a ranking with its leaders, a chapter's plan, or the
  * flamingo hunt. Anything missing or malformed reports a miss, and the app
  * asks the API instead.
  */
@@ -1649,7 +1584,6 @@ export const AppLayers = Layer.mergeAll(
   Remember.layer,
   FocusSearch.layer,
   SyncUrl.layer,
-  SyncHistory.layer,
   StoreChapter.layer,
   StoreRecent.layer,
   LocalFind.layer,

@@ -4,6 +4,7 @@ import { type Hit, MapEngine, type Padding } from "./engine/index.ts"
 import { buzz, HAPTIC } from "./haptics.ts"
 import { glyphAtlas } from "./icons.ts"
 import { MAP_STYLE } from "./mapStyle.ts"
+import { whenIdle } from "./pwa.ts"
 import { DESKTOP_MIN_WIDTH, FIT_PADDING, FLY_HREF, iconMask, SHELL_BOUNDS } from "./shell.ts"
 import world from "./world.json"
 
@@ -61,7 +62,8 @@ const hudBoxes = (node: HTMLElement) => {
 const makeTip = (node: HTMLElement) => {
   const tip = document.createElement("div")
   tip.className = "atlas-tip"
-  tip.setAttribute("role", "tooltip")
+  // A visual echo of what the pointer is over; the same names are in the sheet for assistive tech.
+  tip.setAttribute("aria-hidden", "true")
   node.appendChild(tip)
   let hideTimer: ReturnType<typeof setTimeout> | undefined
   const hide = () => tip.classList.remove("on")
@@ -180,11 +182,23 @@ export const AttachMap = Mount.makeStream(
   (node: HTMLElement, initial, changes) =>
     Stream.callback<MapEvent>(Effect.fnUntraced(function*(queue) {
       node.classList.add("map-wait")
+      // Follow the app from the start; what arrives before the engine is up is applied when it is.
+      let latest = initial
+      let onChange: ((args: typeof initial) => void) | undefined
+      yield* Stream.runForEach(changes, (args) =>
+        Effect.sync(() => {
+          latest = args
+          onChange?.(args)
+        })).pipe(Effect.forkScoped)
+      // The island in the page is the first view; the engine (a WebGL context and its
+      // shaders, a long task on a slow phone) starts once the page has painted and gone idle,
+      // so the search is ready to type into first.
+      yield* Effect.promise(() => new Promise<void>((resolve) => whenIdle(resolve, 1200)))
       if (getComputedStyle(node).position === "static") node.style.position = "relative"
       node.style.overflow = "hidden"
       let tip: ReturnType<typeof makeTip> | undefined
       let sync: (() => void) | undefined
-      let me: { readonly x: number; readonly y: number } | null = initial.me
+      let me: { readonly x: number; readonly y: number } | null = latest.me
       const engine: MapEngine = yield* Effect.acquireRelease(
         Effect.sync(() =>
           new MapEngine(node, {
@@ -271,14 +285,13 @@ export const AttachMap = Mount.makeStream(
         }
       }
 
-      let current = initial
+      let current = latest
       yield* Effect.tryPromise(() => engine.load()).pipe(Effect.ignore, Effect.forkScoped)
       apply(current, undefined)
-      yield* Stream.runForEach(changes, (args) =>
-        Effect.sync(() => {
-          const previous = current
-          current = args
-          apply(args, previous)
-        })).pipe(Effect.forkScoped)
+      onChange = (args) => {
+        const previous = current
+        current = args
+        apply(args, previous)
+      }
     }))
 )

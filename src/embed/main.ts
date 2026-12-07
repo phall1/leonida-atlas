@@ -1,7 +1,7 @@
 /**
  * The map alone, for a native shell: our WebGL engine (src/web/engine, used
  * as is) on a full-screen element, driven over the bridge in `protocol.ts`.
- * No landing, no panel, no HUD: the shell draws its own chrome and tells the
+ * No panel, no HUD: the shell draws its own chrome and tells the
  * map how much of the screen it covers (`setInsets`).
  */
 import { type Hit, MapEngine, type Padding } from "../web/engine/index.ts"

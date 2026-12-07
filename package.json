@@ -23,6 +23,7 @@
     "prepare": "effect-tsgo patch --typescript --oxlint",
     "serve": "bun run db:local && bun src/local.ts",
     "data:sql": "bun scripts/emit-sql.ts",
+    "shell": "bun scripts/build-shell.ts",
     "db:local": "bun scripts/local-db.ts",
     "assets": "mkdir -p public/data && cp data/roads.json public/data/roads.json && bun scripts/emit-downloads.ts && bun scripts/build-world.ts && bun run world:build && echo \"{\\\"id\\\":\\\"$(date +%s)\\\"}\" > public/data/build.json",
     "data:schema": "bun scripts/emit-schema.ts",

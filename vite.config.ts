@@ -6,44 +6,27 @@ import { markSvg, splashLinks } from "./src/web/brand.ts"
 import { buildIndexData } from "./src/web/Find.ts"
 import { INTENT_BUNDLE_DIR } from "./src/web/IntentData.ts"
 import { serviceWorkerSource } from "./src/web/serviceWorker.ts"
-import { deepLinkScript, DESKTOP_MIN_WIDTH, type HeroSet, INTENTS, intentFigure, landingHtml, shellCss, shellHtml } from "./src/web/shell.ts"
+import { assetsScript, INTENTS, shellCss, shellHtml } from "./src/web/shell.ts"
 import world from "./src/web/world.json" with { type: "json" }
-import placeholders from "./src/web/hero/placeholders.json" with { type: "json" }
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url))
-
-/** The hero renders (our own 3D world at golden hour) at each width, as AVIF and WebP. */
-const HERO = {
-  tall: { widths: [480, 780], height: (w: number) => Math.round(w * 1688 / 780) },
-  wide: { widths: [960, 1280, 1680], height: (w: number) => Math.round(w * 1050 / 1680) }
-} as const
-type HeroKey = keyof typeof HERO
-/** Precached by the service worker: the likeliest renders for a phone and a desktop. */
-const HERO_OFFLINE = ["hero-tall-780.avif", "hero-wide-1280.avif"]
 
 const atlasJson = () => JSON.parse(read("./data/atlas.json").toString("utf8")) as Parameters<typeof buildIndexData>[0]
 
 const isClient = (env: { readonly name: string } | undefined) => env?.name === "client"
 
 /**
- * The first paint of the map page: the landing (hero render, wordmark, search
- * and intents, from `src/web/shell.ts`) and the app's CSS, inlined, so the
- * page is complete before any script arrives. The wordmark's font is a subset
- * of its few glyphs, inlined too: no request, no reflow. The same plugin emits
- * what makes the app instant and installable: the responsive hero, the
- * precomputed intent answers, the instant-search index, the service worker and
- * the Early Hints for the Worker.
+ * The first paint of the map page: the island and the panel (`src/web/shell.ts`
+ * and `src/web/shell.svg`) and the app's CSS, inlined, so the map is on screen
+ * before any script arrives. The same plugin emits what makes the app instant
+ * and installable: the precomputed intent answers, the instant-search index,
+ * the service worker and the Early Hints for the Worker.
  */
 const firstPaint = (): Plugin => ({
   name: "leonida-first-paint",
   buildStart() {
     if (!isClient(this.environment)) return
-    for (const [key, { widths }] of Object.entries(HERO)) {
-      for (const w of widths) {
-        for (const ext of ["avif", "webp"]) this.emitFile({ type: "asset", name: `hero-${key}-${w}.${ext}`, source: read(`./src/web/hero/${key}-${w}.${ext}`) })
-      }
-    }
-    // The landing's answers, rendered by `bun run data:sql`; without them the app asks the API.
+    // The suggestions' answers, rendered by `bun run data:sql`; without them the app asks the API.
     for (const intent of INTENTS) {
       const path = new URL(`./public${INTENT_BUNDLE_DIR}/${intent.id}.json`, import.meta.url)
       if (existsSync(path)) this.emitFile({ type: "asset", name: `intent-${intent.id}.json`, source: readFileSync(path) })
@@ -57,44 +40,23 @@ const firstPaint = (): Plugin => ({
       if (ctx.path !== "/index.html" && ctx.path !== "/") return html
       const bundle = ctx.bundle ?? {}
       const built = (name: string) => builtAsset(bundle, name)
-      const heroSet = (key: HeroKey): HeroSet => {
-        const { widths, height } = HERO[key]
-        const at = (w: number, ext: string) => built(`hero-${key}-${w}.${ext}`) ?? `/src/web/hero/${key}-${w}.${ext}`
-        const set = (ext: string) => widths.map((w) => `${at(w, ext)} ${w}w`).join(", ")
-        const largest = widths[widths.length - 1]!
-        return { avif: set("avif"), webp: set("webp"), src: at(largest, "webp"), width: largest, height: height(largest) }
-      }
-      const hero = { tall: heroSet("tall"), wide: heroSet("wide") }
       const intents = Object.fromEntries(INTENTS.flatMap((t) => {
         const url = built(`intent-${t.id}.json`)
         return url ? [[t.id, url]] : []
       }))
-      const figures = Object.fromEntries(INTENTS.flatMap((t) => {
-        const path = new URL(`./public${INTENT_BUNDLE_DIR}/${t.id}.json`, import.meta.url)
-        const n = intentFigure(t.id, existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : null)
-        return n === undefined ? [] : [[t.id, n]]
-      }))
       const searchIndex = built("search.json")
-      const font = read("./src/web/hero/wm.woff2").toString("base64")
-      const wide = `(min-width: ${DESKTOP_MIN_WIDTH}px)`
-      const narrow = `(max-width: ${DESKTOP_MIN_WIDTH - 1}px)`
-      // A blurred hint of the render paints with the page; the picture replaces it.
-      const placeholder = `.landing .hero{background:#2a1b2e url(${placeholders.tall}) 50% 0/cover no-repeat}` +
-        `@media ${wide}{.landing .hero{background-image:url(${placeholders.wide});background-position:50% 40%}}`
+      const svg = read("./src/web/shell.svg").toString("utf8")
       let out = html
         .replace(
           "</head>",
-          deepLinkScript() +
-            `<style>@font-face{font-family:"Atlas Wordmark";src:url(data:font/woff2;base64,${font}) format("woff2");font-display:block}${shellCss()}${placeholder}</style>` +
-            `<noscript><style>#shell,#landing{display:none}#about{visibility:visible!important}</style></noscript>` +
-            `<link rel="preload" as="image" type="image/avif" imagesrcset="${hero.tall.avif}" imagesizes="100vw" media="${narrow}" fetchpriority="high" />` +
-            `<link rel="preload" as="image" type="image/avif" imagesrcset="${hero.wide.avif}" imagesizes="100vw" media="${wide}" fetchpriority="high" />` +
+          `<style>${shellCss()}</style>` +
+            `<noscript><style>#shell{display:none}#about{visibility:visible!important}</style></noscript>` +
             `<link rel="preload" href="/api/catalog" as="fetch" crossorigin="anonymous" />` +
             `<link rel="preload" href="/world/${world.lo.file}" as="fetch" crossorigin="anonymous" fetchpriority="low" />` +
             splashLinks() +
             `</head>`
         )
-        .replace(/<body([^>]*)>/, `<body$1>${landingHtml({ hero, intents, figures, ...(searchIndex ? { searchIndex } : {}) })}${shellHtml()}`)
+        .replace(/<body([^>]*)>/, `<body$1>${shellHtml(svg)}${assetsScript({ intents, ...(searchIndex ? { searchIndex } : {}) })}`)
       // A favicon without a request, unless the page brings its own.
       if (!/rel="icon"/.test(out)) {
         out = out.replace("</head>", `<link rel="icon" href="data:image/svg+xml,${encodeURIComponent(markSvg(64, { radius: 14, inset: 0.16, glow: false }))}" /></head>`)
@@ -118,7 +80,7 @@ const firstPaint = (): Plugin => ({
       const page = bundle["index.html"]
       if (!page || page.type !== "asset") return
       const scripts = mainGraph(bundle, true).map((f) => `/${f}`)
-      const assets = [...HERO_OFFLINE, ...INTENTS.map((t) => `intent-${t.id}.json`), "search.json"].flatMap((name) => builtAsset(bundle, name) ?? [])
+      const assets = [...INTENTS.map((t) => `intent-${t.id}.json`), "search.json"].flatMap((name) => builtAsset(bundle, name) ?? [])
       const shell = [
         "/",
         ...scripts,
@@ -137,7 +99,7 @@ const firstPaint = (): Plugin => ({
   }
 })
 
-/** The built URL of an asset emitted as `name` (`hero-tall-780.avif` becomes `/assets/hero-tall-780-<hash>.avif`). */
+/** The built URL of an asset emitted as `name` (`search.json` becomes `/assets/search-<hash>.json`). */
 const builtAsset = (bundle: Rolldown.OutputBundle, name: string) => {
   const dot = name.lastIndexOf(".")
   const [stem, ext] = [name.slice(0, dot), name.slice(dot)]

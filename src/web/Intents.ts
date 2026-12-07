@@ -1,5 +1,5 @@
 /**
- * The landing's intents as data: which words mean which intent, and how a
+ * The four answers as data: which words mean which intent, and how a
  * ranked entity reads as one row (a vehicle once, with its rating and spawn
  * count; a score with its take and security). Pure, so it is tested.
  */
@@ -8,12 +8,12 @@ import type { PlannerCandidate } from "../domain/Planner.ts"
 import { chapterOf } from "./Entities.ts"
 import type { IntentId } from "./shell.ts"
 
-/** Typed or chip words that mean one of the intents, so "fast car" ranks cars instead of matching every place with "car" in it. */
+/** Typed words that mean one of the intents, so "fast car" ranks cars instead of matching every place with "car" in it. */
 const INTENT_WORDS: ReadonlyArray<readonly [RegExp, IntentId]> = [
   [/^(the\s+)?(fast|fastest|quickest|best|top)(\s+(sports?|super|hyper))?\s+(car|cars|ride|rides)$|^(hyper|super)\s?cars?$/i, "cars"],
-  [/^(the\s+)?(biggest|best|top)\s+(scores?|heists?|robber(y|ies)|jobs?|takes?)$|^rob\s+something$/i, "scores"],
+  [/^(the\s+)?(biggest|best|top)\s+(scores?|heists?|robber(y|ies)|jobs?|takes?)$|^rob\s+something$|^robbery\s+targets?$/i, "scores"],
   [/^(cocaine\s+)?flamingos?$/i, "flamingos"],
-  [/^what\s+(can|should)\s+i\s+do(\s+now)?\??$|^plan$/i, "plan"]
+  [/^what\s+(can|should)\s+i\s+do(\s+now)?\??$|^plan(\s+by\s+chapter)?$/i, "plan"]
 ]
 
 export const intentFor = (query: string): IntentId | null => {
@@ -23,10 +23,14 @@ export const intentFor = (query: string): IntentId | null => {
 
 export const INTENT_TITLE: Record<IntentId, string> = {
   cars: "Fastest cars",
-  scores: "Biggest scores",
-  flamingos: "Cocaine flamingos",
-  plan: "What can I do?"
+  scores: "Robbery targets",
+  flamingos: "Flamingos",
+  plan: "Plan by chapter"
 }
+
+/** A suggestion under the search, in plain words; the flamingo hunt shows its progress. */
+export const suggestionLabel = (id: IntentId, flamingos: { readonly found: number; readonly total: number }) =>
+  id === "flamingos" ? `Flamingos (${flamingos.found}/${flamingos.total})` : INTENT_TITLE[id]
 
 const fact = (entity: Entity, key: string): Fact | undefined => entity.facts.find((f) => f.key === key && f.value !== null)
 const num = (entity: Entity, key: string) => {

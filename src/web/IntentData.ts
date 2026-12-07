@@ -1,5 +1,5 @@
 /**
- * The landing's four intents as requests, and their answers precomputed.
+ * The four suggested answers as requests, and their answers precomputed.
  *
  * The app asks the API for a ranking, its leaders in full, the planner or the
  * flamingo hunt. Those answers depend on nothing but the data, so the build

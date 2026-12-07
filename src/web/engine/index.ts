@@ -243,14 +243,25 @@ export class MapEngine {
     this.addLo(lo)
     this.request()
     const idle = (fn: () => void) => ("requestIdleCallback" in globalThis ? requestIdleCallback(fn, { timeout: 1500 }) : setTimeout(fn, 300))
-    idle(() => {
-      void loadPack(this.options.hi).then((hi) => {
-        if (this.destroyed) return
-        this.addHi(hi)
-        this.request()
-        idle(() => void this.loadIds())
+    // The detail pack matters once the camera moves in; at the island's scale the lo pack is the picture.
+    // So it waits for the first move (a finger, a fly-to) or a few quiet seconds, and start-up stays light.
+    let started = false
+    const start = () => {
+      if (started || this.destroyed) return
+      started = true
+      stop()
+      clearTimeout(timer)
+      idle(() => {
+        void loadPack(this.options.hi).then((hi) => {
+          if (this.destroyed) return
+          this.addHi(hi)
+          this.request()
+          idle(() => void this.loadIds())
+        })
       })
-    })
+    }
+    const stop = this.on("moveStart", start)
+    const timer = setTimeout(start, 5000)
   }
 
   private loadIds() {
