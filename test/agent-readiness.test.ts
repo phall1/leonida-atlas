@@ -21,11 +21,12 @@ test("a 200 SPA fallback is a failure, including when labelled Markdown", async 
 test("the discovery index must describe the exact deployed skill", async () => {
   const app = await startApp()
   try {
-    await expect(checkAgentReadiness(async (request) => {
+    const error: unknown = await checkAgentReadiness(async (request) => {
       const response = await app.handler(request)
       if (!request.url.endsWith("/SKILL.md")) return response
       return new Response(`${await response.text()}\n`, { headers: response.headers })
-    })).rejects.toThrow("skill digest mismatch")
+    }).catch((cause: unknown) => cause)
+    expect(String(error)).toContain("skill digest mismatch")
   } finally {
     await app.dispose()
   }

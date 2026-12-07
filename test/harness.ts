@@ -35,7 +35,12 @@ export const ensureDb = () => (ready ??= build())
 export const atlasLayer =
   Atlas.layer.pipe(Layer.provide(SqliteClient.layer({ filename: dbFile, readonly: true })), Layer.provide(RoadGraph.layerBun()))
 
-export const runAtlas = <A, E>(effect: Effect.Effect<A, E, Atlas>) => Effect.runPromise(effect.pipe(Effect.provide(atlasLayer)))
+// Bun runs every test file in one process, in directory order (sorted on macOS, hash order on
+// Linux), so no caller may assume another file already built the database.
+export const runAtlas = async <A, E>(effect: Effect.Effect<A, E, Atlas>) => {
+  await ensureDb()
+  return Effect.runPromise(effect.pipe(Effect.provide(atlasLayer)))
+}
 
 export const startApp = async () => {
   await ensureDb()
