@@ -13,6 +13,7 @@ import { cssVars, pageTheme, themeBootScript, themeCss } from "../src/theme/css.
 import { loadThemes } from "../src/theme/load.ts"
 import { DEFAULT_THEME, decodeTheme } from "../src/theme/Theme.ts"
 import { mapStyle } from "../src/web/mapStyle.ts"
+import { generate as generateSwift } from "../scripts/ios/theme.ts"
 
 const themes = loadThemes()
 const atlas = JSON.parse(readFileSync(new URL("../data/atlas.json", import.meta.url), "utf8")) as {
@@ -127,6 +128,11 @@ describe("night is the look before themes", () => {
     expect([lines.minor!.casing!.color, lines.major!.casing!.color, lines.major!.glow!.alpha]).toEqual(["#11171f", "#0d1218", 0.07])
     expect(style.route).toEqual({ color: "#ffae1a", casing: "#05090c" })
   })
+})
+
+test("the iOS palettes are generated from the current theme files", () => {
+  const swift = readFileSync(new URL("../ios/LeonidaAtlas/Sources/App/Theme+Generated.swift", import.meta.url), "utf8")
+  expect(swift).toBe(generateSwift())
 })
 
 describe("applying a theme", () => {

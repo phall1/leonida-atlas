@@ -17,7 +17,7 @@ test("every command the app sends decodes to itself", () => {
 
 test("every command type has an example", () => {
   const types = new Set(fixture.commands.map((c) => c.type))
-  for (const type of ["flyTo", "fit", "reset", "setMarkers", "setRoute", "setFound", "setLayers", "setSelected", "setDim", "setMe", "tilt", "setInsets"]) {
+  for (const type of ["flyTo", "fit", "reset", "setMarkers", "setRoute", "setFound", "setLayers", "setSelected", "setDim", "setMe", "tilt", "setInsets", "setTheme"]) {
     expect(types.has(type)).toBe(true)
   }
 })

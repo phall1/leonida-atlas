@@ -34,7 +34,8 @@ struct MapMarker: Codable, Hashable, Sendable, Identifiable {
     var name: String
     var x: Double
     var y: Double
-    var color: String
+    /// Without a colour the map draws it in the theme's signal.
+    var color: String? = nil
     var label: Bool
 }
 
@@ -52,6 +53,8 @@ enum MapCommand: Encodable, Hashable, Sendable {
     case setMe(MapPoint?)
     case tilt(Bool)
     case setInsets(MapInsets)
+    /// The theme on (src/theme/themes), so the map matches the chrome.
+    case setTheme(String)
 
     var type: String {
         switch self {
@@ -67,11 +70,12 @@ enum MapCommand: Encodable, Hashable, Sendable {
         case .setMe: "setMe"
         case .tilt: "tilt"
         case .setInsets: "setInsets"
+        case .setTheme: "setTheme"
         }
     }
 
     private enum Keys: String, CodingKey {
-        case type, x, y, zoom, points, maxZoom, markers, ids, layers, id, dim, me, on, insets
+        case type, x, y, zoom, points, maxZoom, markers, ids, layers, id, dim, me, on, insets, theme
     }
 
     func encode(to encoder: Encoder) throws {
@@ -105,6 +109,8 @@ enum MapCommand: Encodable, Hashable, Sendable {
             try c.encode(on, forKey: .on)
         case let .setInsets(insets):
             try c.encode(insets, forKey: .insets)
+        case let .setTheme(theme):
+            try c.encode(theme, forKey: .theme)
         }
     }
 

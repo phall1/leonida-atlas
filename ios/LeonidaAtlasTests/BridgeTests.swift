@@ -11,6 +11,7 @@ struct BridgeTests {
         .fit([MapPoint(x: 0, y: 0), MapPoint(x: 1200.5, y: -340)], maxZoom: 15),
         .reset,
         .setMarkers([MapMarker(id: "gtavimap:flamingo_045", name: "Cocaine Flamingo", x: -3854.94, y: 1346.3, color: "#ff7cc3", label: true)]),
+        .setMarkers([MapMarker(id: "gtavimap:flamingo_046", name: "Cocaine Flamingo", x: -3800, y: 1300, label: false)]),
         .setRoute([[1397.4, 2792], [1358.7, 2759.5]]),
         .setFound(["gtavimap:flamingo_045", "gtavimap:flamingo_046"]),
         .setLayers(["collectibles", "robberies"]),
@@ -22,6 +23,7 @@ struct BridgeTests {
         .setMe(nil),
         .tilt(true),
         .setInsets(MapInsets(top: 111, right: 8, bottom: 400, left: 8)),
+        .setTheme("day"),
     ]
 
     static let flamingo = MapPlaceRef(id: "gtavimap:flamingo_045", name: "Cocaine Flamingo", category: "cocaine-flamingos",
@@ -54,7 +56,7 @@ struct BridgeTests {
 
     @Test func everyCommandHasAnExample() {
         let types = Set(Self.commands.map(\.type))
-        #expect(types == ["flyTo", "fit", "reset", "setMarkers", "setRoute", "setFound", "setLayers", "setSelected", "setDim", "setMe", "tilt", "setInsets"])
+        #expect(types == ["flyTo", "fit", "reset", "setMarkers", "setRoute", "setFound", "setLayers", "setSelected", "setDim", "setMe", "tilt", "setInsets", "setTheme"])
     }
 
     @Test func eventsDecodeFromThePage() throws {

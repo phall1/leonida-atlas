@@ -20,7 +20,7 @@ struct PlaceCard: View {
 
     private func content(_ detail: PlaceDetail) -> some View {
         let p = detail.hit.place
-        let color = Color(hex: detail.category.color)
+        let color = Color(hex: Theme.Tone.hex(detail.category.tone, fallback: detail.category.color))
         let route = model.routeFor(p.position)
         return List {
             Section {

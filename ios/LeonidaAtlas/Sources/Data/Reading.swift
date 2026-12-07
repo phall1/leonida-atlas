@@ -201,7 +201,7 @@ extension Verification {
         case .communityReported: Color(hex: Theme.Tone.brass)
         case .estimated: Color(hex: Theme.Tone.slate)
         case .speculative: Color(hex: Theme.Tone.dusk)
-        case .unknown: Color(hex: "#5f6a64")
+        case .unknown: Theme.unknown
         }
     }
 

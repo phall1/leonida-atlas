@@ -27,7 +27,9 @@ struct Layer: Codable, Hashable, Sendable, Identifiable {
     var id: String
     var name: String
     var description: String
+    /// The tone in the default theme, as hex; `tone` picks it in the theme on.
     var color: String
+    var tone: String?
     var icon: String
     var dense: Bool
     var order: Double
@@ -40,6 +42,7 @@ struct Category: Codable, Hashable, Sendable, Identifiable {
     var description: String
     var icon: String
     var color: String
+    var tone: String?
     var collectible: Bool
     var total: Double?
     var count: Double

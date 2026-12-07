@@ -367,7 +367,7 @@ final class AppModel {
         case let .intent(intent) where intent == .cars || intent == .scores:
             let previews = rankings[intent]?.value?.previews ?? []
             state.markers = previews.flatMap { d in
-                d.places.prefix(12).enumerated().map { i, p in MapMarker(id: p.id, name: d.entity.name, x: p.position.x, y: p.position.y, color: Theme.sodiumHex, label: i == 0) }
+                d.places.prefix(12).enumerated().map { i, p in MapMarker(id: p.id, name: d.entity.name, x: p.position.x, y: p.position.y, label: i == 0) }
             }
             state.dim = true
         case .intent(.flamingos):
@@ -381,7 +381,7 @@ final class AppModel {
             state.dim = true
         case let .entity(id):
             if let d = entities[id]?.value {
-                state.markers = d.places.prefix(60).enumerated().map { i, p in MapMarker(id: p.id, name: d.entity.name, x: p.position.x, y: p.position.y, color: Theme.sodiumHex, label: i == 0) }
+                state.markers = d.places.prefix(60).enumerated().map { i, p in MapMarker(id: p.id, name: d.entity.name, x: p.position.x, y: p.position.y, label: i == 0) }
                 state.dim = !state.markers.isEmpty
             }
         case let .place(id):
@@ -395,7 +395,7 @@ final class AppModel {
             state.dim = !state.markers.isEmpty
         default:
             if let found = local(query) {
-                state.markers = found.places.map { MapMarker(id: $0.id, name: $0.name, x: $0.position.x, y: $0.position.y, color: Theme.sodiumHex, label: true) }
+                state.markers = found.places.map { MapMarker(id: $0.id, name: $0.name, x: $0.position.x, y: $0.position.y, label: true) }
             }
         }
         if let peek { state.selected = peek.place.id }
@@ -404,7 +404,7 @@ final class AppModel {
 
     /// A result on the map: what the player asked for, so in the signal colour (DESIGN.md).
     private func marker(_ hit: PlaceHit) -> MapMarker {
-        MapMarker(id: hit.place.id, name: hit.place.name, x: hit.place.position.x, y: hit.place.position.y, color: Theme.sodiumHex, label: true)
+        MapMarker(id: hit.place.id, name: hit.place.name, x: hit.place.position.x, y: hit.place.position.y, label: true)
     }
 
     /// Sends what changed, and moves the camera when the set of things shown changes.

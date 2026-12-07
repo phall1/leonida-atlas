@@ -110,6 +110,8 @@ struct Suggestions: View {
         }
         .listRowBackground(Theme.asphalt)
 
+        ThemePicker()
+
         Section {
             Link("About the atlas and its sources", destination: URL(string: "https://gta.phall.io/about")!)
             Link("Open data API", destination: URL(string: "https://gta.phall.io/api/docs")!)
@@ -118,6 +120,24 @@ struct Suggestions: View {
         }
         .archivo(.text(weight: 400), 14, relativeTo: .footnote)
         .foregroundStyle(Theme.salt)
+        .listRowBackground(Theme.asphalt)
+    }
+}
+
+/// The theme: one quiet row of names; the map and the chrome follow at once.
+struct ThemePicker: View {
+    @State private var store = ThemeStore.shared
+
+    var body: some View {
+        Section {
+            Picker("Theme", selection: $store.id) {
+                ForEach(Palette.all) { Text($0.name).tag($0.id) }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("theme-picker")
+        } header: {
+            SectionLabel("Theme")
+        }
         .listRowBackground(Theme.asphalt)
     }
 }

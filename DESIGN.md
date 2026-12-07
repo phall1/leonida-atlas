@@ -42,20 +42,70 @@ Maps and Felt open on the map; so do we, on the web and in the iOS app.
 
 Solid colours. No gradients on controls, no glass, no glow halos on UI.
 
-| Token | Hex | Use |
-| --- | --- | --- |
-| `night` | `#0B1311` | Page, map water's darkest. The base. |
-| `asphalt` | `#121B18` | Sheet and panels. |
-| `kerb` | `#1B2622` | Raised: inputs, pressed rows, secondary buttons. |
-| `rule` | `#F1EADC` at 12% | Hairlines between rows and sections. |
-| `bleach` | `#F1EADC` | Text. Sun-bleached paper, never pure white. |
-| `salt` | `#9EA89F` | Secondary text. |
-| `sodium` | `#FFAE1A` | The signal. Only the player's selection, their route and position ("you"), the places they asked for on the map (results, a hunt), the one primary action in a card, and the keyboard focus ring. Never chrome, suggestions, section marks, the wordmark or map controls. |
-| `ink-on-sodium` | `#1A1204` | Text on sodium. |
+Colours are never written in UI code. They are semantic tokens of a theme
+(`src/theme`, below); the values here are night's, the default. The old
+names (night, asphalt, kerb, bleach, salt, sodium) survive in the iOS
+`Theme` enum and in prose.
 
-Map: water `#0A1416`, land `#1A211D`, urban `#212A26`, green `#162619`,
-sand `#3A3527`, wetland `#13282A`, major roads `#C79A5B` (sodium-lit
+| Token | Night | Use |
+| --- | --- | --- |
+| `page` (night) | `#0B1311` | Page, map water's darkest. The base. |
+| `sheet` (asphalt) | `#121B18` | Sheet and panels. |
+| `raised` (kerb) | `#1B2622` | Raised: inputs, pressed rows, secondary buttons. |
+| `rule` | `#F1EADC` at 12% | Hairlines between rows and sections. |
+| `text` (bleach) | `#F1EADC` | Text. Sun-bleached paper, never pure white. |
+| `text2`, `text3`, `textSoft` | `#E4DDCF`, `#C9C6B8`, `#D9D3C5` | Quieter text tiers. |
+| `muted` (salt) | `#9EA89F` | Secondary text. |
+| `subtle`, `faint` | `#7D877F`, `#6B746D` | Tertiary text on the sheet; decoration only. |
+| `signal` (sodium) | `#FFAE1A` | The signal. Only the player's selection, their route and position ("you"), the places they asked for on the map (results, a hunt), the one primary action in a card, and the keyboard focus ring. Never chrome, suggestions, section marks, the wordmark or map controls. |
+| `onSignal` | `#1A1204` | Text on the signal. |
+| `found`, `danger`, `ok` | `#93B394`, `#FF7A7A`, `#7FE0A8` | A collectible marked; an error; a success. |
+
+Map: water `#0A1416`, land `#1A211D`, urban `#212A26`, vegetation `#162619`,
+sand `#3A3527`, wetland `#13282A`, major roads `#C79A5B` at 82% (sodium-lit
 asphalt), minor `#3E4A45`.
+
+## Themes
+
+Decided December 2026: the look is data. A theme is one JSON file in
+`src/theme/themes/`, decoded by the `Theme` schema (`src/theme/Theme.ts`) at
+build time; an invalid theme stops the build. It holds:
+
+- `ui`: the semantic tokens above (surfaces, rules, text tiers, signal,
+  status, shadows).
+- `tones`: the seven category tones (below).
+- `type`, `radius`, `motion`, `glyph`: faces and scale, radii by object,
+  easing and durations, glyph strokes in the panel and on the map.
+- `map`: the whole map style: water, shallows and shoreline, horizon and fog,
+  land and cover, relief shading, coast, the road hierarchy with casings and
+  glow, the route casing, labels with their halos, and the blips' plate,
+  edge, rim and selection.
+
+Shipped: `night` (the default, the look above), `day` (a light paper atlas)
+and `contrast` (high contrast). Every theme must reach WCAG AA for its text
+tiers on every surface, for map labels on land and water, and for the signal
+(`test/theme.test.ts`).
+
+How a theme applies:
+
+- **Web:** the build inlines every theme as CSS custom properties (`:root`
+  for night, `:root[data-theme=…]` with only the differences) and a script
+  that sets `data-theme` before the first paint: `?theme=`, else the saved
+  choice, else the system's light preference, else night. `style.css` and the
+  static shell use only `var(--…)`: `--page`, `--text-2`, `--tone-sage`,
+  `--map-water`, `--radius-plate`, `--ease`. The WebGL map takes its style
+  from the theme (`src/web/mapStyle.ts`) and switches live (`setStyle`):
+  colours, labels and the glyph atlas are rebuilt; the camera and the GL
+  context stay. The quiet Theme row under the layers switches and remembers.
+- **iOS:** `bun run theme:gen` writes `Theme+Generated.swift` from the same
+  files (run by `ios:web`; a test fails when it is stale). The picker is in
+  the sheet; the map follows over the bridge (`setTheme`).
+- `/3d/` and the lab pages keep their own looks.
+
+To add a theme: copy `night.json` to `<id>.json`, set `id`, `name` and
+`scheme`, change the values, then run `bun run check` (schema, tones and
+contrast) and `bun run theme:gen`. Nothing else changes: the picker, the
+boot script and the iOS app list every theme.
 
 ## Category colour
 
@@ -63,10 +113,13 @@ Decided December 2026, after a rainbow of filled discs (yellow star, red $,
 green car, purple bus) was judged cheesy. Categories get seven muted tones,
 desaturated and of about the same lightness (CIE L* 67–74, chroma under 30),
 so no layer shouts over another. Related layers share a tone; the glyph tells
-them apart. The source is `scripts/build/taxonomy.ts`; the API, the map, the
-web panel and iOS all read the layer's `color`.
+them apart. A layer declares a tone, not a colour (`scripts/build/taxonomy.ts`);
+each theme says what the tone looks like, so a theme recolours every layer
+without rebuilding the data. The API carries `tone` and, for clients that
+predate it, `color` (the tone in night). The web reads `var(--tone-<tone>)`,
+the map `style.tones`, iOS `Theme.Tone`.
 
-| Tone | Hex | Layers |
+| Tone | Night | Layers |
 | --- | --- | --- |
 | `brass` | `#C4AB7C` | Collectibles, stunts, racing |
 | `clay` | `#D39C87` | Robberies, criminal operations |
@@ -78,7 +131,7 @@ web panel and iOS all read the layer's `color`.
 
 Verification status and the four answers use the same tones (confirmed
 sage, community-reported brass, estimated slate, speculative dusk, unknown
-`#5F6A64`; found is sage).
+the `unknown` token; found is sage).
 
 - A tone appears only as a thin glyph stroke, a small dot or a 2 px progress
   rule. Never a filled disc, a badge, a tile or a background.

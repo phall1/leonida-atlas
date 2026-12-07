@@ -52,6 +52,11 @@ Data: `bun run data:fetch`, then `bun run data:build`. Sources are registered in
 
 Stack: Effect 4, Bun, a custom WebGL2 map engine, Cloudflare Workers with a SQLite Durable Object, deployed by Alchemy. `src/domain` is the single contract for the API, MCP and web client.
 
+## Theming
+
+Every colour, face, radius and map style comes from one theme file in `src/theme/themes/` (night, day, high contrast), validated at build time and held to WCAG AA. Categories carry a tone, not a colour, so a theme recolours every layer; the web reads CSS variables, the WebGL map switches live, and iOS gets generated Swift (`bun run theme:gen`).
+Add a theme by adding a file; pick one with `?theme=` or the Theme row. See [DESIGN.md](DESIGN.md#themes).
+
 ## Licence
 
 Code: MIT. Data: per source, see [DATA-LICENSE.md](DATA-LICENSE.md). No Rockstar imagery. Not affiliated with Rockstar Games or Take-Two.

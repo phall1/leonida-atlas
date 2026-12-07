@@ -5,6 +5,7 @@
     { "type": "fit", "points": [{ "x": 0, "y": 0 }, { "x": 1200.5, "y": -340 }], "maxZoom": 15 },
     { "type": "reset" },
     { "type": "setMarkers", "markers": [{ "id": "gtavimap:flamingo_045", "name": "Cocaine Flamingo", "x": -3854.94, "y": 1346.3, "color": "#ff7cc3", "label": true }] },
+    { "type": "setMarkers", "markers": [{ "id": "gtavimap:flamingo_046", "name": "Cocaine Flamingo", "x": -3800, "y": 1300, "label": false }] },
     { "type": "setRoute", "points": [[1397.4, 2792], [1358.7, 2759.5]] },
     { "type": "setFound", "ids": ["gtavimap:flamingo_045", "gtavimap:flamingo_046"] },
     { "type": "setLayers", "layers": ["collectibles", "robberies"] },
@@ -15,7 +16,8 @@
     { "type": "setMe", "me": { "x": 1400, "y": 2800 } },
     { "type": "setMe", "me": null },
     { "type": "tilt", "on": true },
-    { "type": "setInsets", "insets": { "top": 111, "right": 8, "bottom": 400, "left": 8 } }
+    { "type": "setInsets", "insets": { "top": 111, "right": 8, "bottom": 400, "left": 8 } },
+    { "type": "setTheme", "theme": "day" }
   ],
   "events": [
     { "type": "ready", "version": 1 },

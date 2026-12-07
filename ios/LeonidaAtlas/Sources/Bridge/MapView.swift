@@ -67,7 +67,7 @@ final class MapController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
     private var pending: [MapCommand] = []
     /// The latest of each state command, by type.
     private var state: [String: MapCommand] = [:]
-    private static let stateful: Set<String> = ["setMarkers", "setRoute", "setFound", "setLayers", "setSelected", "setDim", "setMe", "setInsets"]
+    private static let stateful: Set<String> = ["setMarkers", "setRoute", "setFound", "setLayers", "setSelected", "setDim", "setMe", "setInsets", "setTheme"]
 
     /// Where the page came from: the app bundle, or the live site when the build had no map.
     private(set) var source: URL
@@ -92,11 +92,16 @@ final class MapController: NSObject, WKScriptMessageHandler, WKNavigationDelegat
         webView.isInspectable = true
         #endif
         self.webView = webView
-        source = BundleSchemeHandler.entry ?? Self.remote
+        // The theme on, before the page paints (the page reads `?theme=`); `setTheme` follows changes.
+        source = Self.themed(BundleSchemeHandler.entry ?? Self.remote)
         super.init()
         configuration.userContentController.add(WeakHandler(self), name: MapBridge.handlerName)
         webView.navigationDelegate = self
         webView.load(URLRequest(url: source))
+    }
+
+    private static func themed(_ url: URL) -> URL {
+        url.appending(queryItems: [URLQueryItem(name: "theme", value: ThemeStore.shared.id)])
     }
 
     func send(_ command: MapCommand) {

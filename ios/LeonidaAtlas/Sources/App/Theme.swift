@@ -1,45 +1,80 @@
 import SwiftUI
 import UIKit
 
-/// Night dispatch (DESIGN.md at the repo root, shared with the web): solid
-/// colours, one sodium signal, bleached-paper text. Data colours (the muted layer tones,
-/// verification) stay what they are and only ever appear as small marks.
+/// The theme the app is in: the player's choice (Settings, the sheet's "Theme"
+/// row), kept across launches. SwiftUI views that read `Theme` redraw when it
+/// changes; the map hears it over the bridge (`setTheme`).
+@Observable
+final class ThemeStore: @unchecked Sendable {
+    static let shared = ThemeStore()
+    private static let key = "AtlasTheme"
+
+    private(set) var palette: Palette
+
+    init(defaults: UserDefaults = .standard) {
+        let saved = defaults.string(forKey: Self.key)
+        palette = Palette.all.first { $0.id == saved } ?? .default
+    }
+
+    var id: String {
+        get { palette.id }
+        set {
+            guard let next = Palette.all.first(where: { $0.id == newValue }), next != palette else { return }
+            palette = next
+            UserDefaults.standard.set(next.id, forKey: Self.key)
+        }
+    }
+}
+
+/// The app's colours (DESIGN.md at the repo root, shared with the web), from
+/// the theme on: solid surfaces, one signal, paper-coloured text. Data
+/// colours (the muted layer tones, verification) only ever appear as small
+/// marks. The palettes are generated from src/theme/themes (Theme+Generated.swift).
 enum Theme {
+    private static var current: Palette { ThemeStore.shared.palette }
+
     /// The base: the page, the map water's darkest.
-    static let night = Color(hex: "#0b1311")
+    static var night: Color { current.page }
     /// Sheet and panels.
-    static let asphalt = Color(hex: "#121b18")
+    static var asphalt: Color { current.sheet }
     /// Raised: inputs, pressed rows, secondary buttons.
-    static let kerb = Color(hex: "#1b2622")
+    static var kerb: Color { current.raised }
     /// Hairlines between rows and sections.
-    static let rule = Color(hex: "#f1eadc").opacity(0.12)
-    /// Text: sun-bleached paper, never pure white.
-    static let bleach = Color(hex: "#f1eadc")
+    static var rule: Color { current.rule }
+    /// Text: sun-bleached paper at night, ink by day.
+    static var bleach: Color { current.text }
     /// Secondary text.
-    static let salt = Color(hex: "#9ea89f")
+    static var salt: Color { current.muted }
     /// The signature: the primary action, focus, "you". One per view.
-    static let sodium = Color(hex: "#ffae1a")
+    static var sodium: Color { current.signal }
     /// Text on sodium.
-    static let inkOnSodium = Color(hex: "#1a1204")
+    static var inkOnSodium: Color { current.onSignal }
     /// The map's water, behind the map before it paints.
-    static let water = Color(hex: "#0a1416")
-    /// Sodium as hex, for what the bridge draws: results, the route, "you".
-    static let sodiumHex = "#ffae1a"
+    static var water: Color { current.water }
+    /// A fact no source states.
+    static var unknown: Color { current.unknown }
+    /// The system chrome's scheme for the theme.
+    static var scheme: ColorScheme { current.dark ? .dark : .light }
 
     /// The category palette (DESIGN.md, "Category colour"): seven muted tones of
-    /// about the same lightness. The API's layer colours are these; the app uses
-    /// them only as small marks, glyph strokes and progress rules.
+    /// about the same lightness, as hex. The app uses them only as small marks,
+    /// glyph strokes and progress rules.
     enum Tone {
-        static let brass = "#c4ab7c"
-        static let clay = "#d39c87"
-        static let sea = "#82b4af"
-        static let slate = "#96a9c4"
-        static let sage = "#93b394"
-        static let dusk = "#bf9db6"
-        static let bone = "#bdb6a8"
+        static var brass: String { current.tones.brass }
+        static var clay: String { current.tones.clay }
+        static var sea: String { current.tones.sea }
+        static var slate: String { current.tones.slate }
+        static var sage: String { current.tones.sage }
+        static var dusk: String { current.tones.dusk }
+        static var bone: String { current.tones.bone }
+
+        /// A layer's or category's tone (the API's `tone`) in the theme; its `color` (the default theme's) when there is none.
+        static func hex(_ tone: String?, fallback: String) -> String {
+            tone.flatMap { current.tones[$0] } ?? fallback
+        }
     }
     /// "Found": a collectible marked, a requirement met.
-    static let found = Color(hex: Tone.sage)
+    static var found: Color { current.found }
 
     /// Radii by object.
     enum Radius {

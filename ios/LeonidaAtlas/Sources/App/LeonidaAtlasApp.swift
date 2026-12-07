@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct LeonidaAtlasApp: App {
     @State private var model = AppModel()
+    @State private var theme = ThemeStore.shared
 
     init() { Typeface.styleNavigationBars() }
 
@@ -10,7 +11,7 @@ struct LeonidaAtlasApp: App {
         WindowGroup {
             RootView()
                 .environment(model)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(Theme.scheme)
                 .tint(Theme.bleach)
                 .foregroundStyle(Theme.bleach, Theme.salt)
                 .task {
@@ -19,6 +20,11 @@ struct LeonidaAtlasApp: App {
                     await model.start()
                 }
                 .onOpenURL { model.openLink($0) }
+                // Views that read `Theme` redraw on their own (Observation); the map and UIKit's bars are told.
+                .onChange(of: theme.id, initial: true) { _, id in
+                    model.map.send(.setTheme(id))
+                    Typeface.styleNavigationBars()
+                }
         }
     }
 }
