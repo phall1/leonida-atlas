@@ -53,6 +53,10 @@ type Header = {
   readonly lines: Record<string, Array<[number, number, number, number, number, number]>>
 }
 
+/** A run of places of one tier, near each other (the packs sort by tier, layer, then Z-order). */
+type Chunk = { readonly first: number; readonly count: number; readonly tier: number; readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number }
+const CHUNK = 256
+
 type Geometry = {
   readonly land: Mesh
   readonly cover: Mesh
@@ -79,7 +83,7 @@ export class MapEngine {
   private header: Header | null = null
   private lo: Geometry | null = null
   private hi: Geometry | null = null
-  private sets: Array<{ set: PlaceSet; offset: number; count: number; tier0: number; state: Uint8Array }> = []
+  private sets: Array<{ set: PlaceSet; offset: number; count: number; tier0: number; state: Uint8Array; chunks: Array<Chunk> }> = []
   // Every place, lo then hi: metres from the origin, height in metres, layer, tier, category, name.
   private px = new Float32Array(0)
   private py = new Float32Array(0)
@@ -207,7 +211,7 @@ export class MapEngine {
     this.player = grow(this.player, (n) => new Uint8Array(n))
     this.ptier = grow(this.ptier, (n) => new Uint8Array(n))
     this.pcat = grow(this.pcat, (n) => new Uint16Array(n))
-    const state = new Uint8Array(count * 2)
+    const state = new Uint8Array(count * 4)
     let tier0 = 0
     for (let i = 0; i < count; i++) {
       const g = offset + i
@@ -218,7 +222,7 @@ export class MapEngine {
       this.ptier[g] = attr[i * 2]! >> 8
       this.pcat[g] = attr[i * 2 + 1]!
       if (this.ptier[g] === 0) tier0++
-      state[i * 2 + 1] = this.glyphIndex[this.pcat[g]!] ?? 0
+      state[i * 4 + 1] = this.glyphIndex[this.pcat[g]!] ?? 0
       const cell = this.cellKey(this.px[g]!, this.py[g]!)
       const list = this.grid.get(cell)
       if (list) list.push(g)
@@ -226,7 +230,21 @@ export class MapEngine {
     }
     this.names.push(...new TextDecoder().decode(pack.bytes("placeNames")).split("\n"))
     const set = this.renderer.places(pos, attr, state)
-    this.sets.push({ set, offset, count, tier0, state })
+    const chunks: Array<Chunk> = []
+    for (let i = 0; i < count;) {
+      const tier = this.ptier[offset + i]!
+      let n = 0
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+      while (i + n < count && n < CHUNK && this.ptier[offset + i + n] === tier) {
+        const g = offset + i + n
+        minX = Math.min(minX, this.px[g]!); maxX = Math.max(maxX, this.px[g]!)
+        minY = Math.min(minY, this.py[g]!); maxY = Math.max(maxY, this.py[g]!)
+        n++
+      }
+      chunks.push({ first: i, count: n, tier, minX, minY, maxX, maxY })
+      i += n
+    }
+    this.sets.push({ set, offset, count, tier0, state, chunks })
     this.applyFound()
   }
 
@@ -267,10 +285,10 @@ export class MapEngine {
   private applyFound() {
     if (!this.idIndex) return
     for (const s of this.sets) {
-      for (let i = 0; i < s.count; i++) s.state[i * 2] = s.state[i * 2]! & ~1
+      for (let i = 0; i < s.count; i++) s.state[i * 4] = s.state[i * 4]! & ~1
       for (const id of this.found) {
         const g = this.idIndex.get(id)
-        if (g !== undefined && g >= s.offset && g < s.offset + s.count) s.state[(g - s.offset) * 2] = s.state[(g - s.offset) * 2]! | 1
+        if (g !== undefined && g >= s.offset && g < s.offset + s.count) s.state[(g - s.offset) * 4] = s.state[(g - s.offset) * 4]! | 1
       }
       this.renderer.updateState(s.set, s.state)
     }
@@ -355,13 +373,16 @@ export class MapEngine {
     this.animateTo({ x, y, zoom, pitch: this.camera.pitch }, duration)
   }
 
+  /** Whether the map is tilted, or on its way there. */
   get tilted() {
-    return this.camera.pitch > 0.05
+    return (this.anim ? this.anim.to.pitch : this.camera.pitch) > 0.05
   }
 
   toggleTilt() {
-    const pitch = this.tilted ? 0 : 0.95
-    this.animateTo({ ...this.camera.view, pitch, zoom: this.tilted ? this.camera.zoom : this.camera.zoom + 0.3 }, 700)
+    // Mid-flight (to a place, say), keep flying there and tilt on the way.
+    const to = this.anim ? this.anim.to : this.camera.view
+    const tilted = this.tilted
+    this.animateTo({ ...to, pitch: tilted ? 0 : 0.95, zoom: tilted ? to.zoom : to.zoom + 0.3 }, 700)
   }
 
   private animateTo(to: View, duration: number) {
@@ -503,10 +524,10 @@ export class MapEngine {
           else hidden = 2
         }
       }
-      const before = s.state[g * 2]!
+      const before = s.state[g * 4]!
       const after = (before & ~2) | hidden
       if (after !== before) {
-        s.state[g * 2] = after
+        s.state[g * 4] = after
         changed = true
       }
     }
@@ -515,7 +536,7 @@ export class MapEngine {
 
   private isHidden(g: number) {
     const s = this.sets[0]
-    return !!s && g < s.tier0 && (s.state[g * 2]! & 2) === 2
+    return !!s && g < s.tier0 && (s.state[g * 4]! & 2) === 2
   }
 
   private visibleRanges(ranges: ReadonlyArray<readonly [number, number, number, number, number, number]> | undefined, box: { minX: number; minY: number; maxX: number; maxY: number }) {
@@ -523,7 +544,10 @@ export class MapEngine {
     const out: Array<[number, number]> = []
     for (const [first, count, x0, y0, x1, y1] of ranges) {
       if (x1 < box.minX || x0 > box.maxX || y1 < box.minY || y0 > box.maxY) continue
-      out.push([first, count])
+      const last = out[out.length - 1]
+      // Neighbouring cells sit next to each other in the stream (a break vertex apart): one draw.
+      if (last && last[0] + last[1] + 1 === first) last[1] += count + 1
+      else out.push([first, count])
     }
     return out
   }
@@ -553,13 +577,34 @@ export class MapEngine {
       r.drawLines(this.route, [[0, this.routeCount]], "#f472b6", 1, 5, f, style)
     }
     // Places: the dense hi set under the lo set, and in the lo set tier 1 under tier 0.
-    for (const s of [...this.sets].reverse()) {
-      r.drawStalks(s.set, f)
-      if (s.tier0 > 0 && s.offset === 0) {
-        r.drawPlaces(s.set, f, s.tier0, s.count - s.tier0)
-        r.drawPlaces(s.set, f, 0, s.tier0)
-      } else r.drawPlaces(s.set, f)
+    // Only the runs on screen whose tier shows at the nearest point's zoom; dense tiers first, highlights on top.
+    const near = this.nearZoom()
+    const pad = 40 / this.camera.scale
+    const view = this.camera.footprint(40)
+    for (let tier = 3; tier >= 0; tier--) {
+      if (near < TIER_ZOOM[tier]! - 0.1) continue
+      for (const s of this.sets) {
+        const ranges: Array<[number, number]> = []
+        for (const c of s.chunks) {
+          if (c.tier !== tier || c.maxX < view.minX - pad || c.minX > view.maxX + pad || c.maxY < view.minY - pad || c.minY > view.maxY + pad) continue
+          const last = ranges[ranges.length - 1]
+          if (last && last[0] + last[1] === c.first) last[1] += c.count
+          else ranges.push([c.first, c.count])
+        }
+        r.drawStalks(s.set, f, ranges)
+        r.drawPlaces(s.set, f, ranges)
+      }
     }
+  }
+
+  /** The zoom at the bottom of the screen, the nearest ground when tilted. */
+  private nearZoom() {
+    const cam = this.camera
+    if (cam.pitch <= 0.05) return cam.zoom
+    const [x, y] = cam.unproject(cam.width / 2, cam.height)
+    const m = cam.matrix
+    const w = m[3]! * x + m[7]! * y + m[15]!
+    return cam.zoom + Math.log2(cam.distance / Math.max(1, w))
   }
 
   private heightScale() {
@@ -599,7 +644,8 @@ export class MapEngine {
       const p = this.projectPlace(this.hovered.index)
       if (p) o.ring(p[0], p[1], 15, this.hovered.color)
     }
-    shownMarkers.forEach(({ m, p }, i) => o.label({ text: m.name, x: p[0], y: p[1], dy: 12, style: "result" }, i < 3))
+    // Only the top result may overlap; the rest give way to each other.
+    shownMarkers.forEach(({ m, p }, i) => o.label({ text: m.name, x: p[0], y: p[1], dy: 12, style: "result" }, i === 0))
     // Area names, biggest first.
     const regions = [...header.regions].sort((a, b) => a.k - b.k || b.r - a.r)
     for (const r of regions) {
@@ -621,7 +667,7 @@ export class MapEngine {
       })
       if (candidates.length <= 1500) {
         const cx = cam.x, cy = cam.y
-        candidates.sort((a, b) => this.ptier[a]! - this.ptier[b]! || Math.hypot(this.px[a]! - cx, this.py[a]! - cy) - Math.hypot(this.px[b]! - cx, this.py[b]! - cy))
+        candidates.sort((a, b) => this.ptier[a]! - this.ptier[b]! || ((this.px[a]! - cx) ** 2 + (this.py[a]! - cy) ** 2) - ((this.px[b]! - cx) ** 2 + (this.py[b]! - cy) ** 2))
         let drawn = 0
         for (const g of candidates) {
           const p = this.projectPlace(g)
@@ -658,7 +704,7 @@ export class MapEngine {
       }
     }
     const [gx, gy] = cam.unproject(sx, sy)
-    const reach = (slack + 16) / cam.scale + (this.tilted ? 900 * this.heightScale() : 0)
+    const reach = (slack + 16) / cam.scale + (cam.pitch > 0.05 ? 900 * this.heightScale() : 0)
     let best = -1
     let bestD = Infinity
     const zoom = cam.zoom

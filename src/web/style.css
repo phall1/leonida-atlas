@@ -8,24 +8,18 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* The map canvas fades in over the static island once it has drawn (see Map.ts). */
-.maplibregl-canvas { transition: opacity .35s ease; }
-.map-wait .maplibregl-canvas { opacity: 0; }
+/* The map engine's two canvases fill their container; the labels canvas lets every touch through to the map. */
+.atlas-gl, .atlas-overlay { position: absolute; inset: 0; width: 100%; height: 100%; display: block; transition: opacity .35s ease; }
+.atlas-gl { cursor: grab; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+.atlas-gl:active { cursor: grabbing; }
+.atlas-overlay { pointer-events: none; }
+.map-wait .atlas-gl, .map-wait .atlas-overlay { opacity: 0; }
+.atlas-tilt { position: absolute; z-index: 5; right: calc(12px + env(safe-area-inset-right)); top: max(12px, env(safe-area-inset-top)); transition: background .2s, color .2s, transform .15s; }
+.atlas-tilt:active { transform: scale(.94); }
+@media (min-width: 640px) { .atlas-zoom { top: 64px; } }
+@media (prefers-reduced-motion: reduce) { .atlas-gl, .atlas-overlay, .atlas-tilt { transition: none; } }
 /* With the app up, the page underneath (the server-rendered summary) doesn't scroll. */
 body:has(> #app:not(:empty)) { overflow: hidden; }
-
-/* The MapLibre rules this map uses (its full stylesheet is 70 KB, mostly control icons we don't show). */
-.maplibregl-map { overflow: hidden; position: relative; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
-.maplibregl-canvas { position: absolute; left: 0; top: 0; }
-.maplibregl-canvas-container.maplibregl-interactive { cursor: grab; user-select: none; -webkit-user-select: none; }
-.maplibregl-canvas-container.maplibregl-interactive:active { cursor: grabbing; }
-.maplibregl-canvas-container.maplibregl-touch-zoom-rotate,
-.maplibregl-canvas-container.maplibregl-touch-zoom-rotate .maplibregl-canvas { touch-action: pan-x pan-y; }
-.maplibregl-canvas-container.maplibregl-touch-drag-pan,
-.maplibregl-canvas-container.maplibregl-touch-drag-pan .maplibregl-canvas { touch-action: pinch-zoom; }
-.maplibregl-canvas-container.maplibregl-touch-zoom-rotate.maplibregl-touch-drag-pan,
-.maplibregl-canvas-container.maplibregl-touch-zoom-rotate.maplibregl-touch-drag-pan .maplibregl-canvas { touch-action: none; }
-.maplibregl-boxzoom { position: absolute; top: 0; left: 0; width: 0; height: 0; background: #fff; border: 2px dotted #202020; opacity: .3; }
 
 /* Hover / tap tooltip. */
 .atlas-tip {

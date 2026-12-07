@@ -19,7 +19,8 @@ uniform sampler2D u_height;
 uniform vec4 u_hgrid; // minX, minY, 1 / width in metres, 1 / height in metres
 uniform float u_hmax;
 uniform float u_zs;   // height exaggeration (0 when looking straight down)
-float groundAt(vec2 p) { return texture(u_height, (p - u_hgrid.xy) * u_hgrid.zw).r * u_hmax; }
+vec4 terrainAt(vec2 p) { return texture(u_height, (p - u_hgrid.xy) * u_hgrid.zw); }
+float groundAt(vec2 p) { return terrainAt(p).r * u_hmax; }
 `
 
 const FILL_VS = HEAD + TERRAIN + `
@@ -44,17 +45,26 @@ uniform vec2 u_fog; // start, end (clip w)
 uniform float u_relief;
 out vec4 o;
 void main() {
-  float e = 90.0;
-  float hx = groundAt(v_world + vec2(e, 0.0)) - groundAt(v_world - vec2(e, 0.0));
-  float hy = groundAt(v_world + vec2(0.0, e)) - groundAt(v_world - vec2(0.0, e));
-  vec3 n = normalize(vec3(-hx * u_relief, -hy * u_relief, 2.0 * e));
+  // One fetch: the slope across two cells is baked into green and blue (see setHeight).
+  vec2 slope = (terrainAt(v_world).gb - 0.5) * 2.0 * u_hmax;
+  vec3 n = normalize(vec3(-slope * u_relief, 200.0));
   float light = dot(n, normalize(vec3(-0.55, 0.65, 0.9)));
   vec3 c = u_color * (0.72 + 0.36 * light);
   float fog = smoothstep(u_fog.x, u_fog.y, v_w);
   o = vec4(mix(c, u_fogColor, fog), 1.0);
 }`
 
-const LINE_VS = HEAD + `
+/**
+ * Lines and places are quads of six vertices (two triangles) carrying their
+ * whole segment or place, not instances: instancing a 4-vertex quad is slow
+ * on software rasterisers and some mobile GPUs. VID is the quad corner, 0-3.
+ */
+const CORNER = `
+const int QUAD[6] = int[6](0, 1, 2, 1, 3, 2);
+#define VID QUAD[gl_VertexID % 6]
+`
+
+const LINE_VS = HEAD + CORNER + `
 in vec3 a_a;
 in vec3 a_b;
 uniform mat4 u_vp;
@@ -82,8 +92,8 @@ void main() {
   vec2 dir = len > 1e-4 ? d / len : vec2(1.0, 0.0);
   vec2 nrm = vec2(-dir.y, dir.x);
   float r = u_w * 0.5 + 1.0;
-  float along = gl_VertexID >= 2 ? 1.0 : 0.0;
-  float side = (gl_VertexID == 0 || gl_VertexID == 2) ? -1.0 : 1.0;
+  float along = VID >= 2 ? 1.0 : 0.0;
+  float side = (VID == 0 || VID == 2) ? -1.0 : 1.0;
   vec2 p = mix(sa, sb, along) + dir * (along * 2.0 - 1.0) * r + nrm * side * r;
   v_p = p; v_a = sa; v_b = sb;
   v_w = mix(ca.w, cb.w, along);
@@ -114,7 +124,7 @@ void main() {
   o = vec4(c, 1.0) * u_color.a * a;
 }`
 
-const DOT_VS = HEAD + TERRAIN + `
+const DOT_VS = HEAD + CORNER + TERRAIN + `
 in vec3 a_pos;
 in uvec2 a_attr;
 in uvec2 a_state;
@@ -149,7 +159,7 @@ void main() {
   float r = tier == 0u ? mix(6.5, 12.5, clamp((zoom - 10.5) / 4.5, 0.0, 1.0))
     : icon > 0.5 ? mix(8.0, 11.0, clamp((zoom - 15.6) / 2.5, 0.0, 1.0))
     : mix(2.6, 6.0, clamp((zoom - 12.0) / 3.6, 0.0, 1.0));
-  vec2 corner = vec2(gl_VertexID % 2 == 0 ? -1.0 : 1.0, gl_VertexID < 2 ? -1.0 : 1.0);
+  vec2 corner = vec2(VID % 2 == 0 ? -1.0 : 1.0, VID < 2 ? -1.0 : 1.0);
   float span = (r + 4.0) * u_dpr;
   c.xy += corner * span / u_vs * 2.0 * c.w;
   gl_Position = c;
@@ -190,7 +200,7 @@ void main() {
   o = col * v_alpha;
 }`
 
-const STALK_VS = HEAD + TERRAIN + `
+const STALK_VS = HEAD + CORNER + TERRAIN + `
 in vec3 a_pos;
 in uvec2 a_attr;
 uniform mat4 u_vp;
@@ -210,9 +220,9 @@ void main() {
   float top = a_pos.z * 0.1 * u_zs;
   float ground = groundAt(p) * u_zs;
   if (((u_mask >> layer) & 1u) == 0u || u_zoom < minz || top - ground < 2.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
-  float up = gl_VertexID >= 2 ? 1.0 : 0.0;
+  float up = VID >= 2 ? 1.0 : 0.0;
   vec4 c = u_vp * vec4(p, mix(ground, top, up), 1.0);
-  float side = gl_VertexID % 2 == 0 ? -1.0 : 1.0;
+  float side = VID % 2 == 0 ? -1.0 : 1.0;
   c.x += side * 0.75 * u_dpr / u_vs.x * 2.0 * c.w;
   gl_Position = c;
   v_color = u_colors[layer];
@@ -275,6 +285,52 @@ const compile = (gl: WebGL2RenderingContext, vs: string, fs: string): Program =>
   return { program, u, a }
 }
 
+/**
+ * Int16 [x, y, z] to [x, y, z, 0]: GPUs (Metal, Vulkan, so ANGLE everywhere) want 4-byte aligned vertex
+ * strides and offsets, or the driver converts the whole buffer on every draw.
+ */
+const pad4 = (src: Int16Array) => {
+  const out = new Int16Array((src.length / 3) * 4)
+  for (let i = 0, j = 0; i < src.length; i += 3, j += 4) {
+    out[j] = src[i]!
+    out[j + 1] = src[i + 1]!
+    out[j + 2] = src[i + 2]!
+  }
+  return out
+}
+
+/** Each item (`width` values) repeated for the six vertices of its quad. */
+const six = <T extends Int16Array | Uint16Array | Uint8Array>(src: T, width: number): T => {
+  const out = new (src.constructor as { new (n: number): T })(src.length * 6)
+  for (let i = 0, n = src.length / width; i < n; i++) {
+    const item = src.subarray(i * width, i * width + width)
+    for (let v = 0; v < 6; v++) out.set(item, (i * 6 + v) * width)
+  }
+  return out
+}
+
+/**
+ * A line stream (Int16 [x, y, z] with break vertices) as six vertices per
+ * segment, each [ax, ay, az, 0, bx, by, bz, 0]; segment k joins vertex k to
+ * k + 1, so stream ranges map straight to vertex ranges.
+ */
+const segments = (src: Int16Array) => {
+  const n = Math.max(0, src.length / 3 - 1)
+  const out = new Int16Array(n * 6 * 8)
+  for (let k = 0; k < n; k++) {
+    for (let v = 0; v < 6; v++) {
+      const o = (k * 6 + v) * 8
+      out[o] = src[k * 3]!
+      out[o + 1] = src[k * 3 + 1]!
+      out[o + 2] = src[k * 3 + 2]!
+      out[o + 4] = src[k * 3 + 3]!
+      out[o + 5] = src[k * 3 + 4]!
+      out[o + 6] = src[k * 3 + 5]!
+    }
+  }
+  return out
+}
+
 export const rgb = (hex: string): [number, number, number] => {
   const n = Number.parseInt(hex.slice(1), 16)
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]
@@ -285,7 +341,16 @@ export type Mesh = { readonly vao: WebGLVertexArrayObject; readonly type: number
 /** A line stream: one buffer of Int16 [x, y, z] vertices with break vertices. */
 export type Lines = { readonly buffer: WebGLBuffer; readonly vao: WebGLVertexArrayObject }
 /** A set of places: positions, attributes and a per-place state the app can change (found, glyph). */
-export type PlaceSet = { readonly dots: WebGLVertexArrayObject; readonly stalks: WebGLVertexArrayObject; readonly state: WebGLBuffer; readonly count: number }
+export type PlaceSet = {
+  readonly dots: WebGLVertexArrayObject
+  readonly stalks: WebGLVertexArrayObject
+  readonly pos: WebGLBuffer
+  readonly attr: WebGLBuffer
+  readonly state: WebGLBuffer
+  readonly count: number
+}
+/** Runs of places to draw: [first, count]. */
+export type Ranges = ReadonlyArray<readonly [number, number]>
 
 export type Style = {
   readonly water: string
@@ -340,7 +405,19 @@ export class Renderer {
     this.heightTex = gl.createTexture()
     gl.bindTexture(gl.TEXTURE_2D, this.heightTex)
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, grid.w, grid.h, 0, gl.RED, gl.UNSIGNED_BYTE, data)
+    // Red is the height; green and blue the height difference across the two neighbouring cells in x and y.
+    const rgba = new Uint8Array(grid.w * grid.h * 4)
+    const at = (x: number, y: number) => data[Math.min(grid.h - 1, Math.max(0, y)) * grid.w + Math.min(grid.w - 1, Math.max(0, x))]!
+    for (let y = 0; y < grid.h; y++) {
+      for (let x = 0; x < grid.w; x++) {
+        const o = (y * grid.w + x) * 4
+        rgba[o] = at(x, y)
+        rgba[o + 1] = Math.round((at(x + 1, y) - at(x - 1, y)) / 2 + 127.5)
+        rgba[o + 2] = Math.round((at(x, y + 1) - at(x, y - 1)) / 2 + 127.5)
+        rgba[o + 3] = 255
+      }
+    }
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, grid.w, grid.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgba)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
@@ -377,13 +454,13 @@ export class Renderer {
     const gl = this.gl
     const buffer = gl.createBuffer()!
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
-    gl.bufferData(gl.ARRAY_BUFFER, pos, gl.STATIC_DRAW)
+    gl.bufferData(gl.ARRAY_BUFFER, segments(pos), gl.STATIC_DRAW)
     const vao = gl.createVertexArray()!
     gl.bindVertexArray(vao)
     gl.enableVertexAttribArray(this.line.a.a_a!)
     gl.enableVertexAttribArray(this.line.a.a_b!)
-    gl.vertexAttribDivisor(this.line.a.a_a!, 1)
-    gl.vertexAttribDivisor(this.line.a.a_b!, 1)
+    gl.vertexAttribPointer(this.line.a.a_a!, 3, gl.SHORT, false, 16, 0)
+    gl.vertexAttribPointer(this.line.a.a_b!, 3, gl.SHORT, false, 16, 8)
     gl.bindVertexArray(null)
     return { buffer, vao }
   }
@@ -392,47 +469,44 @@ export class Renderer {
   updateLines(lines: Lines, pos: Int16Array) {
     const gl = this.gl
     gl.bindBuffer(gl.ARRAY_BUFFER, lines.buffer)
-    gl.bufferData(gl.ARRAY_BUFFER, pos, gl.DYNAMIC_DRAW)
+    gl.bufferData(gl.ARRAY_BUFFER, segments(pos), gl.DYNAMIC_DRAW)
   }
 
   places(pos: Int16Array, attr: Uint16Array, state: Uint8Array): PlaceSet {
     const gl = this.gl
     const posBuf = gl.createBuffer()!
     gl.bindBuffer(gl.ARRAY_BUFFER, posBuf)
-    gl.bufferData(gl.ARRAY_BUFFER, pos, gl.STATIC_DRAW)
+    gl.bufferData(gl.ARRAY_BUFFER, six(pad4(pos), 4), gl.STATIC_DRAW)
     const attrBuf = gl.createBuffer()!
     gl.bindBuffer(gl.ARRAY_BUFFER, attrBuf)
-    gl.bufferData(gl.ARRAY_BUFFER, attr, gl.STATIC_DRAW)
+    gl.bufferData(gl.ARRAY_BUFFER, six(attr, 2), gl.STATIC_DRAW)
     const stateBuf = gl.createBuffer()!
     gl.bindBuffer(gl.ARRAY_BUFFER, stateBuf)
-    gl.bufferData(gl.ARRAY_BUFFER, state, gl.DYNAMIC_DRAW)
+    gl.bufferData(gl.ARRAY_BUFFER, six(state, 4), gl.DYNAMIC_DRAW)
     const vaoFor = (p: Program, withState: boolean) => {
       const vao = gl.createVertexArray()!
       gl.bindVertexArray(vao)
       gl.bindBuffer(gl.ARRAY_BUFFER, posBuf)
       gl.enableVertexAttribArray(p.a.a_pos!)
-      gl.vertexAttribPointer(p.a.a_pos!, 3, gl.SHORT, false, 6, 0)
-      gl.vertexAttribDivisor(p.a.a_pos!, 1)
+      gl.vertexAttribPointer(p.a.a_pos!, 3, gl.SHORT, false, 8, 0)
       gl.bindBuffer(gl.ARRAY_BUFFER, attrBuf)
       gl.enableVertexAttribArray(p.a.a_attr!)
       gl.vertexAttribIPointer(p.a.a_attr!, 2, gl.UNSIGNED_SHORT, 4, 0)
-      gl.vertexAttribDivisor(p.a.a_attr!, 1)
       if (withState) {
         gl.bindBuffer(gl.ARRAY_BUFFER, stateBuf)
         gl.enableVertexAttribArray(p.a.a_state!)
-        gl.vertexAttribIPointer(p.a.a_state!, 2, gl.UNSIGNED_BYTE, 2, 0)
-        gl.vertexAttribDivisor(p.a.a_state!, 1)
+        gl.vertexAttribIPointer(p.a.a_state!, 2, gl.UNSIGNED_BYTE, 4, 0)
       }
       gl.bindVertexArray(null)
       return vao
     }
-    return { dots: vaoFor(this.dot, true), stalks: vaoFor(this.stalk, false), state: stateBuf, count: pos.length / 3 }
+    return { dots: vaoFor(this.dot, true), stalks: vaoFor(this.stalk, false), pos: posBuf, attr: attrBuf, state: stateBuf, count: pos.length / 3 }
   }
 
   updateState(set: PlaceSet, state: Uint8Array) {
     const gl = this.gl
     gl.bindBuffer(gl.ARRAY_BUFFER, set.state)
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, state)
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, six(state, 4))
   }
 
   resize(width: number, height: number, dpr: number) {
@@ -513,14 +587,12 @@ export class Renderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, lines.buffer)
     for (const [first, count] of ranges) {
       if (count < 2) continue
-      gl.vertexAttribPointer(p.a.a_a!, 3, gl.SHORT, false, 6, first * 6)
-      gl.vertexAttribPointer(p.a.a_b!, 3, gl.SHORT, false, 6, (first + 1) * 6)
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count - 1)
+      gl.drawArrays(gl.TRIANGLES, first * 6, (count - 1) * 6)
     }
   }
 
-  drawStalks(set: PlaceSet, f: Frame, first = 0, count = set.count) {
-    if (f.tilt < 0.05 || !count) return
+  drawStalks(set: PlaceSet, f: Frame, ranges: Ranges) {
+    if (f.tilt < 0.05 || !ranges.length) return
     const gl = this.gl
     const p = this.stalk
     gl.useProgram(p.program)
@@ -534,11 +606,11 @@ export class Renderer {
     gl.uniform1f(p.u.u_alpha!, Math.min(1, f.tilt * 2) * f.dim)
     this.terrain(p, f)
     gl.bindVertexArray(set.stalks)
-    this.instances(set.stalks, p, first, count, false)
+    this.instances(set, p, ranges, false)
   }
 
-  drawPlaces(set: PlaceSet, f: Frame, first = 0, count = set.count) {
-    if (!count) return
+  drawPlaces(set: PlaceSet, f: Frame, ranges: Ranges) {
+    if (!ranges.length) return
     const gl = this.gl
     const p = this.dot
     gl.useProgram(p.program)
@@ -557,46 +629,12 @@ export class Renderer {
     gl.uniform1i(p.u.u_glyphs!, 1)
     this.terrain(p, f)
     gl.bindVertexArray(set.dots)
-    this.instances(set.dots, p, first, count, true)
+    this.instances(set, p, ranges, true)
   }
 
-  /** Instanced quads over places [first, first + count): attribute offsets move with `first` (WebGL2 has no base instance). */
-  private instances(vao: WebGLVertexArrayObject, p: Program, first: number, count: number, withState: boolean) {
+  /** Quads over runs of places. */
+  private instances(set: PlaceSet, _p: Program, ranges: Ranges, _withState: boolean) {
     const gl = this.gl
-    if (first > 0) {
-      gl.bindVertexArray(vao)
-      const pos = gl.getVertexAttrib(p.a.a_pos!, gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING) as WebGLBuffer
-      gl.bindBuffer(gl.ARRAY_BUFFER, pos)
-      gl.vertexAttribPointer(p.a.a_pos!, 3, gl.SHORT, false, 6, first * 6)
-      const attr = gl.getVertexAttrib(p.a.a_attr!, gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING) as WebGLBuffer
-      gl.bindBuffer(gl.ARRAY_BUFFER, attr)
-      gl.vertexAttribIPointer(p.a.a_attr!, 2, gl.UNSIGNED_SHORT, 4, first * 4)
-      if (withState) {
-        const state = gl.getVertexAttrib(p.a.a_state!, gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING) as WebGLBuffer
-        gl.bindBuffer(gl.ARRAY_BUFFER, state)
-        gl.vertexAttribIPointer(p.a.a_state!, 2, gl.UNSIGNED_BYTE, 2, first * 2)
-      }
-    }
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count)
-    if (first > 0) {
-      // Put the offsets back for the next full draw.
-      this.instancesReset(vao, p, withState)
-    }
-  }
-
-  private instancesReset(vao: WebGLVertexArrayObject, p: Program, withState: boolean) {
-    const gl = this.gl
-    gl.bindVertexArray(vao)
-    const pos = gl.getVertexAttrib(p.a.a_pos!, gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING) as WebGLBuffer
-    gl.bindBuffer(gl.ARRAY_BUFFER, pos)
-    gl.vertexAttribPointer(p.a.a_pos!, 3, gl.SHORT, false, 6, 0)
-    const attr = gl.getVertexAttrib(p.a.a_attr!, gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING) as WebGLBuffer
-    gl.bindBuffer(gl.ARRAY_BUFFER, attr)
-    gl.vertexAttribIPointer(p.a.a_attr!, 2, gl.UNSIGNED_SHORT, 4, 0)
-    if (withState) {
-      const state = gl.getVertexAttrib(p.a.a_state!, gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING) as WebGLBuffer
-      gl.bindBuffer(gl.ARRAY_BUFFER, state)
-      gl.vertexAttribIPointer(p.a.a_state!, 2, gl.UNSIGNED_BYTE, 2, 0)
-    }
+    for (const [first, count] of ranges) gl.drawArrays(gl.TRIANGLES, first * 6, count * 6)
   }
 }

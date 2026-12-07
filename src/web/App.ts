@@ -1,6 +1,6 @@
 import { Effect, Layer, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui"
+import { Command, Mount, Subscription, UiSchema } from "effect/ui"
 import { Html, HtmlSubscription } from "effect/ui/html"
 import type { Category, Layer as AtlasLayer } from "../domain/Atlas.ts"
 import { EntityDetail, EntityPage, type Verification } from "../domain/Knowledge.ts"
@@ -12,8 +12,6 @@ import { AttachMap, type MapEvent } from "./Map.ts"
 import { AttachSheet, Snap } from "./Sheet.ts"
 import { CHIPS, SHELL_BOUNDS } from "./shell.ts"
 
-/** The 3D view and three.js load in their own chunk, the first time it is opened. */
-const Scene3D = Component.lazy("Scene3D", () => import("./Scene3D.ts").then((module) => module.Scene3D))
 
 const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
 type Xy = { readonly x: number; readonly y: number }
@@ -73,8 +71,7 @@ const AppMessage = UiSchema.TaggedEnum({
   EndedHunt: {},
   ShowedHunt: {},
   SnappedSheet: { snap: Snap },
-  ToggledSheet: {},
-  Toggled3D: {}
+  ToggledSheet: {}
 })
 type AppMessage = typeof AppMessage.Type
 
@@ -172,7 +169,6 @@ const AppModel = Schema.Struct({
     huntHits: Schema.Array(PlaceHit),
     huntTarget: Schema.NullOr(Schema.String),
     sheet: Snap,
-    view3d: Schema.Boolean,
     /** Which example the search box suggests right now. */
     hint: Schema.Finite
   })
@@ -269,7 +265,6 @@ export const App = Html.component({
       huntHits: [],
       huntTarget: null,
       sheet: "peek",
-      view3d: false,
       hint: 0
     })
     const linked = placeFromUrl()
@@ -329,7 +324,6 @@ export const App = Html.component({
       ClosedEntity: ($) => $.evolve({ entity: null }),
       SnappedSheet: ($, { snap }) => $.evolve({ sheet: snap }),
       ToggledSheet: ($) => $.evolve({ sheet: nextSnap }),
-      Toggled3D: ($) => $.evolve({ view3d: (on) => !on, sheet: "peek" }),
       ToggledLayer: ($, { id }) => $.evolve({ hidden: (h) => (h.includes(id) ? h.filter((x) => x !== id) : [...h, id]) }),
       ToggledPickMe: ($) => $.evolve({ pickingMe: (p) => !p, routeTo: null, pendingQuery: null, nearestAfterPick: false, sheet: "peek" }),
       ClickedMap: ($, { x, y }) => {
@@ -785,26 +779,13 @@ export const App = Html.component({
           dim: uniqueMarkers.length > 0 || model.route !== null,
           markers: uniqueMarkers,
           focus: model.place ? { x: model.place.hit.place.position.x, y: model.place.hit.place.position.y } : null,
+          selected: model.place ? model.place.hit.place.id : null,
           me: model.me,
           route: model.route?.path ?? [],
           found: foundIds(model.found)
         }).pipe(Mount.map(fromMap))
       )),
-      model.view3d && Scene3D(h, {
-        key: "scene3d",
-        props: { hidden: layers.filter((l) => !isVisible(l)).map((l) => l.id) },
-        fallback: (result) =>
-          h.div.class("absolute inset-0 z-[2] grid place-items-center bg-[#08131b] text-sm text-slate-400")
-            .children(result._tag === "Failure" ? "Couldn't load the 3D view." : "Loading 3D…")
-      }),
-      h.button
-        .class(`hud-btn absolute right-3 top-[max(12px,env(safe-area-inset-top))] z-[5] ${model.view3d ? "on" : ""}`)
-        .attr("type", "button")
-        .attr("aria-pressed", model.view3d ? "true" : "false")
-        .attr("aria-label", model.view3d ? "Flat map" : "Tilt into 3D")
-        .on("click", AppMessage.Toggled3D())
-        .children(model.view3d ? "2D" : "3D"),
-      huntCategory && !model.view3d &&
+      huntCategory &&
         h.button
           .class("hud-pill absolute left-3 top-[max(12px,env(safe-area-inset-top))] z-[5] sm:left-[424px]")
           .attr("style", `--accent:${layerById.get(huntCategory.layer)?.color ?? "#f5b942"}`)

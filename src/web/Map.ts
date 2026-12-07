@@ -1,10 +1,9 @@
-import "./engine/engine.css"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { Mount } from "effect/ui"
 import { type Hit, MapEngine, type Padding } from "./engine/index.ts"
 import { glyphAtlas } from "./icons.ts"
 import { MAP_STYLE } from "./mapStyle.ts"
-import { DESKTOP_MIN_WIDTH, FIT_PADDING, SHELL_BOUNDS, TILE_BOUNDS } from "./shell.ts"
+import { DESKTOP_MIN_WIDTH, FIT_PADDING, SHELL_BOUNDS, MAP_BOUNDS } from "./shell.ts"
 import world from "./world.json"
 
 /** What the map reports back to the app. */
@@ -21,9 +20,16 @@ const isPhone = () => globalThis.innerWidth < DESKTOP_MIN_WIDTH
 /** Space beside the panel on desktop, above the sheet on phones; the same as the static shell's. */
 const padding = (): Padding => ({ ...(isPhone() ? FIT_PADDING.phone : FIT_PADDING.desktop) })
 
-/** Results and places open the phone sheet (60% of the screen), so camera moves aim above it. */
-const focusPadding = (): Padding =>
-  isPhone() ? { top: 64, right: 24, bottom: Math.round(globalThis.innerHeight * 0.6) + 16, left: 24 } : padding()
+/** The phone sheet's visible height, as the sheet publishes it (src/web/Sheet.ts). */
+const sheetHeight = () => Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--atlas-sheet-h")) || 0
+
+/** Space above the phone sheet as it is now (routes), or as a card opens it (half the screen at least). */
+const sheetPadding = (atLeastHalf: boolean): Padding => {
+  if (!isPhone()) return padding()
+  const sheet = Math.max(sheetHeight(), atLeastHalf ? globalThis.innerHeight * 0.56 : FIT_PADDING.phone.bottom)
+  return { top: 72, right: 28, bottom: Math.round(sheet) + 20, left: 28 }
+}
+const focusPadding = () => sheetPadding(true)
 
 /**
  * The static island (`#shell`, under the app) shows until the live map has
@@ -79,16 +85,25 @@ const controls = (node: HTMLElement, engine: MapEngine) => {
   node.appendChild(box)
   const tilt = document.createElement("button")
   tilt.type = "button"
-  tilt.className = "atlas-tilt"
+  tilt.className = "hud-btn atlas-tilt"
   tilt.textContent = "3D"
   tilt.setAttribute("aria-label", "Tilt the map into 3D")
   tilt.setAttribute("aria-pressed", "false")
+  const set = (on: boolean) => {
+    tilt.classList.toggle("on", on)
+    tilt.setAttribute("aria-pressed", String(on))
+    tilt.setAttribute("aria-label", on ? "Flat map" : "Tilt the map into 3D")
+    tilt.textContent = on ? "2D" : "3D"
+  }
   tilt.addEventListener("click", () => {
+    const on = !engine.tilted
     engine.toggleTilt()
-    tilt.setAttribute("aria-pressed", String(!engine.tilted))
+    set(on)
   })
   node.appendChild(tilt)
-  return { syncTilt: () => tilt.setAttribute("aria-pressed", String(engine.tilted)) }
+  // Two-finger tilts flip it too.
+  node.addEventListener("pointerup", () => setTimeout(() => set(engine.tilted), 0))
+  return { syncTilt: () => set(engine.tilted) }
 }
 
 /**
@@ -108,7 +123,9 @@ export const AttachMap = Mount.makeStream(
       me: Schema.NullOr(Point),
       route: Schema.Array(Schema.Tuple([Schema.Finite, Schema.Finite])),
       /** Ids of collectibles marked found, drawn faint. */
-      found: Schema.Array(Schema.String)
+      found: Schema.Array(Schema.String),
+      /** The opened place, ringed on the map. */
+      selected: Schema.NullOr(Schema.String)
     }
   },
   (node: HTMLElement, initial, changes) =>
@@ -125,7 +142,7 @@ export const AttachMap = Mount.makeStream(
             hi: `/world/${world.hi.file}`,
             ids: `/world/${world.ids.file}`,
             style: MAP_STYLE,
-            bounds: TILE_BOUNDS,
+            bounds: MAP_BOUNDS,
             padding,
             glyphs: (categories) => glyphAtlas(categories),
             onFirstFrame: () => {
@@ -172,6 +189,7 @@ export const AttachMap = Mount.makeStream(
         if (!previous || previous.markers !== args.markers) engine.setMarkers(args.markers)
         if (!previous || previous.me !== args.me) engine.setMe(args.me)
         if (!previous || previous.route !== args.route) engine.setRoute(args.route)
+        if (!previous || previous.selected !== args.selected) engine.setSelected(args.selected)
         const moved = args.focus && (!previous?.focus || previous.focus.x !== args.focus.x || previous.focus.y !== args.focus.y)
         if (moved && args.focus) {
           revealMap(node)
@@ -181,7 +199,7 @@ export const AttachMap = Mount.makeStream(
           engine.fitPoints([...args.markers, ...(args.me ? [args.me] : [])], focusPadding(), 15, 700)
         }
         if (args.route.length > 1 && previous?.route !== args.route && previous?.route.length !== args.route.length) {
-          engine.fitPoints(args.route.map(([x, y]) => ({ x, y })), padding(), 17, 700)
+          engine.fitPoints(args.route.map(([x, y]) => ({ x, y })), sheetPadding(false), 16.5, 700)
         }
       }
 

@@ -27,7 +27,9 @@ const STYLES: Record<LabelStyle, { font: string; color: string; halo: string; ha
   result: { font: `700 12.5px ${FONT}`, color: "#ffffff", halo: "rgba(5,9,12,0.95)", haloWidth: 3.5, upper: false, spacing: 0, maxWidth: 170 }
 }
 
-type Sprite = { readonly canvas: HTMLCanvasElement; readonly w: number; readonly h: number }
+/** Labels are rasterised into one shared canvas: no canvas per label. */
+const ATLAS = 2048
+type Sprite = { readonly sx: number; readonly sy: number; readonly sw: number; readonly sh: number; readonly w: number; readonly h: number }
 
 export class Overlay {
   readonly canvas: HTMLCanvasElement
@@ -40,12 +42,21 @@ export class Overlay {
   /** New labels rasterised per frame; the rest come next frame, so a pan never stalls on text. */
   private budget = 0
   starved = false
+  private readonly atlas: HTMLCanvasElement
+  private readonly atlasCtx: CanvasRenderingContext2D
+  private shelfX = 0
+  private shelfY = 0
+  private shelfH = 0
 
   constructor(parent: HTMLElement) {
     this.canvas = document.createElement("canvas")
     this.canvas.className = "atlas-overlay"
     parent.appendChild(this.canvas)
     this.ctx = this.canvas.getContext("2d")!
+    this.atlas = document.createElement("canvas")
+    this.atlas.width = ATLAS
+    this.atlas.height = ATLAS
+    this.atlasCtx = this.atlas.getContext("2d")!
   }
 
   resize(width: number, height: number, dpr: number) {
@@ -87,11 +98,27 @@ export class Overlay {
     const lh = Math.round(size * 1.2)
     const w = Math.ceil(Math.max(...lines.map((l) => measure.measureText(l).width)) + s.haloWidth * 2 + 2)
     const h = Math.ceil(lh * lines.length + s.haloWidth * 2)
-    const canvas = document.createElement("canvas")
-    canvas.width = Math.ceil(w * this.dpr)
-    canvas.height = Math.ceil(h * this.dpr)
-    const ctx = canvas.getContext("2d")!
-    ctx.scale(this.dpr, this.dpr)
+    // Shelf-pack into the shared atlas; start over when it is full.
+    const pw = Math.ceil(w * this.dpr) + 2
+    const ph = Math.ceil(h * this.dpr) + 2
+    if (this.shelfX + pw > ATLAS) {
+      this.shelfX = 0
+      this.shelfY += this.shelfH
+      this.shelfH = 0
+    }
+    if (this.shelfY + ph > ATLAS) {
+      this.sprites.clear()
+      this.atlasCtx.clearRect(0, 0, ATLAS, ATLAS)
+      this.shelfX = 0
+      this.shelfY = 0
+      this.shelfH = 0
+    }
+    const sx = this.shelfX
+    const sy = this.shelfY
+    this.shelfX += pw
+    this.shelfH = Math.max(this.shelfH, ph)
+    const ctx = this.atlasCtx
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, sx, sy)
     ctx.font = s.font
     ;(ctx as { letterSpacing?: string }).letterSpacing = `${s.spacing}px`
     ctx.textAlign = "center"
@@ -104,8 +131,8 @@ export class Overlay {
       ctx.strokeText(l, w / 2 + s.spacing / 2, s.haloWidth + i * lh)
       ctx.fillText(l, w / 2 + s.spacing / 2, s.haloWidth + i * lh)
     })
-    const sprite = { canvas, w, h }
-    if (this.sprites.size > 4000) this.sprites.clear()
+    const sprite = { sx, sy, sw: Math.ceil(w * this.dpr), sh: Math.ceil(h * this.dpr), w, h }
+
     this.sprites.set(key, sprite)
     return sprite
   }
@@ -116,7 +143,7 @@ export class Overlay {
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height)
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0)
     this.placed = []
-    this.budget = 14
+    this.budget = 24
     this.starved = false
   }
 
@@ -156,7 +183,7 @@ export class Overlay {
     this.placed.push(x0 + pad, y0 + pad, x0 + w - pad, y0 + h - pad)
     const ctx = this.ctx
     ctx.globalAlpha = l.alpha ?? 1
-    ctx.drawImage(s.canvas, l.x - s.w / 2, l.dy === undefined ? l.y - s.h / 2 : y0, s.w, s.h)
+    ctx.drawImage(this.atlas, s.sx, s.sy, s.sw, s.sh, l.x - s.w / 2, l.dy === undefined ? l.y - s.h / 2 : y0, s.w, s.h)
     ctx.globalAlpha = 1
     return true
   }

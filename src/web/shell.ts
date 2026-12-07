@@ -23,8 +23,8 @@ export const CHIPS: ReadonlyArray<{ readonly label: string; readonly query: stri
 /** The traced island's extent in game metres (public/basemap/meta.json). */
 export const SHELL_BOUNDS = { minX: -9600, minY: -7936, maxX: 2432, maxY: 9472 } as const
 
-/** The tiled area: the island plus a margin of sea. Every tile in it exists (sea tiles are empty files). */
-export const TILE_BOUNDS = { minX: SHELL_BOUNDS.minX - 2000, minY: SHELL_BOUNDS.minY - 2000, maxX: SHELL_BOUNDS.maxX + 2000, maxY: SHELL_BOUNDS.maxY + 2000 } as const
+/** The mapped area: the island plus a margin of sea; the camera stays over it. */
+export const MAP_BOUNDS = { minX: SHELL_BOUNDS.minX - 2000, minY: SHELL_BOUNDS.minY - 2000, maxX: SHELL_BOUNDS.maxX + 2000, maxY: SHELL_BOUNDS.maxY + 2000 } as const
 
 /** Breakpoint between the phone bottom sheet and the desktop side panel (Tailwind `sm`). */
 export const DESKTOP_MIN_WIDTH = 640
@@ -73,20 +73,3 @@ export const shellCss = () => {
 export const shellHtml = (svg: string, hint: string, chips: ReadonlyArray<string>) =>
   `<div id="shell" aria-hidden="true">${svg}<div class="sp"><div class="sp-h"><i></i>Leonida Atlas</div>` +
   `<div class="sp-r"><div class="sp-i">Try “${hint}”</div><div class="sp-b"></div></div><div class="sp-c">${chips.map((c) => `<span>${c}</span>`).join("")}</div></div></div>`
-
-const METRES_PER_DEGREE = 111_319.490_793 // keep in sync with src/domain/World.ts
-
-/**
- * An inline script for the page head: works out which tiles and glyphs the
- * first view needs (the island fitted to this window, as the map will do) and
- * preloads them, so they are in the HTTP cache by the time MapLibre asks.
- */
-export const preloadScript = (version: string, font: string) => {
-  const b = [SHELL_BOUNDS.minX, SHELL_BOUNDS.minY, SHELL_BOUNDS.maxX, SHELL_BOUNDS.maxY].map((v) => +(v / METRES_PER_DEGREE).toFixed(6))
-  return `(function(){var d=document,w=innerWidth,h=innerHeight,p=w<${DESKTOP_MIN_WIDTH}?${JSON.stringify(FIT_PADDING.phone)}:${JSON.stringify(FIT_PADDING.desktop)},b=${JSON.stringify(b)},` +
-    `s=Math.min((w-p.left-p.right)/(b[2]-b[0]),(h-p.top-p.bottom)/(b[3]-b[1])),z=Math.max(9,Math.min(16,Math.floor(Math.log2(s*360/512)))),n=Math.pow(2,z),` +
-    `X=function(l){return Math.floor((l+180)/360*n)},Y=function(a){var r=a*Math.PI/180;return Math.floor((1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2*n)},` +
-    `L=function(u){var l=d.createElement("link");l.rel="preload";l.as="fetch";l.crossOrigin="anonymous";l.href=u;d.head.appendChild(l)};` +
-    `for(var x=X(b[0]);x<=X(b[2]);x++)for(var y=Y(b[3]);y<=Y(b[1]);y++)L("/tiles/"+z+"/"+x+"/"+y+".pbf?v=${version}");` +
-    `L(${JSON.stringify(`/fonts/${encodeURIComponent(font)}/0-255.pbf`)})})()`
-}

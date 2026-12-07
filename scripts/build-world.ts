@@ -42,9 +42,9 @@ const METRES_PER_DEGREE = 111_319.490_793 // keep in sync with src/domain/World.
 const ORIGIN = { x: (SHELL_BOUNDS.minX + SHELL_BOUNDS.maxX) / 2, y: (SHELL_BOUNDS.minY + SHELL_BOUNDS.maxY) / 2 }
 const QUANT = 0.5 // metres per Int16 unit
 const BREAK = -32768
-const GRID = 12 // hi roads are bucketed in GRID x GRID cells
+const GRID = 32 // hi roads are bucketed in GRID x GRID cells
 
-// Keep in step with scripts/build-tiles.ts: what a player wants first, then detail by zoom.
+// What a player wants first, then detail by zoom.
 const TIER_0 = new Set([
   "big-banks", "banks", "high-end-jewelry-stores", "contacts", "gun-stores", "mod-shops", "pay-n-spray", "purchasable-garages",
   "standout-vehicles", "spawn-hyper", "wildlife-legendary", "kentons-treasures", "landmark-safehouses", "landmark-airports",
@@ -244,6 +244,13 @@ const addCover = (pack: Pack, tolerance: number, minArea: number) => {
 }
 
 const span = { minX: SHELL_BOUNDS.minX - 2000 - ORIGIN.x, minY: SHELL_BOUNDS.minY - 2000 - ORIGIN.y, maxX: SHELL_BOUNDS.maxX + 2000 - ORIGIN.x, maxY: SHELL_BOUNDS.maxY + 2000 - ORIGIN.y }
+/** A line cut into runs of at most 24 vertices that share their end points. */
+const pieces = (line: Line): Array<Line> => {
+  const out: Array<Line> = []
+  for (let i = 0; i < line.pts.length - 1; i += 23) out.push({ ...line, pts: line.pts.slice(i, i + 24) })
+  return out
+}
+
 const cellOf = (line: Line) => {
   const [x, y] = line.pts[Math.floor(line.pts.length / 2)]!
   const cx = Math.min(GRID - 1, Math.max(0, Math.floor(((x - span.minX) / (span.maxX - span.minX)) * GRID)))
@@ -255,13 +262,14 @@ const cellOf = (line: Line) => {
  * Lines of each class in one stream; with `cells`, sorted into grid cells, and
  * the header lists per class and cell [first vertex, vertex count, bbox].
  */
-const addLines = (pack: Pack, lines: ReadonlyArray<Line & { cls: string }>, cells: boolean) => {
+const addLines = (pack: Pack, lines: ReadonlyArray<Line & { cls: string }>, cells: boolean, name = "line") => {
   const all: Array<number> = []
   const ranges: Record<string, Array<[number, number, number, number, number, number]>> = {}
   for (const cls of ROAD_CLASSES) {
     const ofClass = lines.filter((l) => l.cls === cls)
     const buckets = cells ? Array.from({ length: GRID * GRID }, () => [] as Array<Line>) : [ofClass as Array<Line>]
-    if (cells) for (const l of ofClass) buckets[cellOf(l)]!.push(l)
+    // Long lines (whole highways, the coast) are cut into short pieces, so each cell holds only what lies in it.
+    if (cells) for (const l of ofClass) for (const piece of pieces(l)) buckets[cellOf(piece)]!.push(piece)
     ranges[cls] = []
     for (const bucket of buckets) {
       if (!bucket.length) continue
@@ -276,8 +284,8 @@ const addLines = (pack: Pack, lines: ReadonlyArray<Line & { cls: string }>, cell
       ranges[cls].push([first, s.length / 3, Math.round(minX), Math.round(minY), Math.round(maxX), Math.round(maxY)])
     }
   }
-  pack.add("linePos", Int16Array.from(all), 3)
-  pack.header.lines = ranges
+  pack.add(`${name}Pos`, Int16Array.from(all), 3)
+  pack.header[name === "line" ? "lines" : `${name}s`] = ranges
 }
 
 const length = (pts: ReadonlyArray<Pt>) => {

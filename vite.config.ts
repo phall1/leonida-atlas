@@ -2,7 +2,7 @@ import tailwindcss from "@tailwindcss/vite"
 import { readFileSync } from "node:fs"
 import { defineConfig, type Plugin } from "vite"
 import { CHIPS, shellCss, shellHtml } from "./src/web/shell.ts"
-import world from "./src/web/world.json"
+import world from "./src/web/world.json" with { type: "json" }
 
 /**
  * The first paint: the island drawn from our own basemap (`src/web/shell.svg`)
@@ -59,11 +59,7 @@ export default defineConfig({
     client: {
       build: {
         rolldownOptions: {
-          input: { main: "index.html", constellation: "lab/flamingo-sky/index.html" },
-          output: {
-            // MapLibre changes rarely: its own chunk stays cached across app deploys and downloads in parallel.
-            codeSplitting: { groups: [{ name: "maplibre", test: /node_modules[\\/]maplibre-gl/ }] }
-          }
+          input: { main: "index.html", constellation: "lab/flamingo-sky/index.html" }
         }
       }
     }
