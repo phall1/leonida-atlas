@@ -4,7 +4,7 @@ import { type Hit, MapEngine, type Padding } from "./engine/index.ts"
 import { buzz, HAPTIC } from "./haptics.ts"
 import { glyphAtlas } from "./icons.ts"
 import { MAP_STYLE } from "./mapStyle.ts"
-import { DESKTOP_MIN_WIDTH, FIT_PADDING, FLY_HREF, iconMask, SHELL_BOUNDS, MAP_BOUNDS } from "./shell.ts"
+import { DESKTOP_MIN_WIDTH, FIT_PADDING, FLY_HREF, iconMask, SHELL_BOUNDS } from "./shell.ts"
 import world from "./world.json"
 
 /** What the map reports back to the app. */
@@ -123,6 +123,21 @@ const controls = (node: HTMLElement, engine: MapEngine) => {
   node.appendChild(world)
   // Two-finger tilts flip it too.
   node.addEventListener("pointerup", () => setTimeout(() => set(engine.tilted), 0))
+  // Turned away from north, a compass shows; tap it to face north again.
+  const compass = document.createElement("button")
+  compass.type = "button"
+  compass.className = "hud-btn atlas-compass"
+  compass.setAttribute("aria-label", "Face north")
+  compass.appendChild(document.createElement("i"))
+  compass.addEventListener("click", () => engine.resetNorth())
+  node.appendChild(compass)
+  let shown = false
+  engine.on("cameraChanged", (view) => {
+    const turned = Math.abs(view.bearing) > 0.01
+    if (turned !== shown) compass.classList.toggle("shown", (shown = turned))
+    if (turned) compass.style.setProperty("--bearing", `${-view.bearing}rad`)
+    if (view.pitch > 0.05 !== engine.tilted) set(engine.tilted)
+  })
   return { syncTilt: () => set(engine.tilted) }
 }
 
@@ -163,9 +178,10 @@ export const AttachMap = Mount.makeStream(
             hi: `/world/${world.hi.file}`,
             ids: `/world/${world.ids.file}`,
             style: MAP_STYLE,
-            bounds: MAP_BOUNDS,
+            // The centre stays over the island (and a little sea); past it, the map rubber-bands back.
+            bounds: { minX: SHELL_BOUNDS.minX - 600, minY: SHELL_BOUNDS.minY - 600, maxX: SHELL_BOUNDS.maxX + 600, maxY: SHELL_BOUNDS.maxY + 600 },
             padding,
-            glyphs: (categories) => glyphAtlas(categories),
+            glyphs: (categories) => glyphAtlas(categories, 128),
             onFirstFrame: () => {
               performance.mark("map-idle")
               revealMap(node)

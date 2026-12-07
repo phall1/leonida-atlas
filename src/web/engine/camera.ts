@@ -1,10 +1,11 @@
 /**
  * The camera: a point on the ground (metres from the world origin, x east,
  * y north), a zoom (MapLibre-compatible, so zoom 12 here is zoom 12 there),
- * and a pitch from straight down (0) to a low angle over the horizon.
+ * a pitch from straight down (0) to a low angle over the horizon, and a
+ * bearing (radians clockwise from north: the compass direction at the top).
  */
 export type Padding = { readonly top: number; readonly right: number; readonly bottom: number; readonly left: number }
-export type View = { x: number; y: number; zoom: number; pitch: number }
+export type View = { x: number; y: number; zoom: number; pitch: number; bearing: number }
 
 /** Pixels per metre at zoom 0: 512 px per 360 degrees of 111,319.49 m. */
 const K = 512 / (360 * 111_319.490_793)
@@ -12,6 +13,12 @@ export const FOV = 0.6435011087932844 // MapLibre's 36.87 degrees
 export const MIN_ZOOM = 9
 export const MAX_ZOOM = 19.5
 export const MAX_PITCH = 1.1 // ~63 degrees
+
+/** An angle in (-π, π]. */
+export const wrapAngle = (a: number) => {
+  const t = (a + Math.PI) % (2 * Math.PI)
+  return (t <= 0 ? t + 2 * Math.PI : t) - Math.PI
+}
 
 export const scaleAt = (zoom: number) => 2 ** zoom * K
 export const zoomFor = (scale: number) => Math.log2(scale / K)
@@ -56,6 +63,7 @@ export class Camera {
   y = 0
   zoom = 11
   pitch = 0
+  bearing = 0
   /** Viewport in CSS pixels. */
   width = 1
   height = 1
@@ -76,12 +84,14 @@ export class Camera {
     const f = 1 / Math.tan(FOV / 2)
     const proj = new Float32Array([f / (w / h), 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) / (near - far), -1, 0, 0, (2 * far * near) / (near - far), 0])
     const c = Math.cos(-pitch), s = Math.sin(-pitch), k = this.scale
-    // view = T(0, 0, -d) * Rx(-pitch) * S(k) * T(-x, -y, 0)
+    const cb = Math.cos(this.bearing), sb = Math.sin(this.bearing)
+    const { x, y } = this
+    // view = T(0, 0, -d) * Rx(-pitch) * Rz(bearing) * S(k) * T(-x, -y, 0)
     const view = new Float32Array([
-      k, 0, 0, 0,
-      0, k * c, k * s, 0,
+      k * cb, c * k * sb, s * k * sb, 0,
+      -k * sb, c * k * cb, s * k * cb, 0,
       0, -k * s, k * c, 0,
-      -k * this.x, -k * c * this.y, -k * s * this.y - d, 1
+      -k * (cb * x - sb * y), -c * k * (sb * x + cb * y), -s * k * (sb * x + cb * y) - d, 1
     ])
     this.matrix = mul(proj, view)
     this.inverse = invert(this.matrix)
@@ -124,25 +134,29 @@ export class Camera {
     }
   }
 
-  /** The view that fits a box inside the padded viewport, straight down. */
+  /** The view that fits a box inside the padded viewport, straight down, at the current bearing. */
   fit(box: { minX: number; minY: number; maxX: number; maxY: number }, padding: Padding, maxZoom = MAX_ZOOM): View {
     const w = Math.max(40, this.width - padding.left - padding.right)
     const h = Math.max(40, this.height - padding.top - padding.bottom)
-    const scale = Math.min(w / Math.max(1, box.maxX - box.minX), h / Math.max(1, box.maxY - box.minY))
+    const bw = Math.max(1, box.maxX - box.minX), bh = Math.max(1, box.maxY - box.minY)
+    const cb = Math.abs(Math.cos(this.bearing)), sb = Math.abs(Math.sin(this.bearing))
+    const scale = Math.min(w / (cb * bw + sb * bh), h / (sb * bw + cb * bh))
     const zoom = Math.max(MIN_ZOOM, Math.min(maxZoom, zoomFor(scale)))
     return this.centred((box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2, zoom, padding, 0)
   }
 
   /** The view that puts a ground point at the centre of the padded viewport. */
-  centred(x: number, y: number, zoom: number, padding: Padding, pitch = this.pitch): View {
+  centred(x: number, y: number, zoom: number, padding: Padding, pitch = this.pitch, bearing = this.bearing): View {
     const k = scaleAt(zoom)
-    const dx = (padding.left - padding.right) / 2
-    const dy = (padding.top - padding.bottom) / 2
-    return { x: x - dx / k, y: y + dy / k / Math.max(0.35, Math.cos(pitch)), zoom, pitch }
+    // Screen right and screen up, in metres, turned into the world by the bearing.
+    const right = -(padding.left - padding.right) / 2 / k
+    const up = (padding.top - padding.bottom) / 2 / k / Math.max(0.35, Math.cos(pitch))
+    const cb = Math.cos(bearing), sb = Math.sin(bearing)
+    return { x: x + right * cb + up * sb, y: y - right * sb + up * cb, zoom, pitch, bearing }
   }
 
   get view(): View {
-    return { x: this.x, y: this.y, zoom: this.zoom, pitch: this.pitch }
+    return { x: this.x, y: this.y, zoom: this.zoom, pitch: this.pitch, bearing: this.bearing }
   }
 
   set(view: Partial<View>) {
@@ -150,5 +164,6 @@ export class Camera {
     if (view.y !== undefined) this.y = view.y
     if (view.zoom !== undefined) this.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, view.zoom))
     if (view.pitch !== undefined) this.pitch = Math.max(0, Math.min(MAX_PITCH, view.pitch))
+    if (view.bearing !== undefined) this.bearing = wrapAngle(view.bearing)
   }
 }

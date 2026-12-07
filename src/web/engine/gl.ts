@@ -44,6 +44,7 @@ uniform vec3 u_color;
 uniform vec3 u_fogColor;
 uniform vec2 u_fog; // start, end (clip w)
 uniform float u_relief;
+uniform float u_alpha;
 out vec4 o;
 void main() {
   // One fetch: the slope across two cells is baked into green and blue (see setHeight).
@@ -52,7 +53,79 @@ void main() {
   float light = dot(n, normalize(vec3(-0.55, 0.65, 0.9)));
   vec3 c = u_color * (0.72 + 0.36 * light);
   float fog = smoothstep(u_fog.x, u_fog.y, v_w);
+  o = vec4(mix(c, u_fogColor, fog), 1.0) * u_alpha;
+}`
+
+/**
+ * The sea: a ground plane under the land, shaded by how near the coast is
+ * (a blurred land mask, made once on the GPU, see buildShore): deep water
+ * offshore, lighter shallows near land and a soft glow along the shoreline.
+ */
+const WATER_VS = HEAD + `
+uniform mat4 u_vp;
+uniform vec4 u_extent; // minX, minY, maxX, maxY in metres
+out vec2 v_world;
+out float v_w;
+void main() {
+  int i = gl_VertexID;
+  vec2 p = vec2(i == 1 || i == 2 || i == 4 ? u_extent.z : u_extent.x, i >= 2 && i != 3 ? u_extent.w : u_extent.y);
+  v_world = p;
+  gl_Position = u_vp * vec4(p, 0.0, 1.0);
+  v_w = gl_Position.w;
+}`
+
+const WATER_FS = HEAD + `
+in vec2 v_world;
+in float v_w;
+uniform sampler2D u_shore;
+uniform vec4 u_sbox; // minX, minY, 1 / width, 1 / height
+uniform vec3 u_color;
+uniform vec3 u_fogColor;
+uniform vec2 u_fog;
+uniform vec2 u_vs;
+out vec4 o;
+void main() {
+  vec2 st = (v_world - u_sbox.xy) * u_sbox.zw;
+  vec2 near = all(greaterThan(st, vec2(0.0))) && all(lessThan(st, vec2(1.0))) ? texture(u_shore, st).rg : vec2(0.0);
+  vec2 q = gl_FragCoord.xy / u_vs - vec2(0.5, 0.45);
+  float vignette = 1.0 - dot(q, q) * 0.9;
+  vec3 deep = u_color * (0.78 + 0.3 * vignette);
+  vec3 shallow = mix(u_color, vec3(0.09, 0.24, 0.29), 0.6);
+  vec3 c = mix(deep, shallow, smoothstep(0.0, 0.55, near.g) * 0.75);
+  c += vec3(0.10, 0.24, 0.27) * smoothstep(0.04, 0.5, near.r) * 0.42;
+  float fog = smoothstep(u_fog.x, u_fog.y, v_w);
   o = vec4(mix(c, u_fogColor, fog), 1.0);
+}`
+
+/** Writes the land mask for the shore field: land is 1, sea 0, in the field's box. */
+const MASK_VS = HEAD + `
+in vec2 a_pos;
+uniform float u_q;
+uniform vec4 u_sbox;
+void main() { gl_Position = vec4((a_pos * u_q - u_sbox.xy) * u_sbox.zw * 2.0 - 1.0, 0.0, 1.0); }`
+
+const MASK_FS = HEAD + `
+out vec4 o;
+void main() { o = vec4(1.0); }`
+
+/** One axis of two Gaussian blurs at once: red narrow (the shoreline), green wide (the shallows). */
+const BLUR_FS = HEAD + `
+uniform sampler2D u_src;
+uniform vec2 u_dir;
+uniform float u_second;
+out vec4 o;
+void main() {
+  vec2 uv = gl_FragCoord.xy * abs(u_dir.x + u_dir.y);
+  float n = 0.0, w = 0.0, nw = 0.0, ww = 0.0;
+  for (int i = -28; i <= 28; i++) {
+    float x = float(i);
+    vec4 t = texture(u_src, uv + u_dir * x);
+    float a = exp(-x * x / 4.5);
+    float b = exp(-x * x / 162.0);
+    n += t.r * a; nw += a;
+    w += mix(t.r, t.g, u_second) * b; ww += b;
+  }
+  o = vec4(n / nw, w / ww, 0.0, 1.0);
 }`
 
 /**
@@ -246,6 +319,13 @@ void main() {
   gl_Position = vec4(p, 0.0, 1.0);
 }`
 
+/** Draws the reduced-resolution frame (while moving, on a slow device) up to the canvas. */
+const BLIT_FS = HEAD + `
+in vec2 v_uv;
+uniform sampler2D u_src;
+out vec4 o;
+void main() { o = texture(u_src, v_uv); }`
+
 const BG_FS = HEAD + `
 in vec2 v_uv;
 uniform vec3 u_color;
@@ -377,7 +457,23 @@ export type Style = {
   readonly water: string
   readonly land: string
   readonly cover: Record<string, string>
-  readonly lines: Record<string, { readonly color: string; readonly alpha: number; readonly width: (zoom: number) => number; readonly minZoom: number; readonly dash?: number; readonly lift?: number }>
+  readonly lines: Record<string, LineStyle>
+}
+
+/**
+ * A class of line. Widths are CSS pixels by zoom. A casing is drawn under
+ * every fill (all classes), `width` px wider, fading in at its zoom; a glow
+ * is a faint wide stroke under the fill.
+ */
+export type LineStyle = {
+  readonly color: string
+  readonly alpha: number
+  readonly width: (zoom: number) => number
+  readonly minZoom: number
+  readonly dash?: number
+  readonly lift?: number
+  readonly casing?: { readonly color: string; readonly width: number; readonly minZoom: number }
+  readonly glow?: { readonly alpha: number; readonly width: number; readonly minZoom: number }
 }
 
 export type Frame = {
@@ -403,6 +499,17 @@ export class Renderer {
   private readonly dot: Program
   private readonly stalk: Program
   private readonly bg: Program
+  private readonly water: Program
+  private readonly mask: Program
+  private readonly blur: Program
+  private readonly blit: Program
+  /** The size being drawn to: the canvas, or the reduced target while moving. */
+  private vw = 1
+  private vh = 1
+  private low: { fbo: WebGLFramebuffer; tex: WebGLTexture; w: number; h: number } | null = null
+  private lowOn = false
+  private shoreTex: WebGLTexture | null = null
+  private shoreBox = [0, 0, 1, 1]
   private heightTex: WebGLTexture | null = null
   private height = { minX: 0, minY: 0, w: 1, h: 1, cell: 1, max: 1 }
   private glyphTex: WebGLTexture | null = null
@@ -414,8 +521,22 @@ export class Renderer {
     const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, depth: false, stencil: false, premultipliedAlpha: true, powerPreference: "high-performance", preserveDrawingBuffer: false })
     if (!gl) throw new Error("WebGL2 unavailable")
     this.gl = gl
-    const { programs: p, finish } = compileAll(gl, { fill: [FILL_VS, FILL_FS], line: [LINE_VS, LINE_FS], dot: [DOT_VS, DOT_FS], stalk: [STALK_VS, STALK_FS], bg: [BG_VS, BG_FS] })
+    const { programs: p, finish } = compileAll(gl, {
+      fill: [FILL_VS, FILL_FS],
+      line: [LINE_VS, LINE_FS],
+      dot: [DOT_VS, DOT_FS],
+      stalk: [STALK_VS, STALK_FS],
+      bg: [BG_VS, BG_FS],
+      water: [WATER_VS, WATER_FS],
+      mask: [MASK_VS, MASK_FS],
+      blur: [BG_VS, BLUR_FS],
+      blit: [BG_VS, BLIT_FS]
+    })
+    this.blit = p.blit
     this.finish = finish
+    this.water = p.water
+    this.mask = p.mask
+    this.blur = p.blur
     this.fill = p.fill
     this.line = p.line
     this.dot = p.dot
@@ -464,6 +585,62 @@ export class Renderer {
     gl.generateMipmap(gl.TEXTURE_2D)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+  }
+
+  /**
+   * The shore field: the land mask in a box (metres), blurred twice on the
+   * GPU, red narrow and green wide. Made once, when the first pack arrives;
+   * call after ready().
+   */
+  buildShore(land: Mesh, box: { minX: number; minY: number; maxX: number; maxY: number }) {
+    const gl = this.gl
+    const size = 512
+    this.shoreBox = [box.minX, box.minY, 1 / (box.maxX - box.minX), 1 / (box.maxY - box.minY)]
+    const target = () => {
+      const tex = gl.createTexture()!
+      gl.bindTexture(gl.TEXTURE_2D, tex)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+      const fbo = gl.createFramebuffer()!
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0)
+      return { tex, fbo }
+    }
+    const [a, b, c] = [target(), target(), target()]
+    gl.viewport(0, 0, size, size)
+    gl.disable(gl.BLEND)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, a.fbo)
+    gl.clearColor(0, 0, 0, 1)
+    gl.clear(gl.COLOR_BUFFER_BIT)
+    gl.useProgram(this.mask.program)
+    gl.uniform1f(this.mask.u.u_q!, this.quant)
+    gl.uniform4fv(this.mask.u.u_sbox!, this.shoreBox)
+    gl.bindVertexArray(land.vao)
+    gl.drawElements(gl.TRIANGLES, land.count, land.type, 0)
+    gl.bindVertexArray(null)
+    gl.useProgram(this.blur.program)
+    gl.activeTexture(gl.TEXTURE2)
+    gl.uniform1i(this.blur.u.u_src!, 2)
+    for (const [src, dst, dir, second] of [[a, b, [1 / size, 0], 0], [b, c, [0, 1 / size], 1]] as const) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo)
+      gl.bindTexture(gl.TEXTURE_2D, src.tex)
+      gl.uniform2f(this.blur.u.u_dir!, dir[0], dir[1])
+      gl.uniform1f(this.blur.u.u_second!, second)
+      gl.drawArrays(gl.TRIANGLES, 0, 3)
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.enable(gl.BLEND)
+    for (const t of [a, b, c]) gl.deleteFramebuffer(t.fbo)
+    gl.deleteTexture(a.tex)
+    gl.deleteTexture(b.tex)
+    this.shoreTex = c.tex
+  }
+
+  get hasShore() {
+    return this.shoreTex !== null
   }
 
   mesh(pos: Int16Array, index: Uint16Array | Uint32Array): Mesh {
@@ -546,6 +723,61 @@ export class Renderer {
       this.canvas.width = w
       this.canvas.height = h
     }
+    this.vw = w
+    this.vh = h
+  }
+
+  /**
+   * Draws the next frame at `scale` of the canvas's resolution, into an
+   * offscreen target that `end` scales up: cheaper fill while moving, with
+   * no canvas reallocation. 1 draws straight to the canvas.
+   */
+  target(scale: number) {
+    const gl = this.gl
+    this.lowOn = scale < 1
+    if (!this.lowOn) {
+      this.vw = this.canvas.width
+      this.vh = this.canvas.height
+      return
+    }
+    const w = Math.max(1, Math.round(this.canvas.width * scale))
+    const h = Math.max(1, Math.round(this.canvas.height * scale))
+    if (!this.low || this.low.w !== w || this.low.h !== h) {
+      if (this.low) {
+        gl.deleteFramebuffer(this.low.fbo)
+        gl.deleteTexture(this.low.tex)
+      }
+      const tex = gl.createTexture()!
+      gl.bindTexture(gl.TEXTURE_2D, tex)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+      const fbo = gl.createFramebuffer()!
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0)
+      this.low = { fbo, tex, w, h }
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.low.fbo)
+    this.vw = w
+    this.vh = h
+  }
+
+  /** Finishes a frame: a reduced one is scaled up onto the canvas. */
+  end() {
+    if (!this.lowOn || !this.low) return
+    const gl = this.gl
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height)
+    gl.disable(gl.BLEND)
+    gl.useProgram(this.blit.program)
+    gl.activeTexture(gl.TEXTURE2)
+    gl.bindTexture(gl.TEXTURE_2D, this.low.tex)
+    gl.uniform1i(this.blit.u.u_src!, 2)
+    gl.bindVertexArray(null)
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+    gl.enable(gl.BLEND)
   }
 
   private terrain(p: Program, f: Frame) {
@@ -574,16 +806,33 @@ export class Renderer {
 
   begin(f: Frame, style: Style) {
     const gl = this.gl
-    gl.viewport(0, 0, this.canvas.width, this.canvas.height)
+    gl.viewport(0, 0, this.vw, this.vh)
     const water = rgb(style.water)
     gl.useProgram(this.bg.program)
     gl.uniform3f(this.bg.u.u_color!, ...water)
     gl.uniform1f(this.bg.u.u_tilt!, f.tilt)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
+    if (!this.shoreTex) return
+    const p = this.water
+    gl.useProgram(p.program)
+    gl.uniformMatrix4fv(p.u.u_vp!, false, f.camera.matrix)
+    // The sea reaches well past the field; past the far plane the background carries on in the fog's colour.
+    const [x0, y0, iw, ih] = this.shoreBox as [number, number, number, number]
+    const m = 60_000
+    gl.uniform4f(p.u.u_extent!, x0 - m, y0 - m, x0 + 1 / iw + m, y0 + 1 / ih + m)
+    gl.uniform4fv(p.u.u_sbox!, this.shoreBox)
+    gl.uniform3f(p.u.u_color!, ...water)
+    gl.uniform2f(p.u.u_vs!, this.vw, this.vh)
+    gl.activeTexture(gl.TEXTURE2)
+    gl.bindTexture(gl.TEXTURE_2D, this.shoreTex)
+    gl.uniform1i(p.u.u_shore!, 2)
+    this.fog(p, f, water)
+    gl.bindVertexArray(null)
+    gl.drawArrays(gl.TRIANGLES, 0, 6)
   }
 
-  drawMesh(mesh: Mesh, color: string, f: Frame, style: Style, first = 0, count = mesh.count) {
-    if (!count) return
+  drawMesh(mesh: Mesh, color: string, f: Frame, style: Style, first = 0, count = mesh.count, alpha = 1) {
+    if (!count || alpha <= 0) return
     const gl = this.gl
     const p = this.fill
     gl.useProgram(p.program)
@@ -591,6 +840,7 @@ export class Renderer {
     gl.uniform1f(p.u.u_q!, this.quant)
     gl.uniform3f(p.u.u_color!, ...rgb(color))
     gl.uniform1f(p.u.u_relief!, 1.6 + 2.5 * f.tilt)
+    gl.uniform1f(p.u.u_alpha!, alpha)
     this.terrain(p, f)
     this.fog(p, f, rgb(style.water))
     gl.bindVertexArray(mesh.vao)
@@ -599,12 +849,12 @@ export class Renderer {
 
   /** Draws vertices [first, first + count) of a stream as segments. */
   drawLines(lines: Lines, ranges: ReadonlyArray<readonly [number, number]>, color: string, alpha: number, width: number, f: Frame, style: Style, dash = 0, lift = 0) {
-    if (!ranges.length) return
+    if (!ranges.length || alpha <= 0 || width <= 0) return
     const gl = this.gl
     const p = this.line
     gl.useProgram(p.program)
     gl.uniformMatrix4fv(p.u.u_vp!, false, f.camera.matrix)
-    gl.uniform2f(p.u.u_vs!, this.canvas.width, this.canvas.height)
+    gl.uniform2f(p.u.u_vs!, this.vw, this.vh)
     gl.uniform1f(p.u.u_w!, width * f.dpr)
     gl.uniform1f(p.u.u_q!, this.quant)
     gl.uniform1f(p.u.u_zs!, this.zs(f))
@@ -627,7 +877,7 @@ export class Renderer {
     const p = this.stalk
     gl.useProgram(p.program)
     gl.uniformMatrix4fv(p.u.u_vp!, false, f.camera.matrix)
-    gl.uniform2f(p.u.u_vs!, this.canvas.width, this.canvas.height)
+    gl.uniform2f(p.u.u_vs!, this.vw, this.vh)
     gl.uniform1f(p.u.u_dpr!, f.dpr)
     gl.uniform1f(p.u.u_q!, this.quant)
     gl.uniform1f(p.u.u_zoom!, f.camera.zoom)
@@ -645,7 +895,7 @@ export class Renderer {
     const p = this.dot
     gl.useProgram(p.program)
     gl.uniformMatrix4fv(p.u.u_vp!, false, f.camera.matrix)
-    gl.uniform2f(p.u.u_vs!, this.canvas.width, this.canvas.height)
+    gl.uniform2f(p.u.u_vs!, this.vw, this.vh)
     gl.uniform1f(p.u.u_dpr!, f.dpr)
     gl.uniform1f(p.u.u_q!, this.quant)
     gl.uniform1f(p.u.u_zoom!, f.camera.zoom)

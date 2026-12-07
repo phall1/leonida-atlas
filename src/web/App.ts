@@ -18,7 +18,7 @@ import { AttachMap, type MapEvent } from "./Map.ts"
 import { fetchJson, findIndex, intentUrl } from "./Prefetch.ts"
 import { AttachSheet, Snap } from "./Sheet.ts"
 import { CHIPS, DEEP_PARAMS, FLAMINGOS, iconMask, INTENTS, type IntentId } from "./shell.ts"
-import { AttachSwipe } from "./Swipe.ts"
+import { AttachEdgeSwipe, AttachSwipe } from "./Swipe.ts"
 
 
 const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
@@ -134,7 +134,8 @@ const AppMessage = UiSchema.TaggedEnum({
   PressedShare: { title: Schema.String, url: Schema.String },
   Shared: { how: Schema.Literals(["shared", "copied", "cancelled", "failed"]) },
   DismissedToast: {},
-  SwipedCard: {}
+  SwipedCard: {},
+  SwipedBack: {}
 })
 type AppMessage = typeof AppMessage.Type
 
@@ -223,6 +224,10 @@ const rememberSearch = (model: { readonly recent: ReadonlyArray<string> }, query
 }
 
 /** Where the sheet goes when the handle is tapped. */
+/** Whether there is a step to go back to (what an edge swipe or Escape would undo). */
+const canGoBack = (m: AppModel) =>
+  m.pickingMe || !!(m.place || m.entity || m.search || m.suggest || m.searching || m.intent || m.local || m.route || m.hunt)
+
 const nextSnap = (snap: Snap): Snap => (snap === "peek" ? "half" : snap === "half" ? "peek" : "half")
 
 /** A small white glyph as a CSS background, for HUD buttons. */
@@ -550,6 +555,15 @@ export const App = Html.component({
         : $.model.route ? $.evolve({ route: null, huntTarget: null })
         : $.model.hunt ? $.evolve({ hunt: null, huntHits: [], huntTarget: null })
         : $.evolve({ sheet: "peek" }),
+      // An edge swipe goes back a step, like Escape, but never past the start.
+      SwipedBack: ($) =>
+        $.model.pickingMe ? $.evolve({ pickingMe: false, routeTo: null, pendingQuery: null, nearestAfterPick: false })
+        : $.model.place ? $.evolve({ place: null, placeEntities: [] }).run(SyncUrl.make({ place: null }).pipe(Command.asNoop))
+        : $.model.entity ? $.evolve({ entity: null })
+        : $.model.search || $.model.suggest || $.model.searching || $.model.intent || $.model.local ? $.evolve({ query: "", search: null, suggest: null, things: null, local: null, searching: false, nearMe: false, intent: null, intentPage: null, previews: [], plan: null })
+        : $.model.route ? $.evolve({ route: null, huntTarget: null })
+        : $.model.hunt ? $.evolve({ hunt: null, huntHits: [], huntTarget: null })
+        : $,
       ReceivedSearch: ($, { asked, result }) => {
         if ($.model.query !== asked) return $
         const me = $.model.me
@@ -1456,7 +1470,9 @@ export const App = Html.component({
               model.error && h.p.class("mt-2 px-1 text-xs text-rose-300").attr("role", "alert").children(model.error)
             )
           ),
-          h.div.class(`sheet-body ${model.place || model.entity ? "has-dock" : ""}`).attr("data-sheet-scroll", "").children(
+          h.div.class(`sheet-body ${model.place || model.entity ? "has-dock" : ""}`).attr("data-sheet-scroll", "")
+            .onMount(AttachEdgeSwipe({ enabled: canGoBack(model) }).pipe(Mount.map(() => AppMessage.SwipedBack())))
+            .children(
             h.p.class("sr-only").attr("role", "status").attr("aria-live", "polite").children(statusLine),
             model.route && !(model.hunt && model.huntTarget && !model.place) && RoutePanel(model.route),
             body,

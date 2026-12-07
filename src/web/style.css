@@ -158,6 +158,20 @@ body {
 .atlas-tilt { position: absolute; z-index: 5; right: calc(12px + env(safe-area-inset-right)); top: max(12px, env(safe-area-inset-top)); }
 .hud-btn.atlas-world { position: absolute; z-index: 5; display: grid; place-items: center; right: calc(64px + env(safe-area-inset-right)); top: max(12px, env(safe-area-inset-top)); color: var(--sun); }
 .atlas-world .ico { width: 18px; height: 18px; }
+/* Shown only while the map is turned away from north; the needle points north. */
+.hud-btn.atlas-compass {
+  position: absolute; z-index: 5; display: grid; place-items: center;
+  right: calc(12px + env(safe-area-inset-right)); top: calc(max(12px, env(safe-area-inset-top)) + 54px);
+  opacity: 0; transform: scale(.6); pointer-events: none;
+  transition: opacity .2s ease, transform .25s cubic-bezier(.3, 1.4, .5, 1);
+}
+.hud-btn.atlas-compass.shown { opacity: 1; transform: none; pointer-events: auto; }
+.atlas-compass i {
+  width: 8px; height: 26px; transform: rotate(var(--bearing, 0rad));
+  background: linear-gradient(#ff5a6e 0 50%, #cfd6e2 50% 100%);
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
+@media (min-width: 640px) { .hud-btn.atlas-compass { top: 152px; } }
 @media (min-width: 640px) { .atlas-zoom { top: 64px; } }
 @media (prefers-reduced-motion: reduce) { .atlas-gl, .atlas-overlay { transition: none; } }
 /* With the app up, the page underneath (the server-rendered summary) doesn't scroll. */
@@ -224,7 +238,8 @@ body:has(> #app:not(:empty)) { overflow: hidden; }
   padding: 10px 0 12px; overflow: hidden; overscroll-behavior: contain; touch-action: none;
   border-top: 1px solid var(--line);
 }
-.sheet[data-snap="full"] .sheet-body { overflow-y: auto; touch-action: pan-y; }
+/* At full the list scrolls, but Sheet.ts moves it: one drag hands off between the sheet and the list. */
+.sheet[data-snap="full"] .sheet-body { overflow-y: auto; }
 .sheet.dragging { cursor: grabbing; }
 @media (min-width: 640px) {
   .sheet {

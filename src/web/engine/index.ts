@@ -1,16 +1,28 @@
 /**
  * Leonida's map engine: one WebGL2 canvas for the world and one 2D canvas for
- * labels and HUD marks, driven by its own gestures (pan with inertia, pinch
- * around the fingers, two-finger drag to tilt into 3D, wheel, double tap).
+ * labels and HUD marks, driven by its own gestures with the physics of a
+ * native map (see physics.ts): pan with momentum that decays like
+ * UIScrollView and rubber-bands at the edge of the world, pinch anchored
+ * under the fingers with zoom inertia, two-finger rotate (snapping back to
+ * north near it) and tilt, double tap to zoom in, two-finger tap to zoom out,
+ * and double-tap-and-drag to zoom with one thumb.
+ *
  * It loads the island in two packs (see scripts/build-world.ts): the first
- * view draws from the small one, detail arrives with the second.
+ * view draws from the small one, detail crossfades in with the second.
+ *
+ * Embedding: create a `MapEngine` on a sized element, call `load()`, drive it
+ * with the commands (flyTo, setMarkers, setRoute, setFound, setLayers,
+ * setSelected, setTilt, setBearing) and listen with `on("tap" | "longPress" |
+ * "cameraChanged" | "moveStart" | "moveEnd", fn)`.
  *
  * Positions at this API are game metres; inside, metres from the pack origin.
  */
-import { Camera, MAX_PITCH, MIN_ZOOM, type Padding, type View, scaleAt } from "./camera.ts"
+import { Camera, MAX_PITCH, MAX_ZOOM, MIN_ZOOM, type Padding, type View, scaleAt, wrapAngle } from "./camera.ts"
+import { cluster } from "./cluster.ts"
 import { type Frame, type Lines, type Mesh, type PlaceSet, Renderer, type Style } from "./gl.ts"
 import { Overlay } from "./labels.ts"
 import { loadPack, type Pack } from "./pack.ts"
+import { angleDelta, decayOffset, decayVelocity, project, rubberBandInverse, rubberClamp, type Spring, SPRING_SNAPPY, springAt, VelocityTracker } from "./physics.ts"
 
 export type { Padding } from "./camera.ts"
 export type GamePoint = { readonly x: number; readonly y: number }
@@ -28,11 +40,31 @@ export type Hit = {
 }
 export type Marker = { readonly id: string; readonly name: string; readonly x: number; readonly y: number; readonly color: string; readonly label?: boolean }
 
+/** Where the camera is, in game metres; `moving` while a gesture or animation runs. */
+export type CameraState = {
+  readonly x: number
+  readonly y: number
+  readonly zoom: number
+  readonly pitch: number
+  readonly bearing: number
+  readonly moving: boolean
+}
+
+/** What the engine tells an embedder; subscribe with `engine.on(type, fn)`. */
+export type EngineEvents = {
+  readonly tap: { readonly hit: Hit | null; readonly at: GamePoint; readonly touch: boolean }
+  readonly longPress: { readonly hit: Hit; readonly x: number; readonly y: number }
+  readonly cameraChanged: CameraState
+  readonly moveStart: { readonly byUser: boolean }
+  readonly moveEnd: CameraState
+}
+
 export type EngineOptions = {
   readonly lo: string
   readonly hi: string
   readonly ids: string
   readonly style: Style
+  /** The camera's centre stays over this box (game metres); past it, it rubber-bands back. */
   readonly bounds: { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number }
   readonly padding: () => Padding
   readonly onTap?: (hit: Hit | null, at: GamePoint, touch: boolean) => void
@@ -71,11 +103,35 @@ type Geometry = {
 const TIER_ZOOM = [0, 11.6, 12.8, 14.4]
 /** Region kinds (city, island, nature, district, neighborhood): when their names show. */
 const REGION_ZOOM = [0, 11, 12.3, 12.3, 13.4]
-const HI_ZOOM = 12.2
+/** The detailed pack crossfades over the light one across this zoom band. */
+const HI_FROM = 11.85
+const HI_TO = 12.25
 const GRID_CELL = 400
+/** Results closer than this on screen (CSS px) gather into one disc, below CLUSTER_ZOOM. */
+const CLUSTER_PX = 30
+const CLUSTER_ZOOM = 15.5
+
+// Physics. Pan decays at UIScrollView's normal rate; zoom and rotation glide less far.
+const PAN_RATE = 0.998
+const ZOOM_RATE = 0.992
+const BEARING_RATE = 0.994
+/** Released this close to north (radians, after the glide), the map turns back to it. */
+const NORTH_SNAP = 0.14
+/** Rotation starts only past this twist, so a pinch doesn't turn the map. */
+const ROTATE_START = 0.2
+const BOUNCE: Spring = { response: 480, damping: 1 }
+/** How far past its limits a pinch may stretch the zoom (zoom levels, rubber-banded). */
+const ZOOM_STRETCH = 0.6
 
 const now = () => performance.now()
 const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2)
+const smoothstep = (a: number, b: number, x: number) => {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)))
+  return t * t * (3 - 2 * t)
+}
+const reducedMotion = () => globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true
+
+type Listener<K extends keyof EngineEvents> = (event: EngineEvents[K]) => void
 
 export class MapEngine {
   readonly camera = new Camera()
@@ -85,7 +141,8 @@ export class MapEngine {
   private header: Header | null = null
   private lo: Geometry | null = null
   private hi: Geometry | null = null
-  private sets: Array<{ set: PlaceSet; offset: number; count: number; tier0: number; state: Uint8Array; chunks: Array<Chunk> }> = []
+  private hiAt = 0
+  private sets: Array<{ set: PlaceSet; offset: number; count: number; tier0: number; state: Uint8Array; chunks: Array<Chunk>; at: number }> = []
   // Every place, lo then hi: metres from the origin, height in metres, layer, tier, category, name.
   private px = new Float32Array(0)
   private py = new Float32Array(0)
@@ -109,15 +166,40 @@ export class MapEngine {
   private markers: ReadonlyArray<Marker> = []
   private me: GamePoint | null = null
   private selected: number | null = null
+  private selectedAt = 0
   private hovered: Hit | null = null
+  /** Each result's state in its cluster: how gathered it is (0 apart, 1 in the disc) and the disc's centre (local metres). */
+  private gathered = new Map<string, { c: number; x: number; y: number }>()
+  private clusters: Array<{ x: number; y: number; r: number; members: Array<Marker> }> = []
 
-  // Frame loop and motion.
+  // Frame loop, resolution and motion.
+  /**
+   * The display's density (up to 3). On a device that can't hold the frame
+   * rate at it (decided once, from measured frame times), the world draws at
+   * two thirds of it while it moves and sharpens again at rest; labels stay
+   * at full density throughout.
+   */
+  private dprFull = 1
   private dpr = 1
+  private slow = false
+  private interval = 1000 / 60
+  private lastFrameAt = 0
+  private rect = { left: 0, top: 0 }
   private frameRequested = 0
+  private sharpenTimer: ReturnType<typeof setTimeout> | undefined
   private firstFrame = false
   private anim: { from: View; to: View; start: number; duration: number; bump: number } | null = null
-  private velocity: { x: number; y: number; t: number } | null = null
+  /** Momentum after a release: world metres, zoom levels and radians per ms; zoom and turn around the anchor (CSS px). */
+  private fling = { vx: 0, vy: 0, vz: 0, vb: 0, ax: 0, ay: 0, north: false }
+  private lastStep = 0
+  /** A finger is on the map and has moved it. */
+  private touching = false
+  private lastInput = 0
+  private wasMoving = false
+  private lastEmitted = ""
   private destroyed = false
+  private readonly listeners = new Map<keyof EngineEvents, Set<Listener<keyof EngineEvents>>>()
+  private readonly observer: ResizeObserver
   readonly stats = { frames: 0, lastFrameMs: 0 }
 
   constructor(readonly container: HTMLElement, readonly options: EngineOptions) {
@@ -129,12 +211,28 @@ export class MapEngine {
     this.renderer = new Renderer(this.canvas)
     this.overlay = new Overlay(container)
     this.resize()
-    new ResizeObserver(() => {
+    this.observer = new ResizeObserver(() => {
       if (this.destroyed) return
       this.resize()
       this.request()
-    }).observe(container)
+    })
+    this.observer.observe(container)
     this.bindGestures()
+  }
+
+  // ---------------------------------------------------------------- events
+
+  /** Subscribes to an engine event; returns the unsubscribe. */
+  on<K extends keyof EngineEvents>(type: K, fn: Listener<K>): () => void {
+    let set = this.listeners.get(type)
+    if (!set) this.listeners.set(type, (set = new Set()))
+    set.add(fn as Listener<keyof EngineEvents>)
+    return () => set.delete(fn as Listener<keyof EngineEvents>)
+  }
+
+  private emit<K extends keyof EngineEvents>(type: K, event: EngineEvents[K]) {
+    const set = this.listeners.get(type)
+    if (set) for (const fn of set) fn(event)
   }
 
   // ---------------------------------------------------------------- loading
@@ -193,6 +291,7 @@ export class MapEngine {
 
   private addHi(pack: Pack) {
     this.hi = this.geometry(pack, pack.header as unknown as Header)
+    this.hiAt = now()
     this.addPlaces(pack)
   }
 
@@ -246,7 +345,8 @@ export class MapEngine {
       chunks.push({ first: i, count: n, tier, minX, minY, maxX, maxY })
       i += n
     }
-    this.sets.push({ set, offset, count, tier0, state, chunks })
+    // The first set shows at once; later ones fade in.
+    this.sets.push({ set, offset, count, tier0, state, chunks, at: this.sets.length ? now() : 0 })
     this.applyFound()
   }
 
@@ -254,7 +354,7 @@ export class MapEngine {
     return (Math.floor(x / GRID_CELL) + 1000) * 4096 + (Math.floor(y / GRID_CELL) + 1000)
   }
 
-  // ---------------------------------------------------------------- app state
+  // ---------------------------------------------------------------- app state (commands)
 
   /** Layer ids to show; null shows every layer. */
   setLayers(visible: ReadonlyArray<string> | null) {
@@ -299,6 +399,8 @@ export class MapEngine {
 
   setMarkers(markers: ReadonlyArray<Marker>) {
     this.markers = markers
+    const keep = new Set(markers.map((m) => m.id))
+    for (const id of this.gathered.keys()) if (!keep.has(id)) this.gathered.delete(id)
     this.request()
   }
 
@@ -321,16 +423,18 @@ export class MapEngine {
     this.request()
   }
 
-  /** Marks the place the app opened (by id) so it gets a ring. */
+  /** Marks the place the app opened (by id) so it gets a ring, with a few pulses as it opens. */
   setSelected(id: string | null) {
+    if (id && !this.idIndex) void this.loadIds().then(() => this.setSelected(id))
     const index = id && this.idIndex ? this.idIndex.get(id) ?? null : null
     if (index !== this.selected) {
       this.selected = index
+      this.selectedAt = reducedMotion() ? -1e9 : now()
       this.request()
     }
   }
 
-  // ---------------------------------------------------------------- camera
+  // ---------------------------------------------------------------- camera (commands)
 
   private local(p: GamePoint) {
     const o = this.header?.origin ?? { x: -3584, y: 768 }
@@ -342,6 +446,13 @@ export class MapEngine {
     return { x: x + o.x, y: y + o.y }
   }
 
+  /** The camera now, in game metres. */
+  get view(): CameraState {
+    const c = this.camera
+    const g = this.game(c.x, c.y)
+    return { x: g.x, y: g.y, zoom: c.zoom, pitch: c.pitch, bearing: c.bearing, moving: this.wasMoving }
+  }
+
   /** Straight to the view that fits a game-metre box (no animation). */
   jumpToBounds(box: { minX: number; minY: number; maxX: number; maxY: number }, padding: Padding) {
     const a = this.local({ x: box.minX, y: box.minY })
@@ -351,12 +462,12 @@ export class MapEngine {
     this.request()
   }
 
-  flyTo(p: GamePoint, zoom: number, padding: Padding, duration = 900) {
+  flyTo(p: GamePoint, zoom: number, padding: Padding = this.options.padding(), duration = 900, to: { readonly pitch?: number; readonly bearing?: number } = {}) {
     const l = this.local(p)
-    this.animateTo(this.camera.centred(l.x, l.y, zoom, padding), duration)
+    this.animateTo(this.camera.centred(l.x, l.y, zoom, padding, to.pitch ?? this.camera.pitch, to.bearing ?? this.camera.bearing), duration)
   }
 
-  fitPoints(points: ReadonlyArray<GamePoint>, padding: Padding, maxZoom = 15, duration = 800) {
+  fitPoints(points: ReadonlyArray<GamePoint>, padding: Padding = this.options.padding(), maxZoom = 15, duration = 800) {
     if (!points.length) return
     const ls = points.map((p) => this.local(p))
     const box = { minX: Math.min(...ls.map((p) => p.x)), minY: Math.min(...ls.map((p) => p.y)), maxX: Math.max(...ls.map((p) => p.x)), maxY: Math.max(...ls.map((p) => p.y)) }
@@ -365,14 +476,16 @@ export class MapEngine {
     this.animateTo({ ...view, pitch: this.camera.pitch }, duration)
   }
 
-  zoomBy(delta: number, around?: [number, number], duration = 260) {
+  zoomBy(delta: number, around?: [number, number], duration = 300) {
     const [sx, sy] = around ?? [this.camera.width / 2, this.camera.height / 2]
+    const base = this.anim ? this.anim.to : this.camera.view
+    this.camera.update()
     const g = this.camera.unproject(sx, sy)
-    const zoom = Math.max(MIN_ZOOM, Math.min(19.5, this.camera.zoom + delta))
+    const zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, base.zoom + delta))
     const k = scaleAt(zoom) / this.camera.scale
     const x = g[0] + (this.camera.x - g[0]) / k
     const y = g[1] + (this.camera.y - g[1]) / k
-    this.animateTo({ x, y, zoom, pitch: this.camera.pitch }, duration)
+    this.animateTo({ x, y, zoom, pitch: this.camera.pitch, bearing: this.camera.bearing }, duration)
   }
 
   /** Whether the map is tilted, or on its way there. */
@@ -380,24 +493,61 @@ export class MapEngine {
     return (this.anim ? this.anim.to.pitch : this.camera.pitch) > 0.05
   }
 
-  toggleTilt() {
+  /** Tilts into 3D (true, or a pitch in radians) or back to flat (false). */
+  setTilt(tilt: boolean | number, duration = 700) {
     // Mid-flight (to a place, say), keep flying there and tilt on the way.
     const to = this.anim ? this.anim.to : this.camera.view
-    const tilted = this.tilted
-    this.animateTo({ ...to, pitch: tilted ? 0 : 0.95, zoom: tilted ? to.zoom : to.zoom + 0.3 }, 700)
+    const pitch = tilt === true ? 0.95 : tilt === false ? 0 : Math.max(0, Math.min(MAX_PITCH, tilt))
+    const lift = pitch > 0.05 && to.pitch <= 0.05 ? 0.3 : 0
+    this.animateTo({ ...to, pitch, zoom: to.zoom + lift }, duration)
+  }
+
+  toggleTilt() {
+    this.setTilt(!this.tilted)
+  }
+
+  /** Turns the map so `bearing` (radians clockwise from north) is up. */
+  setBearing(bearing: number, duration = 500) {
+    const to = this.anim ? this.anim.to : this.camera.view
+    this.animateTo({ ...to, bearing }, duration)
+  }
+
+  resetNorth(duration = 500) {
+    this.setBearing(0, duration)
   }
 
   private animateTo(to: View, duration: number) {
-    this.velocity = null
+    this.stopFling()
     const from = this.camera.view
-    const reduce = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches
     const distPx = Math.hypot(to.x - from.x, to.y - from.y) * Math.min(scaleAt(from.zoom), scaleAt(to.zoom))
     const bump = Math.max(0, Math.min(2.5, Math.log2(distPx / Math.max(this.camera.width, 1))))
-    this.options.onMoveStart?.(false)
-    this.anim = { from, to, start: now(), duration: reduce ? 1 : duration * (1 + bump * 0.15), bump }
+    this.startMove(false)
+    this.anim = { from, to, start: now(), duration: reducedMotion() ? 1 : duration * (1 + bump * 0.15), bump }
     this.request()
   }
 
+  private stopFling() {
+    const f = this.fling
+    f.vx = f.vy = f.vz = f.vb = 0
+    f.north = false
+  }
+
+  private startMove(byUser: boolean) {
+    this.options.onMoveStart?.(byUser)
+    this.emit("moveStart", { byUser })
+  }
+
+  // ---------------------------------------------------------------- motion
+
+  /** The centre's soft limits, local metres. */
+  private limits() {
+    const b = this.options.bounds
+    const l0 = this.local({ x: b.minX, y: b.minY })
+    const l1 = this.local({ x: b.maxX, y: b.maxY })
+    return { minX: l0.x, minY: l0.y, maxX: l1.x, maxY: l1.y, dimX: this.camera.width / this.camera.scale, dimY: this.camera.height / this.camera.scale }
+  }
+
+  /** Advances the flight or the glide after a release; true while anything still moves. */
   private stepMotion(t: number) {
     if (this.anim) {
       const a = this.anim
@@ -407,43 +557,100 @@ export class MapEngine {
         x: a.from.x + (a.to.x - a.from.x) * e,
         y: a.from.y + (a.to.y - a.from.y) * e,
         zoom: a.from.zoom + (a.to.zoom - a.from.zoom) * e - a.bump * Math.sin(Math.PI * e),
-        pitch: a.from.pitch + (a.to.pitch - a.from.pitch) * e
+        pitch: a.from.pitch + (a.to.pitch - a.from.pitch) * e,
+        bearing: a.from.bearing + angleDelta(a.from.bearing, a.to.bearing) * e
       })
       if (k >= 1) this.anim = null
+      this.lastStep = t
       return true
     }
-    if (this.velocity) {
-      const v = this.velocity
-      const dt = Math.min(0.05, (t - v.t) / 1000)
-      v.t = t
-      this.camera.x -= v.x * dt
-      this.camera.y -= v.y * dt
-      const decay = Math.exp(-dt / 0.33)
-      v.x *= decay
-      v.y *= decay
-      if (Math.hypot(v.x, v.y) * this.camera.scale < 12) this.velocity = null
-      return true
+    if (this.touching) {
+      this.lastStep = t
+      return false
     }
-    return false
+    // A stale clock (the first frame after rest) steps one frame, not the whole pause.
+    const dt = t - this.lastStep > 100 ? 1000 / 60 : Math.max(0, t - this.lastStep)
+    this.lastStep = t
+    return this.glide(dt)
   }
 
-  private clampCamera() {
-    const b = this.options.bounds
-    const l0 = this.local({ x: b.minX, y: b.minY })
-    const l1 = this.local({ x: b.maxX, y: b.maxY })
-    this.camera.x = Math.max(l0.x, Math.min(l1.x, this.camera.x))
-    this.camera.y = Math.max(l0.y, Math.min(l1.y, this.camera.y))
+  /**
+   * One step of the glide: zoom and turn decay around their anchor, then the
+   * pan decays per axis; past a limit, a critically damped spring brings
+   * each back, carrying whatever speed it had.
+   */
+  private glide(dt: number) {
+    const cam = this.camera
+    const f = this.fling
+    let moving = false
+    // Zoom and turn, around the point the fingers left.
+    let dz = 0, db = 0
+    if (cam.zoom < MIN_ZOOM || cam.zoom > MAX_ZOOM) {
+      const edge = cam.zoom < MIN_ZOOM ? MIN_ZOOM : MAX_ZOOM
+      const [x, v] = springAt(BOUNCE, cam.zoom - edge, f.vz, dt)
+      dz = edge + (Math.abs(x) < 1e-4 && Math.abs(v) < 1e-6 ? 0 : x) - cam.zoom
+      f.vz = Math.abs(x) < 1e-4 ? 0 : v
+    } else if (Math.abs(f.vz) > 2e-6) {
+      dz = Math.max(MIN_ZOOM - ZOOM_STRETCH, Math.min(MAX_ZOOM + ZOOM_STRETCH, cam.zoom + decayOffset(f.vz, dt, ZOOM_RATE))) - cam.zoom
+      f.vz = decayVelocity(f.vz, dt, ZOOM_RATE)
+    } else f.vz = 0
+    if (f.north) {
+      const [x, v] = springAt(SPRING_SNAPPY, cam.bearing, f.vb, dt)
+      const done = Math.abs(x) < 1e-4 && Math.abs(v) < 1e-6
+      db = (done ? 0 : x) - cam.bearing
+      f.vb = done ? 0 : v
+      if (done) f.north = false
+    } else if (Math.abs(f.vb) > 2e-6) {
+      db = decayOffset(f.vb, dt, BEARING_RATE)
+      f.vb = decayVelocity(f.vb, dt, BEARING_RATE)
+    } else f.vb = 0
+    if (dz || db) {
+      cam.update()
+      const [gx, gy] = cam.unproject(f.ax, f.ay)
+      cam.zoom += dz
+      cam.bearing = wrapAngle(cam.bearing + db)
+      this.keepUnder(gx, gy, f.ax, f.ay)
+      moving = true
+    }
+    // Pan, per axis, with the edges' springs.
+    const lim = this.limits()
+    const axis = (pos: number, v: number, min: number, max: number): [number, number, boolean] => {
+      if (pos < min || pos > max) {
+        const edge = pos < min ? min : max
+        const [x, nv] = springAt(BOUNCE, pos - edge, v, dt)
+        return Math.abs(x) * cam.scale < 0.2 && Math.abs(nv) * cam.scale < 0.01 ? [edge, 0, true] : [edge + x, nv, true]
+      }
+      if (Math.abs(v) * cam.scale < 0.012) return [pos, 0, false]
+      return [pos + decayOffset(v, dt, PAN_RATE), decayVelocity(v, dt, PAN_RATE), true]
+    }
+    const [x, vx, mx] = axis(cam.x, f.vx, lim.minX, lim.maxX)
+    const [y, vy, my] = axis(cam.y, f.vy, lim.minY, lim.maxY)
+    cam.x = x
+    cam.y = y
+    f.vx = vx
+    f.vy = vy
+    return moving || mx || my || f.vz !== 0 || f.vb !== 0 || f.north
+  }
+
+  /** Moves the camera so ground point (gx, gy) is under CSS pixel (sx, sy). */
+  private keepUnder(gx: number, gy: number, sx: number, sy: number) {
+    this.camera.update()
+    const [x, y] = this.camera.unproject(sx, sy)
+    this.camera.x += gx - x
+    this.camera.y += gy - y
   }
 
   // ---------------------------------------------------------------- frame
 
   private resize() {
     const rect = this.container.getBoundingClientRect()
-    this.dpr = Math.min(globalThis.devicePixelRatio || 1, 2)
+    this.rect = { left: rect.left, top: rect.top }
+    this.dprFull = Math.min(globalThis.devicePixelRatio || 1, 3)
     this.camera.width = Math.max(1, rect.width)
     this.camera.height = Math.max(1, rect.height)
+    this.dpr = this.dprFull
     this.renderer.resize(this.camera.width, this.camera.height, this.dpr)
-    this.overlay.resize(this.camera.width, this.camera.height, this.dpr)
+    this.overlay.resize(this.camera.width, this.camera.height, this.dprFull)
     this.camera.update()
   }
 
@@ -460,19 +667,52 @@ export class MapEngine {
     if (!this.header || !this.lo) return
     if (!this.renderer.ready()) return this.request()
     const start = now()
-    const moving = this.stepMotion(t)
-    this.clampCamera()
+    if (!this.renderer.hasShore) {
+      const g = this.header.height
+      const m = 1500
+      this.renderer.buildShore(this.lo.land, { minX: g.minX - m, minY: g.minY - m, maxX: g.minX + g.w * g.cell + m, maxY: g.minY + g.h * g.cell + m })
+    }
+    const motion = this.stepMotion(t)
+    const moving = motion || (this.touching && t - this.lastInput < 120)
+    // Frame pacing while moving: a sustained miss (under ~45 fps) marks the device slow, for good.
+    if (moving && this.lastFrameAt && t - this.lastFrameAt < 100) {
+      this.interval += (t - this.lastFrameAt - this.interval) * 0.1
+      if (this.interval > 22 && this.dprFull > 1.5) this.slow = true
+    }
+    this.lastFrameAt = t
+    const scale = moving && this.slow ? 2 / 3 : 1
+    this.dpr = this.dprFull * scale
+    this.renderer.target(scale)
     this.camera.update()
     this.declutter()
-    this.draw()
-    this.labels()
+    const fading = this.draw(t)
+    this.renderer.end()
+    const gathering = this.labels(t)
     this.stats.frames++
     this.stats.lastFrameMs = now() - start
     if (!this.firstFrame) {
       this.firstFrame = true
       this.options.onFirstFrame?.()
     }
-    if (moving || this.overlay.starved) this.request()
+    this.report(moving)
+    if (motion || fading || gathering || this.overlay.starved || this.overlay.animating) this.request()
+    else if (this.dpr !== this.dprFull) {
+      clearTimeout(this.sharpenTimer)
+      this.sharpenTimer = setTimeout(() => this.request(), 140)
+    }
+  }
+
+  /** Tells listeners the camera moved (once a frame at most), and when it comes to rest. */
+  private report(moving: boolean) {
+    const c = this.camera
+    const key = `${c.x.toFixed(2)},${c.y.toFixed(2)},${c.zoom.toFixed(4)},${c.pitch.toFixed(4)},${c.bearing.toFixed(4)}`
+    const changed = key !== this.lastEmitted
+    this.lastEmitted = key
+    const was = this.wasMoving
+    this.wasMoving = moving
+    if (!this.listeners.size) return
+    if (changed) this.emit("cameraChanged", this.view)
+    if (was && !moving) this.emit("moveEnd", this.view)
   }
 
   private tilt() {
@@ -555,25 +795,48 @@ export class MapEngine {
     return out
   }
 
-  private draw() {
+  /** Draws the world; true while a crossfade (detail arriving) is under way. */
+  private draw(t: number) {
     const { style } = this.options
     const r = this.renderer
     const f: Frame = { camera: this.camera, dpr: this.dpr, tilt: this.tilt(), mask: this.mask, dim: this.dim ? 0.16 : 1 }
     const zoom = this.camera.zoom
-    const geo = zoom >= HI_ZOOM && this.hi ? this.hi : this.lo!
+    const arrive = this.hi ? Math.min(1, (t - this.hiAt) / 400) : 0
+    // The detail pack fades over the light one through a band of zoom (and as it arrives), never popping in.
+    const hiT = smoothstep(HI_FROM, HI_TO, zoom) * arrive
     const box = this.camera.footprint(80)
     r.begin(f, style)
-    r.drawMesh(geo.land, style.land, f, style)
-    for (const [kind, [first, count]] of Object.entries(geo.coverRanges)) {
-      const color = style.cover[kind]
-      if (color) r.drawMesh(geo.cover, color, f, style, first, count)
+    const layers: Array<[Geometry, number]> = []
+    if (hiT < 1) layers.push([this.lo!, 1])
+    if (hiT > 0 && this.hi) layers.push([this.hi, hiT])
+    for (const [geo, alpha] of layers) {
+      const over = geo === this.hi && hiT < 1 ? alpha : 1
+      r.drawMesh(geo.land, style.land, f, style, 0, geo.land.count, over)
+      for (const [kind, [first, count]] of Object.entries(geo.coverRanges)) {
+        const color = style.cover[kind]
+        if (color) r.drawMesh(geo.cover, color, f, style, first, count, over)
+      }
     }
-    for (const [cls, s] of Object.entries(style.lines)) {
-      if (zoom < s.minZoom) continue
-      const ranges = this.visibleRanges(geo.lineRanges[cls], box)
-      const width = s.width(zoom)
-      if (cls === "major" && zoom > 11.5) r.drawLines(geo.lines, ranges, s.color, 0.07, width * 2.8, f, style, 0, s.lift ?? 0)
-      r.drawLines(geo.lines, ranges, s.color, s.alpha, width, f, style, s.dash ?? 0, s.lift ?? 0)
+    // Roads: every casing under every fill, so crossings join cleanly; the light pack's lines fade out as the detail's fade in.
+    const lineAlpha = (geo: Geometry) => (geo === this.hi ? hiT : 1 - hiT)
+    const lineClasses = Object.entries(style.lines).filter(([, s]) => zoom >= s.minZoom - 0.4)
+    for (const [geo] of layers) {
+      for (const [cls, s] of lineClasses) {
+        if (!s.casing) continue
+        const fade = smoothstep(s.casing.minZoom - 0.5, s.casing.minZoom, zoom)
+        if (fade <= 0) continue
+        const ranges = this.visibleRanges(geo.lineRanges[cls], box)
+        r.drawLines(geo.lines, ranges, s.casing.color, fade * lineAlpha(geo), s.width(zoom) + s.casing.width * fade, f, style, 0, s.lift ?? 0)
+      }
+    }
+    for (const [geo] of layers) {
+      for (const [cls, s] of lineClasses) {
+        const ranges = this.visibleRanges(geo.lineRanges[cls], box)
+        const width = s.width(zoom)
+        const appear = smoothstep(s.minZoom - 0.4, s.minZoom + 0.1, zoom)
+        if (s.glow && zoom > s.glow.minZoom) r.drawLines(geo.lines, ranges, s.color, s.glow.alpha * appear * lineAlpha(geo), width * s.glow.width, f, style, 0, s.lift ?? 0)
+        r.drawLines(geo.lines, ranges, s.color, s.alpha * appear * lineAlpha(geo), width, f, style, s.dash ?? 0, s.lift ?? 0)
+      }
     }
     if (this.route && this.routeCount > 1) {
       r.drawLines(this.route, [[0, this.routeCount]], "#05090c", 1, 9, f, style)
@@ -584,6 +847,7 @@ export class MapEngine {
     const near = this.nearZoom()
     const pad = 40 / this.camera.scale
     const view = this.camera.footprint(40)
+    let fading = hiT > 0 && arrive < 1
     for (let tier = 3; tier >= 0; tier--) {
       if (near < TIER_ZOOM[tier]! - 0.1) continue
       for (const s of this.sets) {
@@ -594,10 +858,14 @@ export class MapEngine {
           if (last && last[0] + last[1] === c.first) last[1] += c.count
           else ranges.push([c.first, c.count])
         }
-        r.drawStalks(s.set, f, ranges)
-        r.drawPlaces(s.set, f, ranges)
+        const appear = s.at ? Math.min(1, (t - s.at) / 400) : 1
+        if (appear < 1 && ranges.length) fading = true
+        const fs = appear < 1 ? { ...f, dim: f.dim * appear } : f
+        r.drawStalks(s.set, fs, ranges)
+        r.drawPlaces(s.set, fs, ranges)
       }
     }
+    return fading
   }
 
   /** The zoom at the bottom of the screen, the nearest ground when tilted. */
@@ -618,22 +886,83 @@ export class MapEngine {
     return this.camera.project(this.px[g]!, this.py[g]!, this.pz[g]! * this.heightScale())
   }
 
-  private labels() {
+  /**
+   * Results, gathered into count discs where they crowd (below CLUSTER_ZOOM).
+   * Each result eases between its own place and its disc's, so zooming in
+   * spreads a disc into its results and zooming out gathers them. Returns
+   * whether any is still moving.
+   */
+  private drawMarkers(t: number, dt: number) {
+    const o = this.overlay
+    const cam = this.camera
+    const n = this.markers.length
+    const xs = new Float32Array(n), ys = new Float32Array(n)
+    const local = this.markers.map((m) => this.local(m))
+    local.forEach((l, i) => {
+      const p = cam.project(l.x, l.y, 0)
+      xs[i] = p ? p[0] : Number.NaN
+      ys[i] = p ? p[1] : Number.NaN
+    })
+    const groups = cam.zoom < CLUSTER_ZOOM && n > 1 ? cluster(xs, ys, CLUSTER_PX) : local.map((_, i) => ({ members: [i], x: xs[i]!, y: ys[i]! }))
+    const k = 1 - Math.exp(-dt / 70)
+    let moving = false
+    this.clusters = []
+    const shown: Array<{ m: Marker; p: [number, number] }> = []
+    for (const g of groups) {
+      const together = g.members.length > 1
+      let cx = 0, cy = 0
+      for (const i of g.members) {
+        cx += local[i]!.x
+        cy += local[i]!.y
+      }
+      cx /= g.members.length
+      cy /= g.members.length
+      let sum = 0
+      for (const i of g.members) {
+        const m = this.markers[i]!
+        let s = this.gathered.get(m.id)
+        if (!s) this.gathered.set(m.id, (s = { c: together ? 1 : 0, x: cx, y: cy }))
+        if (together) {
+          s.x = cx
+          s.y = cy
+        }
+        const target = together ? 1 : 0
+        s.c += (target - s.c) * k
+        if (Math.abs(target - s.c) < 0.01) s.c = target
+        else moving = true
+        sum += s.c
+        const own = local[i]!
+        const lx = own.x + (s.x - own.x) * s.c, ly = own.y + (s.y - own.y) * s.c
+        const p = cam.project(lx, ly, 0)
+        if (!p) continue
+        o.marker(p[0], p[1], m.color, false, t, 1 - s.c * 0.85, 1 - s.c * 0.3)
+        if (s.c < 0.5) shown.push({ m, p })
+      }
+      if (together) {
+        const p = cam.project(cx, cy, 0)
+        const a = sum / g.members.length
+        if (p) {
+          o.cluster(p[0], p[1], g.members.length, this.markers[g.members[0]!]!.color, a)
+          if (a > 0.5) this.clusters.push({ x: p[0], y: p[1], r: 18, members: g.members.map((i) => this.markers[i]!) })
+        }
+      }
+    }
+    return { moving, shown }
+  }
+
+  private lastLabels = 0
+
+  /** Labels and HUD marks; true while results gather or spread. */
+  private labels(t: number) {
     const o = this.overlay
     const cam = this.camera
     const header = this.header!
     const zoom = cam.zoom
-    o.begin()
-    const t = now()
+    const dt = this.lastLabels ? Math.min(50, t - this.lastLabels) : 16
+    this.lastLabels = t
+    o.begin(t)
     // Results first: they matter most and reserve their space.
-    const shownMarkers: Array<{ m: Marker; p: [number, number] }> = []
-    for (const m of this.markers) {
-      const l = this.local(m)
-      const p = cam.project(l.x, l.y, 0)
-      if (!p) continue
-      o.marker(p[0], p[1], m.color, false, t)
-      shownMarkers.push({ m, p })
-    }
+    const { moving, shown } = this.drawMarkers(t, dt)
     if (this.me) {
       const l = this.local(this.me)
       const p = cam.project(l.x, l.y, 0)
@@ -641,14 +970,14 @@ export class MapEngine {
     }
     if (this.selected !== null) {
       const p = this.projectPlace(this.selected)
-      if (p) o.ring(p[0], p[1], 16, "#ffffff")
+      if (p) o.selection(p[0], p[1], t - this.selectedAt)
     }
     if (this.hovered && !this.hovered.marker) {
       const p = this.projectPlace(this.hovered.index)
       if (p) o.ring(p[0], p[1], 15, this.hovered.color)
     }
     // Only the top result may overlap; the rest give way to each other.
-    shownMarkers.forEach(({ m, p }, i) => m.label !== false && o.label({ text: m.name, x: p[0], y: p[1], dy: 12, style: "result" }, i === 0))
+    shown.forEach(({ m, p }, i) => m.label !== false && o.label({ text: m.name, x: p[0], y: p[1], dy: 12, style: "result", id: `m${m.id}` }, i === 0))
     // Area names, biggest first.
     const regions = [...header.regions].sort((a, b) => a.k - b.k || b.r - a.r)
     for (const r of regions) {
@@ -657,7 +986,7 @@ export class MapEngine {
       const p = cam.project(r.x * header.quant, r.y * header.quant, 0)
       if (!p) continue
       const alpha = Math.min(1, (zoom - minZoom) / 0.5 + 0.001)
-      o.label({ text: r.n, x: p[0], y: p[1], style: r.k === 0 ? "city" : r.k <= 3 ? "area" : "minor", alpha: this.dim ? alpha * 0.5 : alpha })
+      o.label({ text: r.n, x: p[0], y: p[1], style: r.k === 0 ? "city" : r.k <= 3 ? "area" : "minor", alpha: this.dim ? alpha * 0.5 : alpha, id: `r${r.n}${r.x},${r.y}` })
     }
     // Place names: highlights from zoom 13, everything once close.
     if (!this.dim && zoom >= 13) {
@@ -676,11 +1005,13 @@ export class MapEngine {
           const p = this.projectPlace(g)
           if (!p) continue
           const r = this.ptier[g] === 0 || zoom > 15.6 ? 12 : 5
-          if (o.label({ text: this.names[g] ?? "", x: p[0], y: p[1], dy: r + 1, style: "place" })) drawn++
+          if (o.label({ text: this.names[g] ?? "", x: p[0], y: p[1], dy: r + 1, style: "place", id: `p${g}` })) drawn++
           if (drawn > 60) break
         }
       }
     }
+    o.end()
+    return moving
   }
 
   private forEachIn(box: { minX: number; minY: number; maxX: number; maxY: number }, fn: (g: number) => void) {
@@ -700,6 +1031,7 @@ export class MapEngine {
     if (!this.header) return null
     const cam = this.camera
     for (const m of this.markers) {
+      if ((this.gathered.get(m.id)?.c ?? 0) > 0.5) continue
       const l = this.local(m)
       const p = cam.project(l.x, l.y, 0)
       if (p && Math.hypot(p[0] - sx, p[1] - sy) <= 10 + slack) {
@@ -724,6 +1056,11 @@ export class MapEngine {
       }
     })
     return best >= 0 ? this.hit(best) : null
+  }
+
+  /** A results disc under a CSS pixel, if any. */
+  private clusterAt(sx: number, sy: number, slack: number) {
+    return this.clusters.find((c) => Math.hypot(c.x - sx, c.y - sy) <= c.r + slack) ?? null
   }
 
   private hit(g: number): Hit {
@@ -757,28 +1094,78 @@ export class MapEngine {
   private bindGestures() {
     const el = this.container
     el.style.touchAction = "none"
-    const pointers = new Map<number, { x: number; y: number; x0: number; y0: number; type: string }>()
+    const cam = this.camera
+    const pointers = new Map<number, { x: number; y: number; x0: number; y0: number }>()
+    const track = { x: new VelocityTracker(), y: new VelocityTracker(), zoom: new VelocityTracker(), bearing: new VelocityTracker() }
+    /** Bearing without wrapping, for the tracker. */
+    let unwrapped = 0
+    /** The centre as the fingers ask for it, before the edges' rubber band. */
+    const raw = { x: 0, y: 0, zoom: 0 }
+    type Pinch = { d0: number; a0: number; zoom0: number; bearing0: number; pitch0: number; my0: number; gx: number; gy: number; mode: "?" | "free" | "tilt"; turning: boolean; mx: number; my: number }
     let pan: { gx: number; gy: number } | null = null
-    let pinch: { d0: number; zoom0: number; pitch0: number; my0: number; gx: number; gy: number; mode: "?" | "zoom" | "tilt" } | null = null
+    let pinch: Pinch | null = null
     let tilting: { y0: number; pitch0: number } | null = null
-    let samples: Array<{ t: number; x: number; y: number }> = []
+    /** Double-tap-and-drag: the second press of a double tap, dragged up or down to zoom around it. */
+    let quick: { y0: number; zoom0: number; sx: number; sy: number; gx: number; gy: number; on: boolean } | null = null
     let down: { x: number; y: number; t: number; moved: boolean; button: number; long: boolean } | null = null
+    let twoTap: { t: number; ok: boolean } | null = null
+    /** The pinch the fingers just left (they rarely lift together): its release still glides. */
+    let pinchLeft: { t: number; mx: number; my: number; turning: boolean; tilt: boolean } | null = null
     let pressTimer: ReturnType<typeof setTimeout> | undefined
     let lastTap: { x: number; y: number; t: number } | null = null
-    const point = (e: PointerEvent | WheelEvent | MouseEvent): [number, number] => {
-      const r = el.getBoundingClientRect()
-      return [e.clientX - r.left, e.clientY - r.top]
+    const point = (e: PointerEvent | WheelEvent | MouseEvent): [number, number] => [e.clientX - this.rect.left, e.clientY - this.rect.top]
+
+    const sample = (t: number) => {
+      track.x.add(t, cam.x)
+      track.y.add(t, cam.y)
+      track.zoom.add(t, cam.zoom)
+      track.bearing.add(t, unwrapped)
+      this.lastInput = t
     }
-    const keepUnder = (gx: number, gy: number, sx: number, sy: number) => {
-      this.camera.update()
-      const [x, y] = this.camera.unproject(sx, sy)
-      this.camera.x += gx - x
-      this.camera.y += gy - y
+    const resetTracks = () => {
+      for (const k of [track.x, track.y, track.zoom, track.bearing]) k.reset()
+      unwrapped = cam.bearing
+    }
+    /** Starts following the fingers from where the camera is, undoing any rubber band it shows. */
+    const grabRaw = () => {
+      const lim = this.limits()
+      const undo = (v: number, min: number, max: number, dim: number) => (v < min ? min + rubberBandInverse(v - min, dim) : v > max ? max + rubberBandInverse(v - max, dim) : v)
+      raw.x = undo(cam.x, lim.minX, lim.maxX, lim.dimX)
+      raw.y = undo(cam.y, lim.minY, lim.maxY, lim.dimY)
+      raw.zoom = undo(cam.zoom, MIN_ZOOM, MAX_ZOOM, ZOOM_STRETCH)
+    }
+    /** The ground point under a CSS pixel with the camera where the fingers put it. */
+    const anchorAt = (sx: number, sy: number) => {
+      const shown = { x: cam.x, y: cam.y }
+      cam.x = raw.x
+      cam.y = raw.y
+      cam.update()
+      const g = cam.unproject(sx, sy)
+      cam.x = shown.x
+      cam.y = shown.y
+      return g
+    }
+    /** Puts ground point (gx, gy) under (sx, sy), rubber-banding the centre past the world's edge. */
+    const follow = (gx: number, gy: number, sx: number, sy: number) => {
+      cam.x = raw.x
+      cam.y = raw.y
+      cam.update()
+      const [x, y] = cam.unproject(sx, sy)
+      raw.x += gx - x
+      raw.y += gy - y
+      const lim = this.limits()
+      cam.x = rubberClamp(raw.x, lim.minX, lim.maxX, lim.dimX)
+      cam.y = rubberClamp(raw.y, lim.minY, lim.maxY, lim.dimY)
+    }
+    const setZoom = (zoom: number) => {
+      raw.zoom = zoom
+      cam.zoom = rubberClamp(zoom, MIN_ZOOM, MAX_ZOOM, ZOOM_STRETCH)
     }
     const userMoved = () => {
       this.anim = null
-      this.velocity = null
-      this.options.onMoveStart?.(true)
+      this.stopFling()
+      this.touching = true
+      this.startMove(true)
       this.hovered = null
       this.options.onHover?.(null, 0, 0)
     }
@@ -786,43 +1173,57 @@ export class MapEngine {
       const [a, b] = [...pointers.values()]
       if (!a || !b) return
       const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2
-      this.camera.update()
-      const [gx, gy] = this.camera.unproject(mx, my)
-      pinch = { d0: Math.hypot(a.x - b.x, a.y - b.y), zoom0: this.camera.zoom, pitch0: this.camera.pitch, my0: my, gx, gy, mode: "?" }
+      grabRaw()
+      const [gx, gy] = anchorAt(mx, my)
+      pinch = { d0: Math.hypot(a.x - b.x, a.y - b.y), a0: Math.atan2(b.y - a.y, b.x - a.x), zoom0: raw.zoom, bearing0: cam.bearing, pitch0: cam.pitch, my0: my, gx, gy, mode: "?", turning: false, mx, my }
       pan = null
+      quick = null
     }
     const startPan = (x: number, y: number) => {
-      this.camera.update()
-      const [gx, gy] = this.camera.unproject(x, y)
+      grabRaw()
+      const [gx, gy] = anchorAt(x, y)
       pan = { gx, gy }
-      samples = [{ t: now(), x: this.camera.x, y: this.camera.y }]
     }
 
     el.addEventListener("pointerdown", (e) => {
       if (e.target !== this.canvas && e.target !== this.overlay.canvas) return
       el.setPointerCapture(e.pointerId)
       const [x, y] = point(e)
-      pointers.set(e.pointerId, { x, y, x0: x, y0: y, type: e.pointerType })
-      this.anim = null
-      this.velocity = null
+      pointers.set(e.pointerId, { x, y, x0: x, y0: y })
+      // A touch catches the map mid-glide, like a thumb on a spinning list.
+      if (this.anim || this.fling.vx || this.fling.vy || this.fling.vz || this.fling.vb || this.fling.north) {
+        this.anim = null
+        this.stopFling()
+      }
       clearTimeout(pressTimer)
+      resetTracks()
+      sample(e.timeStamp)
       if (pointers.size === 1) {
-        const press = { x, y, t: now(), moved: false, button: e.button, long: false }
+        const press = { x, y, t: e.timeStamp, moved: false, button: e.button, long: false }
         down = press
+        twoTap = null
         if (e.pointerType !== "mouse" && this.options.onLongPress) {
           pressTimer = setTimeout(() => {
-            if (down !== press || press.moved || pointers.size !== 1) return
+            if (down !== press || press.moved || pointers.size !== 1 || quick) return
             const hit = this.pick(press.x, press.y, 18)
             if (!hit) return
             press.long = true
             this.options.onLongPress?.(hit, press.x, press.y)
+            this.emit("longPress", { hit, x: press.x, y: press.y })
           }, 450)
         }
-        if (e.button === 2 || e.ctrlKey || (e.shiftKey && e.pointerType === "mouse")) tilting = { y0: y, pitch0: this.camera.pitch }
-        else startPan(x, y)
+        const second = lastTap && e.timeStamp - lastTap.t < 320 && Math.hypot(x - lastTap.x, y - lastTap.y) < 40
+        if (e.button === 2 || e.ctrlKey || (e.shiftKey && e.pointerType === "mouse")) tilting = { y0: y, pitch0: cam.pitch }
+        else if (second && e.pointerType !== "mouse") {
+          grabRaw()
+          const [gx, gy] = anchorAt(x, y)
+          quick = { y0: y, zoom0: raw.zoom, sx: x, sy: y, gx, gy, on: false }
+        } else startPan(x, y)
       } else if (pointers.size === 2) {
         if (down) down.moved = true
+        twoTap = { t: e.timeStamp, ok: !!down && e.timeStamp - down.t < 250 }
         clearTimeout(pressTimer)
+        userMoved()
         startPinch()
       }
     })
@@ -836,73 +1237,115 @@ export class MapEngine {
       }
       p.x = x
       p.y = y
+      if (twoTap?.ok && Math.hypot(x - p.x0, y - p.y0) > 10) twoTap.ok = false
       if (down && !down.moved && Math.hypot(x - down.x, y - down.y) > (e.pointerType === "touch" ? 8 : 4)) {
         down.moved = true
         userMoved()
       }
       if (!down?.moved && pointers.size === 1) return
       if (tilting) {
-        this.camera.set({ pitch: tilting.pitch0 - (y - tilting.y0) * 0.006 })
+        cam.set({ pitch: tilting.pitch0 - (y - tilting.y0) * 0.006 })
+      } else if (pointers.size === 1 && quick) {
+        // One thumb: drag down to zoom in, up to zoom out, around the double-tapped point.
+        quick.on = true
+        setZoom(quick.zoom0 + (y - quick.y0) * 0.011)
+        follow(quick.gx, quick.gy, quick.sx, quick.sy)
       } else if (pointers.size === 1 && pan) {
-        keepUnder(pan.gx, pan.gy, x, y)
-        const t = now()
-        samples.push({ t, x: this.camera.x, y: this.camera.y })
-        while (samples.length > 2 && t - samples[0]!.t > 100) samples.shift()
+        follow(pan.gx, pan.gy, x, y)
       } else if (pointers.size >= 2 && pinch) {
-        const [a, b] = [...pointers.values()]
-        if (!a || !b) return
-        const d = Math.hypot(a.x - b.x, a.y - b.y)
-        const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2
-        if (pinch.mode === "?") {
-          const dy0 = a.y - a.y0, dy1 = b.y - b.y0
-          if (Math.abs(d - pinch.d0) > 14) pinch.mode = "zoom"
-          else if (Math.sign(dy0) === Math.sign(dy1) && Math.abs(dy0) > 10 && Math.abs(dy1) > 10 && Math.abs(a.x - a.x0) < Math.abs(dy0)) pinch.mode = "tilt"
-        }
-        if (pinch.mode === "tilt") {
-          this.camera.set({ pitch: pinch.pitch0 - (my - pinch.my0) * 0.007 })
-        } else {
-          this.camera.set({ zoom: pinch.zoom0 + Math.log2(Math.max(1, d) / Math.max(1, pinch.d0)) })
-          keepUnder(pinch.gx, pinch.gy, mx, my)
-        }
+        this.twoFingers(pinch, [...pointers.values()], { setZoom, follow, turned: (d) => (unwrapped += d) })
       }
+      sample(e.timeStamp)
       this.request()
     })
+
+    const release = (e: PointerEvent, cancelled: boolean) => {
+      const t = e.timeStamp
+      const f = this.fling
+      this.touching = false
+      if (cancelled) return
+      const left = pinchLeft && t - pinchLeft.t < 120 ? pinchLeft : null
+      pinchLeft = null
+      if (left?.tilt) return
+      if (quick?.on || pinch || pan) {
+        const vx = track.x.velocity(t), vy = track.y.velocity(t)
+        const fromPinch = pinch ?? left
+        const vz = fromPinch || quick ? track.zoom.velocity(t) : 0
+        const turning = !!fromPinch?.turning
+        const vb = turning ? track.bearing.velocity(t) : 0
+        const anchor = fromPinch ? [fromPinch.mx, fromPinch.my] : quick ? [quick.sx, quick.sy] : [cam.width / 2, cam.height / 2]
+        f.vx = quick ? 0 : vx
+        f.vy = quick ? 0 : vy
+        f.vz = vz
+        f.vb = vb
+        f.ax = anchor[0]!
+        f.ay = anchor[1]!
+        // Let go near north (after the glide), and it turns the rest of the way.
+        if (turning && Math.abs(wrapAngle(cam.bearing + project(vb, BEARING_RATE))) < NORTH_SNAP) {
+          f.north = true
+          f.ax = cam.width / 2
+          f.ay = cam.height / 2
+        }
+        this.lastStep = t
+        this.request()
+      }
+    }
 
     const end = (e: PointerEvent) => {
       if (!pointers.has(e.pointerId)) return
       const [x, y] = point(e)
       pointers.delete(e.pointerId)
+      const cancelled = e.type === "pointercancel"
       if (pointers.size === 1) {
         // Back to one finger: carry on panning from where it is.
         const [rest] = [...pointers.values()]
+        if (pinch) pinchLeft = { t: e.timeStamp, mx: pinch.mx, my: pinch.my, turning: pinch.turning, tilt: pinch.mode === "tilt" }
         pinch = null
         if (rest) startPan(rest.x, rest.y)
         return
       }
       if (pointers.size > 0) return
       clearTimeout(pressTimer)
-      const wasTap = down && !down.moved && !down.long && now() - down.t < 500 && down.button !== 2
-      if (pan && down?.moved && samples.length >= 2) {
-        const a = samples[0]!, b = samples[samples.length - 1]!
-        const dt = (b.t - a.t) / 1000
-        if (dt > 0 && now() - b.t < 60) this.velocity = { x: -(b.x - a.x) / dt, y: -(b.y - a.y) / dt, t: now() }
-        this.request()
-      }
+      const wasTwoTap = twoTap?.ok && e.timeStamp - twoTap.t < 350
+      twoTap = null
+      const wasTap = down && !down.moved && !down.long && e.timeStamp - down.t < 500 && down.button !== 2
+      const wasQuick = quick
+      release(e, cancelled)
       pan = null
       pinch = null
       tilting = null
+      quick = null
+      if (cancelled) {
+        down = null
+        return
+      }
+      if (wasTwoTap) {
+        lastTap = null
+        this.zoomBy(-1, [x, y])
+        down = null
+        return
+      }
       if (wasTap) {
         const touch = e.pointerType !== "mouse"
-        const hit = this.pick(x, y, touch ? 14 : 6)
-        const double = lastTap && now() - lastTap.t < 320 && Math.hypot(x - lastTap.x, y - lastTap.y) < 30
-        if (double && !hit) {
+        // A second tap that didn't drag: zoom in there.
+        if (wasQuick) {
           lastTap = null
-          this.zoomBy(1, [x, y])
+          this.zoomBy(1, [wasQuick.sx, wasQuick.sy])
+          down = null
           return
         }
-        lastTap = { x, y, t: now() }
-        const [gx, gy] = this.camera.unproject(x, y)
-        this.options.onTap?.(hit, this.game(gx, gy), touch)
+        const disc = this.clusterAt(x, y, touch ? 10 : 4)
+        if (disc) {
+          this.fitPoints(disc.members, this.options.padding(), 17, 600)
+          down = null
+          return
+        }
+        const hit = this.pick(x, y, touch ? 14 : 6)
+        lastTap = hit ? null : { x, y, t: e.timeStamp }
+        const [gx, gy] = cam.unproject(x, y)
+        const at = this.game(gx, gy)
+        this.options.onTap?.(hit, at, touch)
+        this.emit("tap", { hit, at, touch })
       }
       down = null
     }
@@ -924,13 +1367,58 @@ export class MapEngine {
     el.addEventListener("wheel", (e) => {
       e.preventDefault()
       const [x, y] = point(e)
-      userMoved()
+      this.anim = null
+      this.stopFling()
+      this.startMove(true)
       const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY
-      const [gx, gy] = (this.camera.update(), this.camera.unproject(x, y))
-      this.camera.set({ zoom: this.camera.zoom - delta * (e.ctrlKey ? 0.012 : 0.0028) })
-      keepUnder(gx, gy, x, y)
+      cam.update()
+      const [gx, gy] = cam.unproject(x, y)
+      cam.set({ zoom: cam.zoom - delta * (e.ctrlKey ? 0.012 : 0.0028) })
+      this.keepUnder(gx, gy, x, y)
+      this.lastStep = e.timeStamp
       this.request()
     }, { passive: false })
+  }
+
+  /**
+   * Two fingers: first decide between tilting (both moving up or down
+   * together) and the free gesture, where pinch, pan and (past a twist
+   * threshold) rotation all follow the fingers at once.
+   */
+  private twoFingers(pinch: { d0: number; a0: number; zoom0: number; bearing0: number; pitch0: number; my0: number; gx: number; gy: number; mode: "?" | "free" | "tilt"; turning: boolean; mx: number; my: number }, fingers: Array<{ x: number; y: number; x0: number; y0: number }>, h: { setZoom: (z: number) => void; follow: (gx: number, gy: number, sx: number, sy: number) => void; turned: (d: number) => void }) {
+    const [a, b] = fingers
+    if (!a || !b) return
+    const cam = this.camera
+    const d = Math.hypot(a.x - b.x, a.y - b.y)
+    const angle = Math.atan2(b.y - a.y, b.x - a.x)
+    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2
+    pinch.mx = mx
+    pinch.my = my
+    if (pinch.mode === "?") {
+      const dy0 = a.y - a.y0, dy1 = b.y - b.y0
+      const twist = Math.abs(angleDelta(pinch.a0, angle))
+      if (Math.sign(dy0) === Math.sign(dy1) && Math.abs(dy0) > 9 && Math.abs(dy1) > 9 && Math.abs(d - pinch.d0) < 14 && Math.abs(a.x - a.x0) < Math.abs(dy0) * 0.7 && Math.abs(b.x - b.x0) < Math.abs(dy1) * 0.7 && twist < 0.12) pinch.mode = "tilt"
+      else if (Math.abs(d - pinch.d0) > 8 || twist > 0.08 || Math.hypot(mx - (a.x0 + b.x0) / 2, my - (a.y0 + b.y0) / 2) > 10) pinch.mode = "free"
+      else return
+    }
+    if (pinch.mode === "tilt") {
+      cam.set({ pitch: pinch.pitch0 - (my - pinch.my0) * 0.007 })
+      return
+    }
+    h.setZoom(pinch.zoom0 + Math.log2(Math.max(1, d) / Math.max(1, pinch.d0)))
+    const twist = angleDelta(pinch.a0, angle)
+    if (!pinch.turning && Math.abs(twist) > ROTATE_START) {
+      // Rotation engages from here, without a jump.
+      pinch.turning = true
+      pinch.a0 = angle
+      pinch.bearing0 = cam.bearing
+    }
+    if (pinch.turning) {
+      const next = wrapAngle(pinch.bearing0 - angleDelta(pinch.a0, angle))
+      h.turned(angleDelta(cam.bearing, next))
+      cam.bearing = next
+    }
+    h.follow(pinch.gx, pinch.gy, mx, my)
   }
 
   private hoverFrame = 0
@@ -949,11 +1437,14 @@ export class MapEngine {
 
   destroy() {
     this.destroyed = true
+    this.observer.disconnect()
+    clearTimeout(this.sharpenTimer)
     if (this.frameRequested) cancelAnimationFrame(this.frameRequested)
     this.renderer.gl.getExtension("WEBGL_lose_context")?.loseContext()
     this.canvas.remove()
     this.overlay.canvas.remove()
+    this.listeners.clear()
   }
 }
 
-export { MAX_PITCH }
+export { MAX_PITCH, MAX_ZOOM, MIN_ZOOM }
