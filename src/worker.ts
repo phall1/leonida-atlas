@@ -177,7 +177,9 @@ const currentHints = async (env: Env) => {
 const home = async (request: Request, env: Env) => {
   const [build, preload] = await Promise.all([currentBuild(env), currentHints(env)])
   // The page's own hash (hints.json) changes with the code, the build id with the data.
-  const etag = build && preload.version ? `"home-${preload.version}-${build}"` : undefined
+  // Weak: Cloudflare drops a strong ETag from a response it compresses.
+  const tag = build && preload.version ? `"home-${preload.version}-${build}"` : undefined
+  const etag = tag ? `W/${tag}` : undefined
   const headers: Record<string, string> = {
     link: preload.link ? `${HOME_LINKS}, ${preload.link}` : HOME_LINKS,
     vary: "Accept",
@@ -185,7 +187,7 @@ const home = async (request: Request, env: Env) => {
   }
   if (etag) headers.etag = etag
   const validators = request.headers.get("if-none-match")
-  if (etag && validators && (request.method === "GET" || request.method === "HEAD") && validators.split(",").some((v) => v.trim().replace(/^W\//, "") === etag)) {
+  if (etag && validators && (request.method === "GET" || request.method === "HEAD") && validators.split(",").some((v) => v.trim().replace(/^W\//, "") === tag)) {
     return new Response(null, { status: 304, headers })
   }
   const plain = new Headers(request.headers)
