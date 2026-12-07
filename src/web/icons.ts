@@ -102,3 +102,43 @@ export const blipImage = (glyph: Glyph, color: string, size: number, ratio: numb
   }
   return ctx.getImageData(0, 0, px, px)
 }
+
+/**
+ * Every category's glyph as a white mask in one square atlas, for the WebGL
+ * blips: each cell spans the blip's disc, and `index` maps a category (by
+ * position in `categories`) to its cell.
+ */
+export const glyphAtlas = (categories: ReadonlyArray<{ readonly id: string; readonly layer: string }>, cell = 64) => {
+  const cells = new Map<Glyph, number>()
+  const index = new Uint8Array(categories.length)
+  categories.forEach((c, i) => {
+    const glyph = glyphFor(c.id, c.layer)
+    if (!cells.has(glyph)) cells.set(glyph, cells.size)
+    index[i] = cells.get(glyph)!
+  })
+  const cols = Math.max(1, Math.ceil(Math.sqrt(cells.size)))
+  const atlas = document.createElement("canvas")
+  atlas.width = cols * cell
+  atlas.height = cols * cell
+  const ctx = atlas.getContext("2d")!
+  ctx.fillStyle = "#ffffff"
+  for (const [glyph, i] of cells) {
+    ctx.save()
+    ctx.translate((i % cols) * cell, Math.floor(i / cols) * cell)
+    // The cell spans the disc (radius 10.6 around 12 in the 24-unit blip).
+    ctx.scale(cell / 21.2, cell / 21.2)
+    ctx.translate(-1.4, -1.4)
+    if ("path" in glyph) {
+      ctx.translate(4.8, 4.8)
+      ctx.scale(0.6, 0.6)
+      ctx.fill(new Path2D(glyph.path), "evenodd")
+    } else {
+      ctx.font = "800 13px system-ui, sans-serif"
+      ctx.textAlign = "center"
+      ctx.textBaseline = "middle"
+      ctx.fillText(glyph.text, 12, 12.8)
+    }
+    ctx.restore()
+  }
+  return { atlas, cols, index }
+}

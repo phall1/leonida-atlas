@@ -1,0 +1,602 @@
+/**
+ * The WebGL2 renderer: water, land and cover (lit by the relief), roads and
+ * coast as anti-aliased round-capped lines, places as instanced blips and
+ * dots, and stalks under raised places when the map is tilted. A handful of
+ * draw calls per frame; all geometry stays on the GPU.
+ */
+import type { Camera } from "./camera.ts"
+
+const INK = [0.027, 0.063, 0.082] as const
+
+const HEAD = `#version 300 es
+precision highp float;
+precision highp int;
+`
+
+/** Shared vertex helpers: ground height from the heightfield, and fog by distance. */
+const TERRAIN = `
+uniform sampler2D u_height;
+uniform vec4 u_hgrid; // minX, minY, 1 / width in metres, 1 / height in metres
+uniform float u_hmax;
+uniform float u_zs;   // height exaggeration (0 when looking straight down)
+float groundAt(vec2 p) { return texture(u_height, (p - u_hgrid.xy) * u_hgrid.zw).r * u_hmax; }
+`
+
+const FILL_VS = HEAD + TERRAIN + `
+in vec2 a_pos;
+uniform mat4 u_vp;
+uniform float u_q;
+out vec2 v_world;
+out float v_w;
+void main() {
+  vec2 p = a_pos * u_q;
+  v_world = p;
+  gl_Position = u_vp * vec4(p, groundAt(p) * u_zs, 1.0);
+  v_w = gl_Position.w;
+}`
+
+const FILL_FS = HEAD + TERRAIN + `
+in vec2 v_world;
+in float v_w;
+uniform vec3 u_color;
+uniform vec3 u_fogColor;
+uniform vec2 u_fog; // start, end (clip w)
+uniform float u_relief;
+out vec4 o;
+void main() {
+  float e = 90.0;
+  float hx = groundAt(v_world + vec2(e, 0.0)) - groundAt(v_world - vec2(e, 0.0));
+  float hy = groundAt(v_world + vec2(0.0, e)) - groundAt(v_world - vec2(0.0, e));
+  vec3 n = normalize(vec3(-hx * u_relief, -hy * u_relief, 2.0 * e));
+  float light = dot(n, normalize(vec3(-0.55, 0.65, 0.9)));
+  vec3 c = u_color * (0.72 + 0.36 * light);
+  float fog = smoothstep(u_fog.x, u_fog.y, v_w);
+  o = vec4(mix(c, u_fogColor, fog), 1.0);
+}`
+
+const LINE_VS = HEAD + `
+in vec3 a_a;
+in vec3 a_b;
+uniform mat4 u_vp;
+uniform vec2 u_vs;   // drawing buffer size
+uniform float u_w;   // width in device pixels
+uniform float u_q;
+uniform float u_zs;
+uniform float u_zlift; // metres added to every height (lines over the ground)
+out vec2 v_p;
+flat out vec2 v_a;
+flat out vec2 v_b;
+out float v_w;
+void main() {
+  if (a_a.x < -32000.0 || a_b.x < -32000.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  vec4 ca = u_vp * vec4(a_a.xy * u_q, (a_a.z * 0.1 + u_zlift) * u_zs, 1.0);
+  vec4 cb = u_vp * vec4(a_b.xy * u_q, (a_b.z * 0.1 + u_zlift) * u_zs, 1.0);
+  float eps = 0.5;
+  if (ca.w < eps && cb.w < eps) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  if (ca.w < eps) ca = mix(ca, cb, (eps - ca.w) / (cb.w - ca.w));
+  if (cb.w < eps) cb = mix(cb, ca, (eps - cb.w) / (ca.w - cb.w));
+  vec2 sa = (ca.xy / ca.w * 0.5 + 0.5) * u_vs;
+  vec2 sb = (cb.xy / cb.w * 0.5 + 0.5) * u_vs;
+  vec2 d = sb - sa;
+  float len = length(d);
+  vec2 dir = len > 1e-4 ? d / len : vec2(1.0, 0.0);
+  vec2 nrm = vec2(-dir.y, dir.x);
+  float r = u_w * 0.5 + 1.0;
+  float along = gl_VertexID >= 2 ? 1.0 : 0.0;
+  float side = (gl_VertexID == 0 || gl_VertexID == 2) ? -1.0 : 1.0;
+  vec2 p = mix(sa, sb, along) + dir * (along * 2.0 - 1.0) * r + nrm * side * r;
+  v_p = p; v_a = sa; v_b = sb;
+  v_w = mix(ca.w, cb.w, along);
+  gl_Position = vec4(p / u_vs * 2.0 - 1.0, 0.0, 1.0);
+}`
+
+const LINE_FS = HEAD + `
+in vec2 v_p;
+flat in vec2 v_a;
+flat in vec2 v_b;
+in float v_w;
+uniform float u_w;
+uniform vec4 u_color; // premultiplied
+uniform vec3 u_fogColor;
+uniform vec2 u_fog;
+uniform float u_dash; // dash period in device pixels, 0 for solid
+out vec4 o;
+void main() {
+  vec2 ab = v_b - v_a;
+  float l2 = dot(ab, ab);
+  float t = l2 > 0.0 ? clamp(dot(v_p - v_a, ab) / l2, 0.0, 1.0) : 0.0;
+  float dist = length(v_p - (v_a + ab * t));
+  float a = clamp(u_w * 0.5 - dist + 0.5, 0.0, 1.0);
+  if (u_dash > 0.0 && fract(t * sqrt(l2) / u_dash) > 0.55) a = 0.0;
+  if (a <= 0.0) discard;
+  float fog = smoothstep(u_fog.x, u_fog.y, v_w);
+  vec3 c = mix(u_color.rgb / max(u_color.a, 1e-4), u_fogColor, fog);
+  o = vec4(c, 1.0) * u_color.a * a;
+}`
+
+const DOT_VS = HEAD + TERRAIN + `
+in vec3 a_pos;
+in uvec2 a_attr;
+in uvec2 a_state;
+uniform mat4 u_vp;
+uniform vec2 u_vs;
+uniform float u_dpr;
+uniform float u_q;
+uniform float u_zoom;
+uniform uint u_mask;
+uniform vec3 u_colors[32];
+uniform float u_dim;
+uniform float u_glyphCols;
+uniform float u_dist;
+out vec2 v_uv;
+out vec3 v_color;
+out float v_alpha;
+out float v_aa;
+flat out vec2 v_cell;
+flat out float v_icon;
+void main() {
+  uint layer = a_attr.x & 255u;
+  uint tier = a_attr.x >> 8u;
+  vec4 c = u_vp * vec4(a_pos.xy * u_q, a_pos.z * 0.1 * u_zs, 1.0);
+  if (c.w < 0.5 || ((u_mask >> layer) & 1u) == 0u || (a_state.x & 2u) == 2u) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  // Tilted, the far side of the map is further away: detail follows each place's own zoom.
+  float zoom = u_zoom - log2(max(c.w / u_dist, 0.05));
+  float minz = tier == 0u ? 0.0 : tier == 1u ? 11.6 : tier == 2u ? 12.8 : 14.4;
+  float fade = clamp((zoom - minz) / 0.7, 0.0, 1.0);
+  if (fade <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  bool found = (a_state.x & 1u) == 1u;
+  float icon = (tier == 0u || zoom > 15.6) ? 1.0 : 0.0;
+  float r = tier == 0u ? mix(6.5, 12.5, clamp((zoom - 10.5) / 4.5, 0.0, 1.0))
+    : icon > 0.5 ? mix(8.0, 11.0, clamp((zoom - 15.6) / 2.5, 0.0, 1.0))
+    : mix(2.6, 6.0, clamp((zoom - 12.0) / 3.6, 0.0, 1.0));
+  vec2 corner = vec2(gl_VertexID % 2 == 0 ? -1.0 : 1.0, gl_VertexID < 2 ? -1.0 : 1.0);
+  float span = (r + 4.0) * u_dpr;
+  c.xy += corner * span / u_vs * 2.0 * c.w;
+  gl_Position = c;
+  v_uv = corner * (r + 4.0) / r;
+  v_aa = 1.4 / (r * u_dpr);
+  v_color = u_colors[layer];
+  v_alpha = fade * (found ? 0.28 : 1.0) * u_dim;
+  v_icon = icon;
+  float g = float(a_state.y);
+  v_cell = vec2(mod(g, u_glyphCols), floor(g / u_glyphCols));
+}`
+
+const DOT_FS = HEAD + `
+in vec2 v_uv;
+in vec3 v_color;
+in float v_alpha;
+in float v_aa;
+flat in vec2 v_cell;
+flat in float v_icon;
+uniform sampler2D u_glyphs;
+uniform float u_glyphCols;
+out vec4 o;
+const vec3 INK = vec3(${INK.join(", ")});
+void main() {
+  float d = length(v_uv);
+  float R = 0.92;
+  float disc = 1.0 - smoothstep(R - v_aa, R + v_aa, d);
+  float shadow = (1.0 - smoothstep(R * 0.8, R * 1.32, length(v_uv - vec2(0.0, -0.1)))) * 0.55 * v_icon;
+  float ring = smoothstep(R - 0.16 - v_aa, R - 0.16 + v_aa, d);
+  vec3 fill = v_color * (1.0 + 0.18 * v_icon * (0.4 - v_uv.y) * (1.0 - ring));
+  fill = mix(fill, INK, ring * 0.92);
+  if (v_icon > 0.5) {
+    vec2 uv = (v_cell + (v_uv * vec2(1.0, -1.0) / R * 0.5 + 0.5)) / u_glyphCols;
+    float g = d < R ? texture(u_glyphs, uv).a : 0.0;
+    fill = mix(fill, INK, g);
+  }
+  vec4 col = vec4(0.0, 0.0, 0.0, shadow) * (1.0 - disc) + vec4(fill, 1.0) * disc;
+  o = col * v_alpha;
+}`
+
+const STALK_VS = HEAD + TERRAIN + `
+in vec3 a_pos;
+in uvec2 a_attr;
+uniform mat4 u_vp;
+uniform vec2 u_vs;
+uniform float u_dpr;
+uniform float u_q;
+uniform float u_zoom;
+uniform uint u_mask;
+uniform vec3 u_colors[32];
+out vec3 v_color;
+out float v_t;
+void main() {
+  uint layer = a_attr.x & 255u;
+  uint tier = a_attr.x >> 8u;
+  float minz = tier == 0u ? 0.0 : tier == 1u ? 11.6 : tier == 2u ? 12.8 : 14.4;
+  vec2 p = a_pos.xy * u_q;
+  float top = a_pos.z * 0.1 * u_zs;
+  float ground = groundAt(p) * u_zs;
+  if (((u_mask >> layer) & 1u) == 0u || u_zoom < minz || top - ground < 2.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  float up = gl_VertexID >= 2 ? 1.0 : 0.0;
+  vec4 c = u_vp * vec4(p, mix(ground, top, up), 1.0);
+  float side = gl_VertexID % 2 == 0 ? -1.0 : 1.0;
+  c.x += side * 0.75 * u_dpr / u_vs.x * 2.0 * c.w;
+  gl_Position = c;
+  v_color = u_colors[layer];
+  v_t = up;
+}`
+
+const STALK_FS = HEAD + `
+in vec3 v_color;
+in float v_t;
+uniform float u_alpha;
+out vec4 o;
+void main() { o = vec4(v_color, 1.0) * (0.15 + 0.55 * v_t) * u_alpha; }`
+
+const BG_VS = HEAD + `
+out vec2 v_uv;
+void main() {
+  vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);
+  v_uv = p * 0.5 + 0.5;
+  gl_Position = vec4(p, 0.0, 1.0);
+}`
+
+const BG_FS = HEAD + `
+in vec2 v_uv;
+uniform vec3 u_color;
+uniform float u_tilt;
+out vec4 o;
+void main() {
+  vec2 q = v_uv - vec2(0.5, 0.55);
+  float vignette = 1.0 - dot(q, q) * 0.9;
+  vec3 c = u_color * (0.82 + 0.3 * vignette);
+  c += vec3(0.05, 0.11, 0.14) * u_tilt * smoothstep(0.4, 1.0, v_uv.y);
+  o = vec4(c, 1.0);
+}`
+
+type Program = { readonly program: WebGLProgram; readonly u: Record<string, WebGLUniformLocation | null>; readonly a: Record<string, number> }
+
+const compile = (gl: WebGL2RenderingContext, vs: string, fs: string): Program => {
+  const shader = (type: number, src: string) => {
+    const s = gl.createShader(type)!
+    gl.shaderSource(s, src)
+    gl.compileShader(s)
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) ?? "shader")
+    return s
+  }
+  const program = gl.createProgram()!
+  gl.attachShader(program, shader(gl.VERTEX_SHADER, vs))
+  gl.attachShader(program, shader(gl.FRAGMENT_SHADER, fs))
+  gl.linkProgram(program)
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) ?? "link")
+  const u: Record<string, WebGLUniformLocation | null> = {}
+  for (let i = 0; i < gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS); i++) {
+    const name = gl.getActiveUniform(program, i)!.name.replace(/\[0\]$/, "")
+    u[name] = gl.getUniformLocation(program, name)
+  }
+  const a: Record<string, number> = {}
+  for (let i = 0; i < gl.getProgramParameter(program, gl.ACTIVE_ATTRIBUTES); i++) {
+    const name = gl.getActiveAttrib(program, i)!.name
+    a[name] = gl.getAttribLocation(program, name)
+  }
+  return { program, u, a }
+}
+
+export const rgb = (hex: string): [number, number, number] => {
+  const n = Number.parseInt(hex.slice(1), 16)
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]
+}
+
+/** A triangle mesh: Int16 positions and indices, with named index ranges. */
+export type Mesh = { readonly vao: WebGLVertexArrayObject; readonly type: number; readonly count: number }
+/** A line stream: one buffer of Int16 [x, y, z] vertices with break vertices. */
+export type Lines = { readonly buffer: WebGLBuffer; readonly vao: WebGLVertexArrayObject }
+/** A set of places: positions, attributes and a per-place state the app can change (found, glyph). */
+export type PlaceSet = { readonly dots: WebGLVertexArrayObject; readonly stalks: WebGLVertexArrayObject; readonly state: WebGLBuffer; readonly count: number }
+
+export type Style = {
+  readonly water: string
+  readonly land: string
+  readonly cover: Record<string, string>
+  readonly lines: Record<string, { readonly color: string; readonly alpha: number; readonly width: (zoom: number) => number; readonly minZoom: number; readonly dash?: number; readonly lift?: number }>
+}
+
+export type Frame = {
+  readonly camera: Camera
+  readonly dpr: number
+  /** 0 straight down, 1 fully tilted: drives height exaggeration and fog. */
+  readonly tilt: number
+  readonly mask: number
+  readonly dim: number
+}
+
+export class Renderer {
+  readonly gl: WebGL2RenderingContext
+  private readonly fill: Program
+  private readonly line: Program
+  private readonly dot: Program
+  private readonly stalk: Program
+  private readonly bg: Program
+  private heightTex: WebGLTexture | null = null
+  private height = { minX: 0, minY: 0, w: 1, h: 1, cell: 1, max: 1 }
+  private glyphTex: WebGLTexture | null = null
+  private glyphCols = 8
+  private colors = new Float32Array(96)
+  quant = 0.5
+
+  constructor(readonly canvas: HTMLCanvasElement) {
+    const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, depth: false, stencil: false, premultipliedAlpha: true, powerPreference: "high-performance", preserveDrawingBuffer: false })
+    if (!gl) throw new Error("WebGL2 unavailable")
+    this.gl = gl
+    this.fill = compile(gl, FILL_VS, FILL_FS)
+    this.line = compile(gl, LINE_VS, LINE_FS)
+    this.dot = compile(gl, DOT_VS, DOT_FS)
+    this.stalk = compile(gl, STALK_VS, STALK_FS)
+    this.bg = compile(gl, BG_VS, BG_FS)
+    gl.enable(gl.BLEND)
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+  }
+
+  setColors(colors: ReadonlyArray<string>) {
+    colors.forEach((c, i) => this.colors.set(rgb(c), i * 3))
+  }
+
+  setHeight(data: Uint8Array, grid: { minX: number; minY: number; cell: number; w: number; h: number; max: number }) {
+    const gl = this.gl
+    this.height = grid
+    this.heightTex = gl.createTexture()
+    gl.bindTexture(gl.TEXTURE_2D, this.heightTex)
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, grid.w, grid.h, 0, gl.RED, gl.UNSIGNED_BYTE, data)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+  }
+
+  /** Glyph masks, white on transparent, in a square grid of cells. */
+  setGlyphs(atlas: HTMLCanvasElement, cols: number) {
+    const gl = this.gl
+    this.glyphCols = cols
+    this.glyphTex = gl.createTexture()
+    gl.bindTexture(gl.TEXTURE_2D, this.glyphTex)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas)
+    gl.generateMipmap(gl.TEXTURE_2D)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+  }
+
+  mesh(pos: Int16Array, index: Uint16Array | Uint32Array): Mesh {
+    const gl = this.gl
+    const vao = gl.createVertexArray()!
+    gl.bindVertexArray(vao)
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
+    gl.bufferData(gl.ARRAY_BUFFER, pos, gl.STATIC_DRAW)
+    gl.enableVertexAttribArray(this.fill.a.a_pos!)
+    gl.vertexAttribPointer(this.fill.a.a_pos!, 2, gl.SHORT, false, 4, 0)
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer())
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, index, gl.STATIC_DRAW)
+    gl.bindVertexArray(null)
+    return { vao, type: index instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, count: index.length }
+  }
+
+  lines(pos: Int16Array): Lines {
+    const gl = this.gl
+    const buffer = gl.createBuffer()!
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
+    gl.bufferData(gl.ARRAY_BUFFER, pos, gl.STATIC_DRAW)
+    const vao = gl.createVertexArray()!
+    gl.bindVertexArray(vao)
+    gl.enableVertexAttribArray(this.line.a.a_a!)
+    gl.enableVertexAttribArray(this.line.a.a_b!)
+    gl.vertexAttribDivisor(this.line.a.a_a!, 1)
+    gl.vertexAttribDivisor(this.line.a.a_b!, 1)
+    gl.bindVertexArray(null)
+    return { buffer, vao }
+  }
+
+  /** Rewrites a dynamic line stream (the route). */
+  updateLines(lines: Lines, pos: Int16Array) {
+    const gl = this.gl
+    gl.bindBuffer(gl.ARRAY_BUFFER, lines.buffer)
+    gl.bufferData(gl.ARRAY_BUFFER, pos, gl.DYNAMIC_DRAW)
+  }
+
+  places(pos: Int16Array, attr: Uint16Array, state: Uint8Array): PlaceSet {
+    const gl = this.gl
+    const posBuf = gl.createBuffer()!
+    gl.bindBuffer(gl.ARRAY_BUFFER, posBuf)
+    gl.bufferData(gl.ARRAY_BUFFER, pos, gl.STATIC_DRAW)
+    const attrBuf = gl.createBuffer()!
+    gl.bindBuffer(gl.ARRAY_BUFFER, attrBuf)
+    gl.bufferData(gl.ARRAY_BUFFER, attr, gl.STATIC_DRAW)
+    const stateBuf = gl.createBuffer()!
+    gl.bindBuffer(gl.ARRAY_BUFFER, stateBuf)
+    gl.bufferData(gl.ARRAY_BUFFER, state, gl.DYNAMIC_DRAW)
+    const vaoFor = (p: Program, withState: boolean) => {
+      const vao = gl.createVertexArray()!
+      gl.bindVertexArray(vao)
+      gl.bindBuffer(gl.ARRAY_BUFFER, posBuf)
+      gl.enableVertexAttribArray(p.a.a_pos!)
+      gl.vertexAttribPointer(p.a.a_pos!, 3, gl.SHORT, false, 6, 0)
+      gl.vertexAttribDivisor(p.a.a_pos!, 1)
+      gl.bindBuffer(gl.ARRAY_BUFFER, attrBuf)
+      gl.enableVertexAttribArray(p.a.a_attr!)
+      gl.vertexAttribIPointer(p.a.a_attr!, 2, gl.UNSIGNED_SHORT, 4, 0)
+      gl.vertexAttribDivisor(p.a.a_attr!, 1)
+      if (withState) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, stateBuf)
+        gl.enableVertexAttribArray(p.a.a_state!)
+        gl.vertexAttribIPointer(p.a.a_state!, 2, gl.UNSIGNED_BYTE, 2, 0)
+        gl.vertexAttribDivisor(p.a.a_state!, 1)
+      }
+      gl.bindVertexArray(null)
+      return vao
+    }
+    return { dots: vaoFor(this.dot, true), stalks: vaoFor(this.stalk, false), state: stateBuf, count: pos.length / 3 }
+  }
+
+  updateState(set: PlaceSet, state: Uint8Array) {
+    const gl = this.gl
+    gl.bindBuffer(gl.ARRAY_BUFFER, set.state)
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, state)
+  }
+
+  resize(width: number, height: number, dpr: number) {
+    const w = Math.max(1, Math.round(width * dpr))
+    const h = Math.max(1, Math.round(height * dpr))
+    if (this.canvas.width !== w || this.canvas.height !== h) {
+      this.canvas.width = w
+      this.canvas.height = h
+    }
+  }
+
+  private terrain(p: Program, f: Frame) {
+    const gl = this.gl
+    const g = this.height
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, this.heightTex)
+    gl.uniform1i(p.u.u_height!, 0)
+    gl.uniform4f(p.u.u_hgrid!, g.minX, g.minY, 1 / (g.w * g.cell), 1 / (g.h * g.cell))
+    gl.uniform1f(p.u.u_hmax!, g.max)
+    gl.uniform1f(p.u.u_zs!, this.zs(f))
+  }
+
+  /** Height exaggeration: none from straight above, growing with the tilt, less when close. */
+  zs(f: Frame) {
+    const metresToCamera = f.camera.distance / f.camera.scale
+    return f.tilt * Math.min(2.5, (0.3 * metresToCamera) / Math.max(1, this.height.max))
+  }
+
+  private fog(p: Program, f: Frame, water: [number, number, number]) {
+    const gl = this.gl
+    const d = f.camera.distance
+    gl.uniform3f(p.u.u_fogColor!, water[0] * 0.9, water[1] * 1.05, water[2] * 1.15)
+    gl.uniform2f(p.u.u_fog!, f.tilt > 0.01 ? d * 1.3 : 1e9, f.tilt > 0.01 ? d * 4.2 : 2e9)
+  }
+
+  begin(f: Frame, style: Style) {
+    const gl = this.gl
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height)
+    const water = rgb(style.water)
+    gl.useProgram(this.bg.program)
+    gl.uniform3f(this.bg.u.u_color!, ...water)
+    gl.uniform1f(this.bg.u.u_tilt!, f.tilt)
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+  }
+
+  drawMesh(mesh: Mesh, color: string, f: Frame, style: Style, first = 0, count = mesh.count) {
+    if (!count) return
+    const gl = this.gl
+    const p = this.fill
+    gl.useProgram(p.program)
+    gl.uniformMatrix4fv(p.u.u_vp!, false, f.camera.matrix)
+    gl.uniform1f(p.u.u_q!, this.quant)
+    gl.uniform3f(p.u.u_color!, ...rgb(color))
+    gl.uniform1f(p.u.u_relief!, 1.6 + 2.5 * f.tilt)
+    this.terrain(p, f)
+    this.fog(p, f, rgb(style.water))
+    gl.bindVertexArray(mesh.vao)
+    gl.drawElements(gl.TRIANGLES, count, mesh.type, first * (mesh.type === gl.UNSIGNED_INT ? 4 : 2))
+  }
+
+  /** Draws vertices [first, first + count) of a stream as segments. */
+  drawLines(lines: Lines, ranges: ReadonlyArray<readonly [number, number]>, color: string, alpha: number, width: number, f: Frame, style: Style, dash = 0, lift = 0) {
+    if (!ranges.length) return
+    const gl = this.gl
+    const p = this.line
+    gl.useProgram(p.program)
+    gl.uniformMatrix4fv(p.u.u_vp!, false, f.camera.matrix)
+    gl.uniform2f(p.u.u_vs!, this.canvas.width, this.canvas.height)
+    gl.uniform1f(p.u.u_w!, width * f.dpr)
+    gl.uniform1f(p.u.u_q!, this.quant)
+    gl.uniform1f(p.u.u_zs!, this.zs(f))
+    gl.uniform1f(p.u.u_zlift!, lift)
+    gl.uniform1f(p.u.u_dash!, dash * f.dpr)
+    const [r, g, b] = rgb(color)
+    gl.uniform4f(p.u.u_color!, r * alpha, g * alpha, b * alpha, alpha)
+    this.fog(p, f, rgb(style.water))
+    gl.bindVertexArray(lines.vao)
+    gl.bindBuffer(gl.ARRAY_BUFFER, lines.buffer)
+    for (const [first, count] of ranges) {
+      if (count < 2) continue
+      gl.vertexAttribPointer(p.a.a_a!, 3, gl.SHORT, false, 6, first * 6)
+      gl.vertexAttribPointer(p.a.a_b!, 3, gl.SHORT, false, 6, (first + 1) * 6)
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count - 1)
+    }
+  }
+
+  drawStalks(set: PlaceSet, f: Frame, first = 0, count = set.count) {
+    if (f.tilt < 0.05 || !count) return
+    const gl = this.gl
+    const p = this.stalk
+    gl.useProgram(p.program)
+    gl.uniformMatrix4fv(p.u.u_vp!, false, f.camera.matrix)
+    gl.uniform2f(p.u.u_vs!, this.canvas.width, this.canvas.height)
+    gl.uniform1f(p.u.u_dpr!, f.dpr)
+    gl.uniform1f(p.u.u_q!, this.quant)
+    gl.uniform1f(p.u.u_zoom!, f.camera.zoom)
+    gl.uniform1ui(p.u.u_mask!, f.mask >>> 0)
+    gl.uniform3fv(p.u.u_colors!, this.colors)
+    gl.uniform1f(p.u.u_alpha!, Math.min(1, f.tilt * 2) * f.dim)
+    this.terrain(p, f)
+    gl.bindVertexArray(set.stalks)
+    this.instances(set.stalks, p, first, count, false)
+  }
+
+  drawPlaces(set: PlaceSet, f: Frame, first = 0, count = set.count) {
+    if (!count) return
+    const gl = this.gl
+    const p = this.dot
+    gl.useProgram(p.program)
+    gl.uniformMatrix4fv(p.u.u_vp!, false, f.camera.matrix)
+    gl.uniform2f(p.u.u_vs!, this.canvas.width, this.canvas.height)
+    gl.uniform1f(p.u.u_dpr!, f.dpr)
+    gl.uniform1f(p.u.u_q!, this.quant)
+    gl.uniform1f(p.u.u_zoom!, f.camera.zoom)
+    gl.uniform1ui(p.u.u_mask!, f.mask >>> 0)
+    gl.uniform3fv(p.u.u_colors!, this.colors)
+    gl.uniform1f(p.u.u_dim!, f.dim)
+    gl.uniform1f(p.u.u_glyphCols!, this.glyphCols)
+    gl.uniform1f(p.u.u_dist!, f.camera.distance)
+    gl.activeTexture(gl.TEXTURE1)
+    gl.bindTexture(gl.TEXTURE_2D, this.glyphTex)
+    gl.uniform1i(p.u.u_glyphs!, 1)
+    this.terrain(p, f)
+    gl.bindVertexArray(set.dots)
+    this.instances(set.dots, p, first, count, true)
+  }
+
+  /** Instanced quads over places [first, first + count): attribute offsets move with `first` (WebGL2 has no base instance). */
+  private instances(vao: WebGLVertexArrayObject, p: Program, first: number, count: number, withState: boolean) {
+    const gl = this.gl
+    if (first > 0) {
+      gl.bindVertexArray(vao)
+      const pos = gl.getVertexAttrib(p.a.a_pos!, gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING) as WebGLBuffer
+      gl.bindBuffer(gl.ARRAY_BUFFER, pos)
+      gl.vertexAttribPointer(p.a.a_pos!, 3, gl.SHORT, false, 6, first * 6)
+      const attr = gl.getVertexAttrib(p.a.a_attr!, gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING) as WebGLBuffer
+      gl.bindBuffer(gl.ARRAY_BUFFER, attr)
+      gl.vertexAttribIPointer(p.a.a_attr!, 2, gl.UNSIGNED_SHORT, 4, first * 4)
+      if (withState) {
+        const state = gl.getVertexAttrib(p.a.a_state!, gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING) as WebGLBuffer
+        gl.bindBuffer(gl.ARRAY_BUFFER, state)
+        gl.vertexAttribIPointer(p.a.a_state!, 2, gl.UNSIGNED_BYTE, 2, first * 2)
+      }
+    }
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count)
+    if (first > 0) {
+      // Put the offsets back for the next full draw.
+      this.instancesReset(vao, p, withState)
+    }
+  }
+
+  private instancesReset(vao: WebGLVertexArrayObject, p: Program, withState: boolean) {
+    const gl = this.gl
+    gl.bindVertexArray(vao)
+    const pos = gl.getVertexAttrib(p.a.a_pos!, gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING) as WebGLBuffer
+    gl.bindBuffer(gl.ARRAY_BUFFER, pos)
+    gl.vertexAttribPointer(p.a.a_pos!, 3, gl.SHORT, false, 6, 0)
+    const attr = gl.getVertexAttrib(p.a.a_attr!, gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING) as WebGLBuffer
+    gl.bindBuffer(gl.ARRAY_BUFFER, attr)
+    gl.vertexAttribIPointer(p.a.a_attr!, 2, gl.UNSIGNED_SHORT, 4, 0)
+    if (withState) {
+      const state = gl.getVertexAttrib(p.a.a_state!, gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING) as WebGLBuffer
+      gl.bindBuffer(gl.ARRAY_BUFFER, state)
+      gl.vertexAttribIPointer(p.a.a_state!, 2, gl.UNSIGNED_BYTE, 2, 0)
+    }
+  }
+}

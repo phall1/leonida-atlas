@@ -1,8 +1,8 @@
 import tailwindcss from "@tailwindcss/vite"
 import { readFileSync } from "node:fs"
 import { defineConfig, type Plugin } from "vite"
-import { CHIPS, preloadScript, shellCss, shellHtml } from "./src/web/shell.ts"
-import tiles from "./src/web/tiles.json"
+import { CHIPS, shellCss, shellHtml } from "./src/web/shell.ts"
+import world from "./src/web/world.json"
 
 /**
  * The first paint: the island drawn from our own basemap (`src/web/shell.svg`)
@@ -19,7 +19,7 @@ const firstPaint = (): Plugin => ({
         .replace(
           "</head>",
           `<style>${shellCss()}</style><noscript><style>#shell{display:none}</style></noscript><link rel="preload" href="/api/catalog" as="fetch" crossorigin="anonymous" />` +
-            `<script>${preloadScript(tiles.version, "Open Sans Semibold")}</script></head>`
+            `<link rel="preload" href="/world/${world.lo.file}" as="fetch" crossorigin="anonymous" /></head>`
         )
         .replace(/<body([^>]*)>/, `<body$1>${shellHtml(svg, CHIPS[0]!.label, CHIPS.slice(0, 6).map((c) => c.label))}`)
       // A favicon without a request, unless the page brings its own.
@@ -28,7 +28,7 @@ const firstPaint = (): Plugin => ({
         out = out.replace("</head>", `<link rel="icon" href="data:image/svg+xml,${encodeURIComponent(icon)}" /></head>`)
       }
       const bundle = ctx.bundle ?? {}
-      // The app is imported after the first paint; fetch it, MapLibre and the MapLibre worker now.
+      // The app is imported after the first paint; fetch it now.
       const boot = Object.values(bundle).find((c) => c.type === "chunk" && c.facadeModuleId?.endsWith("/src/web/boot.ts"))
       const preload = new Set<string>()
       const walk = (fileName: string) => {
@@ -38,9 +38,7 @@ const firstPaint = (): Plugin => ({
         for (const dep of chunk.imports) walk(dep)
       }
       if (boot) walk(boot.fileName)
-      const worker = Object.values(bundle).find((c) => c.type === "asset" && c.fileName.includes("maplibre-gl-worker"))
       const links = [...preload].map((f) => `<link rel="modulepreload" crossorigin href="/${f}">`)
-      if (worker) links.push(`<link rel="preload" as="fetch" crossorigin="anonymous" href="/${worker.fileName}">`)
       out = out.replace("</head>", `${links.join("")}</head>`)
       // Inline the app stylesheet: one fewer render-blocking request.
       for (const chunk of Object.values(bundle)) {

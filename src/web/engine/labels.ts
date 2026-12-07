@@ -1,0 +1,213 @@
+/**
+ * Text and HUD marks over the map, on a 2D canvas: area names, place names,
+ * results, the player and the selection. Each label is rasterised once (with
+ * its halo) and then only blitted, so a frame costs a few hundred drawImage
+ * calls at most. Labels are placed in priority order and skipped when they
+ * would overlap one already placed.
+ */
+export type Label = {
+  readonly text: string
+  readonly x: number
+  readonly y: number
+  readonly style: LabelStyle
+  /** Offset of the text's top from the anchor, in CSS pixels (below a blip). */
+  readonly dy?: number
+  readonly alpha?: number
+}
+
+export type LabelStyle = "city" | "area" | "minor" | "place" | "result"
+
+const FONT = `system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`
+
+const STYLES: Record<LabelStyle, { font: string; color: string; halo: string; haloWidth: number; upper: boolean; spacing: number; maxWidth: number }> = {
+  city: { font: `700 15px ${FONT}`, color: "#f1f5f9", halo: "rgba(5,9,12,0.85)", haloWidth: 3.5, upper: true, spacing: 3, maxWidth: 220 },
+  area: { font: `650 11px ${FONT}`, color: "#cbd5e1", halo: "rgba(5,9,12,0.8)", haloWidth: 3, upper: true, spacing: 2.2, maxWidth: 160 },
+  minor: { font: `600 10px ${FONT}`, color: "#94a3b8", halo: "rgba(5,9,12,0.75)", haloWidth: 2.6, upper: true, spacing: 1.6, maxWidth: 140 },
+  place: { font: `600 11.5px ${FONT}`, color: "#e2e8f0", halo: "rgba(5,9,12,0.9)", haloWidth: 3, upper: false, spacing: 0, maxWidth: 150 },
+  result: { font: `700 12.5px ${FONT}`, color: "#ffffff", halo: "rgba(5,9,12,0.95)", haloWidth: 3.5, upper: false, spacing: 0, maxWidth: 170 }
+}
+
+type Sprite = { readonly canvas: HTMLCanvasElement; readonly w: number; readonly h: number }
+
+export class Overlay {
+  readonly canvas: HTMLCanvasElement
+  private readonly ctx: CanvasRenderingContext2D
+  private readonly sprites = new Map<string, Sprite>()
+  private dpr = 1
+  private width = 1
+  private height = 1
+  private placed: Array<number> = []
+  /** New labels rasterised per frame; the rest come next frame, so a pan never stalls on text. */
+  private budget = 0
+  starved = false
+
+  constructor(parent: HTMLElement) {
+    this.canvas = document.createElement("canvas")
+    this.canvas.className = "atlas-overlay"
+    parent.appendChild(this.canvas)
+    this.ctx = this.canvas.getContext("2d")!
+  }
+
+  resize(width: number, height: number, dpr: number) {
+    this.dpr = dpr
+    this.width = width
+    this.height = height
+    const w = Math.round(width * dpr)
+    const h = Math.round(height * dpr)
+    if (this.canvas.width !== w || this.canvas.height !== h) {
+      this.canvas.width = w
+      this.canvas.height = h
+    }
+    this.canvas.style.width = `${width}px`
+    this.canvas.style.height = `${height}px`
+  }
+
+  private sprite(text: string, style: LabelStyle): Sprite {
+    const key = `${style}|${text}`
+    const hit = this.sprites.get(key)
+    if (hit) return hit
+    const s = STYLES[style]
+    const shown = s.upper ? text.toUpperCase() : text
+    const measure = this.ctx
+    measure.font = s.font
+    ;(measure as { letterSpacing?: string }).letterSpacing = `${s.spacing}px`
+    // Wrap long names onto two lines.
+    const words = shown.split(" ")
+    const lines: Array<string> = []
+    let line = ""
+    for (const word of words) {
+      const next = line ? `${line} ${word}` : word
+      if (line && measure.measureText(next).width > s.maxWidth && lines.length < 1) {
+        lines.push(line)
+        line = word
+      } else line = next
+    }
+    lines.push(line)
+    const size = Number.parseFloat(s.font.split(" ")[1]!)
+    const lh = Math.round(size * 1.2)
+    const w = Math.ceil(Math.max(...lines.map((l) => measure.measureText(l).width)) + s.haloWidth * 2 + 2)
+    const h = Math.ceil(lh * lines.length + s.haloWidth * 2)
+    const canvas = document.createElement("canvas")
+    canvas.width = Math.ceil(w * this.dpr)
+    canvas.height = Math.ceil(h * this.dpr)
+    const ctx = canvas.getContext("2d")!
+    ctx.scale(this.dpr, this.dpr)
+    ctx.font = s.font
+    ;(ctx as { letterSpacing?: string }).letterSpacing = `${s.spacing}px`
+    ctx.textAlign = "center"
+    ctx.textBaseline = "top"
+    ctx.lineJoin = "round"
+    ctx.lineWidth = s.haloWidth
+    ctx.strokeStyle = s.halo
+    ctx.fillStyle = s.color
+    lines.forEach((l, i) => {
+      ctx.strokeText(l, w / 2 + s.spacing / 2, s.haloWidth + i * lh)
+      ctx.fillText(l, w / 2 + s.spacing / 2, s.haloWidth + i * lh)
+    })
+    const sprite = { canvas, w, h }
+    if (this.sprites.size > 4000) this.sprites.clear()
+    this.sprites.set(key, sprite)
+    return sprite
+  }
+
+  begin() {
+    const ctx = this.ctx
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height)
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0)
+    this.placed = []
+    this.budget = 14
+    this.starved = false
+  }
+
+  /** Reserves a box (a blip, a marker) so labels avoid it. */
+  reserve(x: number, y: number, r: number) {
+    this.placed.push(x - r, y - r, x + r, y + r)
+  }
+
+  private free(x0: number, y0: number, x1: number, y1: number) {
+    const p = this.placed
+    for (let i = 0; i < p.length; i += 4) {
+      if (x0 < p[i + 2]! && x1 > p[i]! && y0 < p[i + 3]! && y1 > p[i + 1]!) return false
+    }
+    return true
+  }
+
+  /** Places a label unless it collides; returns whether it was drawn. */
+  label(l: Label, force = false): boolean {
+    // Collide on the cached sprite's box, or an estimate: rasterising a label
+    // that then doesn't fit would cost more than drawing it.
+    const cached = this.sprites.get(`${l.style}|${l.text}`)
+    const st = STYLES[l.style]
+    const size = Number.parseFloat(st.font.split(" ")[1]!)
+    const w = cached?.w ?? Math.min(st.maxWidth, l.text.length * size * (st.upper ? 0.72 : 0.56) + st.spacing * l.text.length) + st.haloWidth * 2
+    const h = cached?.h ?? size * 1.2 * (l.text.length * size * 0.56 > st.maxWidth ? 2 : 1) + st.haloWidth * 2
+    const x0 = l.x - w / 2
+    const y0 = l.dy === undefined ? l.y - h / 2 : l.y + l.dy
+    if (x0 > this.width || y0 > this.height || x0 + w < 0 || y0 + h < 0) return false
+    const pad = 2
+    if (!force && !this.free(x0 + pad, y0 + pad, x0 + w - pad, y0 + h - pad)) return false
+    if (!cached && this.budget <= 0) {
+      this.starved = true
+      return false
+    }
+    if (!cached) this.budget--
+    const s = cached ?? this.sprite(l.text, l.style)
+    this.placed.push(x0 + pad, y0 + pad, x0 + w - pad, y0 + h - pad)
+    const ctx = this.ctx
+    ctx.globalAlpha = l.alpha ?? 1
+    ctx.drawImage(s.canvas, l.x - s.w / 2, l.dy === undefined ? l.y - s.h / 2 : y0, s.w, s.h)
+    ctx.globalAlpha = 1
+    return true
+  }
+
+  /** A result pin: soft glow, coloured disc, white rim. */
+  marker(x: number, y: number, color: string, selected: boolean, t: number) {
+    const ctx = this.ctx
+    const r = selected ? 10 : 8
+    const pulse = selected ? 1 + 0.25 * Math.sin(t / 260) : 1
+    const glow = ctx.createRadialGradient(x, y, r * 0.5, x, y, r * 2.6 * pulse)
+    glow.addColorStop(0, `${color}66`)
+    glow.addColorStop(1, `${color}00`)
+    ctx.fillStyle = glow
+    ctx.beginPath()
+    ctx.arc(x, y, r * 2.6 * pulse, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.beginPath()
+    ctx.arc(x, y, r, 0, Math.PI * 2)
+    ctx.fillStyle = color
+    ctx.fill()
+    ctx.lineWidth = selected ? 3 : 2.5
+    ctx.strokeStyle = "#ffffff"
+    ctx.stroke()
+    this.reserve(x, y, r + 2)
+  }
+
+  /** The player: a blue dot with a breathing halo. */
+  me(x: number, y: number, t: number) {
+    const ctx = this.ctx
+    const k = (t % 2000) / 2000
+    ctx.beginPath()
+    ctx.arc(x, y, 8 + 22 * k, 0, Math.PI * 2)
+    ctx.fillStyle = `rgba(56,189,248,${0.35 * (1 - k)})`
+    ctx.fill()
+    ctx.beginPath()
+    ctx.arc(x, y, 7.5, 0, Math.PI * 2)
+    ctx.fillStyle = "#38bdf8"
+    ctx.fill()
+    ctx.lineWidth = 2.5
+    ctx.strokeStyle = "#ffffff"
+    ctx.stroke()
+    this.reserve(x, y, 10)
+  }
+
+  /** A ring around the hovered or opened place. */
+  ring(x: number, y: number, r: number, color: string) {
+    const ctx = this.ctx
+    ctx.beginPath()
+    ctx.arc(x, y, r, 0, Math.PI * 2)
+    ctx.lineWidth = 2
+    ctx.strokeStyle = color
+    ctx.stroke()
+  }
+}
