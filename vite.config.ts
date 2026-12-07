@@ -61,7 +61,7 @@ export default defineConfig({
     client: {
       build: {
         rolldownOptions: {
-          input: { main: "index.html", constellation: "lab/flamingo-sky/index.html", world3d: "3d/index.html" }
+          input: { main: "index.html", constellation: "lab/flamingo-sky/index.html", world3d: "3d/index.html", drift: "lab/drift/index.html" }
         }
       }
     }

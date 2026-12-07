@@ -1,19 +1,24 @@
-import { METRES_PER_DEGREE, type SignalPlace } from "./model.ts"
+import { Schema } from "effect"
+import { fromLngLat } from "../../domain/World.ts"
+import type { SignalPlace } from "./model.ts"
 
-export type Position = readonly [number, number]
-export type Polygon = ReadonlyArray<ReadonlyArray<Position>>
+const LngLat = Schema.Tuple([Schema.Finite, Schema.Finite])
+const Polygon = Schema.Array(Schema.Array(LngLat))
+const Coastline = Schema.Struct({
+  type: Schema.Literal("FeatureCollection"),
+  features: Schema.Array(Schema.Struct({
+    type: Schema.Literal("Feature"),
+    geometry: Schema.Union([
+      Schema.Struct({ type: Schema.Literal("Polygon"), coordinates: Polygon }),
+      Schema.Struct({ type: Schema.Literal("MultiPolygon"), coordinates: Schema.Array(Polygon) })
+    ])
+  }))
+})
 
-export interface LandFeature {
-  readonly type: "Feature"
-  readonly geometry:
-    | { readonly type: "Polygon"; readonly coordinates: Polygon }
-    | { readonly type: "MultiPolygon"; readonly coordinates: ReadonlyArray<Polygon> }
-}
-
-export interface LandCollection {
-  readonly type: "FeatureCollection"
-  readonly features: ReadonlyArray<LandFeature>
-}
+type Position = typeof LngLat.Type
+type Polygon = typeof Polygon.Type
+export type LandCollection = typeof Coastline.Type
+type LandFeature = LandCollection["features"][number]
 
 export interface Bounds {
   readonly minX: number
@@ -25,12 +30,7 @@ export interface Bounds {
 /** The extent published in /basemap/meta.json, converted to game metres. */
 export const LEONIDA_BOUNDS: Bounds = { minX: -9_600, minY: -7_936, maxX: 2_432, maxY: 9_472 }
 
-export const decodeLand = (value: unknown): LandCollection => {
-  if (typeof value !== "object" || value === null || !("type" in value) || value.type !== "FeatureCollection" || !("features" in value) || !Array.isArray(value.features)) {
-    throw new Error("The coastline feed is not a GeoJSON FeatureCollection")
-  }
-  return value as LandCollection
-}
+export const decodeLand = Schema.decodeUnknownSync(Coastline)
 
 export interface Projection {
   readonly project: (point: Pick<SignalPlace, "x" | "y">) => Position
@@ -65,7 +65,4 @@ export const routeBounds = (route: ReadonlyArray<SignalPlace>, margin = 900): Bo
 export const polygonsOf = (feature: LandFeature): ReadonlyArray<Polygon> =>
   feature.geometry.type === "Polygon" ? [feature.geometry.coordinates] : feature.geometry.coordinates
 
-export const toMetres = ([longitude, latitude]: Position): Pick<SignalPlace, "x" | "y"> => ({
-  x: longitude * METRES_PER_DEGREE,
-  y: latitude * METRES_PER_DEGREE
-})
+export const toMetres = (position: Position): Pick<SignalPlace, "x" | "y"> => fromLngLat(...position)

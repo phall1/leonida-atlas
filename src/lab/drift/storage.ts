@@ -1,18 +1,24 @@
-import { STOP_COUNT, type StopRecord, type StoredRun } from "./model.ts"
+import { STOP_COUNT, type ReceiverProgress, type StopRecord, type StoredRun } from "./model.ts"
 
 const PREFIX = "leonida:drift:v1:"
 
 const finiteInteger = (value: unknown, maximum: number): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= maximum
 
-const parseRecord = (value: unknown): StopRecord | null | undefined => {
-  if (value === null) return null
+const parseReceiver = (value: unknown): ReceiverProgress | undefined => {
   if (typeof value !== "object" || value === null) return undefined
-  if (!("status" in value) || (value.status !== "solved" && value.status !== "skipped")) return undefined
   if (!("attempts" in value) || !finiteInteger(value.attempts, 999)) return undefined
   if (!("hints" in value) || !finiteInteger(value.hints, 2)) return undefined
+  return { attempts: value.attempts, hints: value.hints }
+}
+
+const parseRecord = (value: unknown): StopRecord | null | undefined => {
+  if (value === null) return null
+  if (typeof value !== "object" || !("status" in value) || (value.status !== "solved" && value.status !== "skipped")) return undefined
+  const receiver = parseReceiver(value)
+  if (!receiver) return undefined
   if (!("milliseconds" in value) || !finiteInteger(value.milliseconds, 31_536_000_000)) return undefined
-  return { status: value.status, attempts: value.attempts, hints: value.hints, milliseconds: value.milliseconds }
+  return { status: value.status, ...receiver, milliseconds: value.milliseconds }
 }
 
 export const parseRun = (value: unknown, seed: string, ids: ReadonlyArray<string>): StoredRun | null => {
@@ -22,17 +28,21 @@ export const parseRun = (value: unknown, seed: string, ids: ReadonlyArray<string
   if (!("records" in value) || !Array.isArray(value.records) || value.records.length !== STOP_COUNT) return null
   const records = value.records.map(parseRecord)
   if (records.some((record) => record === undefined)) return null
+  const firstPending = records.indexOf(null)
+  if (firstPending >= 0 && records.slice(firstPending).some((record) => record !== null)) return null
   if (!("startedAt" in value) || !finiteInteger(value.startedAt, Number.MAX_SAFE_INTEGER)) return null
   if (!("completedAt" in value) || !(value.completedAt === null || finiteInteger(value.completedAt, Number.MAX_SAFE_INTEGER))) return null
-  const complete = records.every((record) => record !== null)
+  const complete = firstPending < 0
   if (complete !== (value.completedAt !== null)) return null
+  const receiver = !complete && "receiver" in value ? parseReceiver(value.receiver) : undefined
   return {
     version: 1,
     seed,
     ids: [...ids],
     records: records as ReadonlyArray<StopRecord | null>,
     startedAt: value.startedAt,
-    completedAt: value.completedAt
+    completedAt: value.completedAt,
+    ...(receiver ? { receiver } : {})
   }
 }
 

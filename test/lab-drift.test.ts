@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { decodeLand, fitBounds, LEONIDA_BOUNDS, routeBounds } from "../src/lab/drift/geo.ts"
 import {
+  bandScan,
   cipherRoute,
   cleanSeed,
   CLUE_KINDS,
@@ -16,6 +17,7 @@ import {
   plaintextFragment,
   scoreRank,
   shareText,
+  shiftLetters,
   signalStrength,
   suggestedNames,
   toSignal,
@@ -41,7 +43,10 @@ describe("DRIFT deterministic engine", () => {
     expect(dailySeed(new Date("2026-12-06T23:59:59-05:00"))).toBe("2026-12-07")
     expect(cleanSeed("  Vice & Sunshine / 06  ")).toBe("vice-sunshine-06")
     expect(cleanSeed("///")).toBeNull()
+    expect(cleanSeed("___")).toBeNull()
     expect(cleanSeed("x".repeat(80))).toHaveLength(48)
+    const truncated = cleanSeed(`${"x".repeat(47)}-more`)!
+    expect(cleanSeed(truncated)).toBe(truncated)
   })
 
   test("target filtering removes ambiguous and malformed names", () => {
@@ -83,11 +88,13 @@ describe("DRIFT deterministic engine", () => {
     }
   })
 
-  test("caesar shifts wrap and preserve punctuation", () => {
+  test("the tuning dial has exactly one readable position and wraps across the alphabet", () => {
     const cipher = createCipher("Az-Z", "caesar", "fixed")
-    expect(cipher.title).toMatch(/SHIFT CIPHER \+\d+/)
+    expect(cipher.tuning).toBe(true)
     expect(cipher.text).toContain("-")
-    expect(cipher.text).toHaveLength(4)
+    const guesses = Array.from({ length: 26 }, (_, offset) => shiftLetters(cipher.text, -offset))
+    expect(guesses.filter((guess) => guess === "Az-Z")).toHaveLength(1)
+    expect(shiftLetters("Az-Z", -1)).toBe("Zy-Y")
   })
 
   test("plaintext hints retain layout and reveal only a fragment", () => {
@@ -124,6 +131,16 @@ describe("DRIFT receiver rules", () => {
     const names = suggestedNames(pool, "special", "sig")
     expect(names).toEqual(["Signal Alpha"])
     expect(suggestedNames(pool, "special", "s")).toEqual([])
+  })
+
+  test("a paid scan includes the true name among replayable, distinct names", () => {
+    const target = signals[0]!
+    const names = bandScan(signals, target, "fixed")
+    expect(new Set(names).size).toBe(4)
+    expect(names).toContain(target.name)
+    expect(names).toEqual(bandScan(signals, target, "fixed"))
+    const categoryByName = new Map(signals.map((place) => [place.name, place.category]))
+    expect(names.map((name) => categoryByName.get(name))).toEqual(Array(4).fill(target.category))
   })
 
   test("score and share output penalize assistance and never spoil names", () => {
@@ -172,6 +189,13 @@ describe("DRIFT saved runs", () => {
     expect(parseRun(run, "seed", ids)).toBeNull()
     expect(parseRun({ ...run, completedAt: 200 }, "seed", ids)?.completedAt).toBe(200)
   })
+
+  test("refresh preserves spent hints and bad locks on the next unsolved stop", () => {
+    const run = { ...freshRun("seed", ids, 100), receiver: { attempts: 2, hints: 1 } }
+    const parsed = parseRun(JSON.parse(JSON.stringify(run)), "seed", ids)
+    expect(parsed?.receiver).toEqual({ attempts: 2, hints: 1 })
+    expect(parseRun({ ...run, receiver: { attempts: -1, hints: 50 } }, "seed", ids)?.receiver).toBeUndefined()
+  })
 })
 
 describe("DRIFT chart geometry", () => {
@@ -198,8 +222,12 @@ describe("DRIFT chart geometry", () => {
   })
 
   test("malformed coastline payloads fail at the boundary", () => {
-    expect(() => decodeLand({ nope: true })).toThrow("FeatureCollection")
+    expect(() => decodeLand({ nope: true })).toThrow()
     expect(decodeLand({ type: "FeatureCollection", features: [] }).features).toEqual([])
+    expect(() => decodeLand({
+      type: "FeatureCollection",
+      features: [{ type: "Feature", geometry: { type: "Polygon", coordinates: [[["east", 0]]] } }]
+    })).toThrow()
   })
 })
 
@@ -215,8 +243,11 @@ describe("DRIFT real Atlas material", () => {
       .map((place) => feature(place.id, place.name, place.category, place.position.x, place.position.y))
     const pool = eligibleSignals(features)
     expect(pool.length).toBeGreaterThan(700)
-    const route = generateRoute(pool, "2026-12-06")
-    expect(route).toHaveLength(5)
-    expect(new Set(route.map((place) => place.id)).size).toBe(5)
+    for (const seed of ["2026-12-06", "2026-12-07", "tailfin", "swamp-static"]) {
+      const route = generateRoute(pool, seed)
+      expect(route).toHaveLength(5)
+      expect(new Set(route.map((place) => place.id)).size).toBe(5)
+      expect(cipherRoute(route, seed).every((cipher, index) => cipher.text !== route[index]!.name)).toBe(true)
+    }
   })
 })

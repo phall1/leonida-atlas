@@ -1,6 +1,7 @@
 /** Deterministic game logic for DRIFT. Nothing here invents or enriches Atlas facts. */
 
-export const METRES_PER_DEGREE = 111_319.490_793
+import { fromLngLat } from "../../domain/World.ts"
+
 export const STOP_COUNT = 5
 
 export interface FeatureCollection {
@@ -36,6 +37,7 @@ export interface Cipher {
   readonly title: string
   readonly instruction: string
   readonly text: string
+  readonly tuning?: true
 }
 
 export type StopStatus = "solved" | "skipped"
@@ -54,39 +56,19 @@ export interface StoredRun {
   readonly records: ReadonlyArray<StopRecord | null>
   readonly startedAt: number
   readonly completedAt: number | null
+  readonly receiver?: ReceiverProgress
 }
 
-export interface PlaceSource {
-  readonly id: string
-  readonly name: string
-  readonly url: string
-  readonly license: string
-  readonly attribution: string
-}
-
-export interface PlaceDetail {
-  readonly hit: {
-    readonly place: {
-      readonly id: string
-      readonly name: string
-      readonly category: string
-      readonly position: { readonly x: number; readonly y: number; readonly z?: number }
-      readonly area: ReadonlyArray<string>
-      readonly description?: string
-      readonly confidence: "game-files" | "community" | "estimated"
-      readonly sources: ReadonlyArray<string>
-    }
-    readonly url: string
-    readonly categoryName: string
-  }
-  readonly sources: ReadonlyArray<PlaceSource>
+export interface ReceiverProgress {
+  readonly attempts: number
+  readonly hints: number
 }
 
 export const dailySeed = (date: Date): string => date.toISOString().slice(0, 10)
 
 export const cleanSeed = (value: string): string | null => {
-  const seed = value.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48)
-  return seed || null
+  const seed = value.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+/, "").slice(0, 48).replace(/-+$/, "")
+  return /[a-z0-9]/.test(seed) ? seed : null
 }
 
 /** FNV-1a: tiny, stable across browsers, and sufficient for replayable puzzle selection. */
@@ -132,9 +114,10 @@ export const toSignal = (feature: SignalFeature): SignalPlace => ({
   id: feature.properties.id,
   name: feature.properties.name.trim(),
   category: feature.properties.category,
-  x: feature.geometry.coordinates[0] * METRES_PER_DEGREE,
-  y: feature.geometry.coordinates[1] * METRES_PER_DEGREE
+  ...fromLngLat(...feature.geometry.coordinates)
 })
+
+const byId = (a: SignalPlace, b: SignalPlace): number => Number(a.id > b.id) - Number(a.id < b.id)
 
 /** Repeated names make a name cipher ambiguous, so they never become targets. */
 export const eligibleSignals = (features: ReadonlyArray<SignalFeature>): Array<SignalPlace> => {
@@ -149,7 +132,7 @@ export const eligibleSignals = (features: ReadonlyArray<SignalFeature>): Array<S
   return [...byName.values()]
     .filter((group) => group.length === 1)
     .map((group) => toSignal(group[0]!))
-    .sort((a, b) => a.id.localeCompare(b.id))
+    .sort(byId)
 }
 
 export const distance = (a: Pick<SignalPlace, "x" | "y">, b: Pick<SignalPlace, "x" | "y">): number => Math.hypot(a.x - b.x, a.y - b.y)
@@ -158,18 +141,19 @@ const nextSignal = (pool: ReadonlyArray<SignalPlace>, previous: SignalPlace, ran
   const desired = 1_600 + random() * 2_800
   return pool
     .map((place) => ({ place, score: Math.abs(distance(previous, place) - desired) + random() * 1_400 }))
-    .sort((a, b) => a.score - b.score || a.place.id.localeCompare(b.place.id))[0]!.place
+    .sort((a, b) => a.score - b.score || byId(a.place, b.place))[0]!.place
 }
 
 /** A varied, spatially coherent chain. The same seed and feature set always replay exactly. */
-export const generateRoute = (signals: ReadonlyArray<SignalPlace>, seed: string, count = STOP_COUNT): Array<SignalPlace> => {
+export const generateRoute = (signals: ReadonlyArray<SignalPlace>, seed: string): Array<SignalPlace> => {
+  const count = STOP_COUNT
   if (signals.length < count) throw new Error(`DRIFT needs at least ${count} unambiguous places`)
-  const ordered = [...signals].sort((a, b) => a.id.localeCompare(b.id))
+  const ordered = [...signals].sort(byId)
   const random = randomFor(`${seed}:route:v1`)
   const first = ordered[Math.floor(random() * ordered.length)]!
   const route = [first]
-  const usedIds = new Set(first.id)
-  const usedCategories = new Set(first.category)
+  const usedIds = new Set([first.id])
+  const usedCategories = new Set([first.category])
   while (route.length < count) {
     const remaining = ordered.filter((place) => !usedIds.has(place.id))
     const freshCategory = remaining.filter((place) => !usedCategories.has(place.category))
@@ -194,16 +178,18 @@ const vowels = (name: string): string =>
 
 const mirror = (name: string): string => mapWords(name, (word) => Array.from(word).reverse().join(""))
 
-const caesar = (name: string, shift: number): string =>
+export const shiftLetters = (name: string, shift: number): string =>
   name.replace(/[a-z]/gi, (letter) => {
     const base = letter === letter.toUpperCase() ? 65 : 97
-    return String.fromCharCode(base + ((letter.charCodeAt(0) - base + shift) % 26))
+    return String.fromCharCode(base + ((letter.charCodeAt(0) - base + shift % 26 + 26) % 26))
   })
 
 const scramble = (name: string, random: Random): string =>
   mapWords(name, (word) => {
     if (word.length < 4) return word
-    const middle = shuffle(Array.from(word.slice(1, -1)), random).join("")
+    const original = word.slice(1, -1)
+    const shuffled = shuffle(Array.from(original), random).join("")
+    const middle = shuffled === original ? original.split("").reverse().join("") : shuffled
     return `${word[0]}${middle}${word.at(-1)}`
   })
 
@@ -217,10 +203,14 @@ export const createCipher = (name: string, kind: ClueKind, seed: string): Cipher
       return { kind, title: "MIRROR PHASE", instruction: "Each word reflected. Spaces and punctuation survived.", text: mirror(name) }
     case "caesar": {
       const shift = 1 + (hashSeed(`${seed}:caesar`) % 25)
-      return { kind, title: `SHIFT CIPHER +${shift}`, instruction: `Every letter moved ${shift} places forward. Wrap Z to A.`, text: caesar(name, shift) }
+      return { kind, title: "OFF FREQUENCY", instruction: "Every letter shifted by the same amount. Sweep the dial until the words come through.", text: shiftLetters(name, shift), tuning: true }
     }
-    case "scramble":
-      return { kind, title: "INTERIOR STATIC", instruction: "Word edges held. Interior letters scrambled.", text: scramble(name, randomFor(`${seed}:scramble:${name}`)) }
+    case "scramble": {
+      const text = scramble(name, randomFor(`${seed}:scramble:${name}`))
+      if (text !== name) return { kind, title: "INTERIOR STATIC", instruction: "Word edges held. Interior letters scrambled.", text }
+      const words = name.split(" ")
+      return { kind, title: "PHASE SWAP", instruction: "The first word wrapped around to the end. Move it back.", text: [...words.slice(1), words[0]].join(" ") }
+    }
   }
 }
 
@@ -275,14 +265,23 @@ export const suggestedNames = (
   if (normalized.length < 2) return []
   const names = new Set(signals.filter((place) => place.category === category).map((place) => place.name))
   return [...names]
-    .map((name) => ({ name, normalized: normalizeAnswer(name) }))
-    .filter((candidate) => candidate.normalized.includes(normalized) || signalStrength(normalized, candidate.normalized) >= 55)
-    .sort((a, b) => {
-      const prefix = Number(b.normalized.startsWith(normalized)) - Number(a.normalized.startsWith(normalized))
-      return prefix || signalStrength(normalized, b.normalized) - signalStrength(normalized, a.normalized) || a.name.localeCompare(b.name)
+    .map((name) => {
+      const key = normalizeAnswer(name)
+      return { name, prefix: key.startsWith(normalized), includes: key.includes(normalized), strength: signalStrength(normalized, key) }
     })
+    .filter((candidate) => candidate.includes || candidate.strength >= 55)
+    .sort((a, b) => Number(b.prefix) - Number(a.prefix) || b.strength - a.strength || a.name.localeCompare(b.name))
     .slice(0, limit)
     .map((candidate) => candidate.name)
+}
+
+/** Paid assist: show a few sourced names without marking which one is the answer. */
+export const bandScan = (signals: ReadonlyArray<SignalPlace>, target: SignalPlace, seed: string): Array<string> => {
+  const random = randomFor(`${seed}:scan:${target.id}`)
+  const others = signals.filter((place) => place.id !== target.id)
+  const sameBand = shuffle(others.filter((place) => place.category === target.category), random)
+  const otherBands = shuffle(others.filter((place) => place.category !== target.category), random)
+  return shuffle([target, ...[...sameBand, ...otherBands].slice(0, 3)], random).map((place) => place.name)
 }
 
 export const scoreRecord = (record: StopRecord): number =>

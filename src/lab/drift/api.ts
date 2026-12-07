@@ -1,13 +1,13 @@
 import { Effect, Schema } from "effect"
+import { Place, Source } from "../../domain/Atlas.ts"
+import { PlaceHit } from "../../domain/Queries.ts"
 import { decodeLand, type LandCollection } from "./geo.ts"
 import {
   cipherRoute,
   eligibleSignals,
   generateRoute,
+  STOP_COUNT,
   type Cipher,
-  type FeatureCollection,
-  type PlaceDetail,
-  type SignalFeature,
   type SignalPlace
 } from "./model.ts"
 
@@ -21,32 +21,26 @@ const FeatureCollectionSchema = Schema.Struct({
   }))
 })
 
-const SourceSchema = Schema.Struct({ id: Schema.String, name: Schema.String, url: Schema.String, license: Schema.String, attribution: Schema.String })
 const PlaceDetailSchema = Schema.Struct({
   hit: Schema.Struct({
-    place: Schema.Struct({
-      id: Schema.String,
-      name: Schema.String,
-      category: Schema.String,
-      position: Schema.Struct({ x: Schema.Finite, y: Schema.Finite, z: Schema.optionalKey(Schema.Finite) }),
-      area: Schema.Array(Schema.String),
-      description: Schema.optionalKey(Schema.String),
-      confidence: Schema.Literals(["game-files", "community", "estimated"]),
-      sources: Schema.Array(Schema.String)
-    }),
-    url: Schema.String,
-    categoryName: Schema.String
+    place: Place.mapFields((fields) => ({
+      id: fields.id, name: fields.name, area: fields.area,
+      description: fields.description, confidence: fields.confidence
+    })),
+    url: PlaceHit.fields.url,
+    categoryName: PlaceHit.fields.categoryName
   }),
-  sources: Schema.Array(SourceSchema)
+  sources: Schema.Array(Source)
 })
+
+export type PlaceDetail = typeof PlaceDetailSchema.Type
 
 export interface Expedition {
   readonly seed: string
+  readonly signals: ReadonlyArray<SignalPlace>
   readonly route: ReadonlyArray<SignalPlace>
   readonly ciphers: ReadonlyArray<Cipher>
   readonly details: ReadonlyArray<PlaceDetail>
-  readonly collection: FeatureCollection
-  readonly land: LandCollection
 }
 
 export class DriftApiError extends Schema.TaggedError<DriftApiError, { readonly brand: unique symbol }>()("DriftApiError", {
@@ -55,33 +49,44 @@ export class DriftApiError extends Schema.TaggedError<DriftApiError, { readonly 
 
 const getJson = (url: string) =>
   Effect.tryPromise({
-    try: async () => {
-      const response = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(20_000) })
+    try: async (signal) => {
+      const response = await fetch(url, {
+        headers: { accept: "application/json" },
+        signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)])
+      })
       if (!response.ok) throw new Error(`Atlas returned HTTP ${response.status} for ${url}`)
       return await response.json() as unknown
     },
     catch: (cause) => new DriftApiError({ reason: `The Atlas transmission could not be received: ${String(cause)}` })
   })
 
-const decode = <A, E>(json: Effect.Effect<unknown, E>, parser: (value: unknown) => A) =>
-  json.pipe(Effect.map(parser))
+const decode = <A>(url: string, parse: (value: unknown) => A) =>
+  getJson(url).pipe(Effect.flatMap((value) => Effect.try({
+    try: () => parse(value),
+    catch: () => new DriftApiError({ reason: `Unexpected Atlas response from ${url}` })
+  })))
 
-const decodeSchema = <A>(schema: Schema.Decoder<A>) => (value: unknown): A => Schema.decodeUnknownSync(schema)(value)
+export const loadCoastline: Effect.Effect<LandCollection, DriftApiError> = decode("/basemap/land.geojson", decodeLand)
+
+const getAtlas = <A>(url: string, schema: Schema.Decoder<A>) =>
+  getJson(url).pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(schema)),
+    Effect.mapError(() => new DriftApiError({ reason: `Could not read Atlas data from ${url}` }))
+  )
 
 export const loadExpedition = (seed: string): Effect.Effect<Expedition, DriftApiError> =>
   Effect.gen(function*() {
-    const [collection, land] = yield* Effect.all([
-      decode(getJson("/api/v1/layers/collectibles/features"), decodeSchema(FeatureCollectionSchema)),
-      decode(getJson("/basemap/land.geojson"), decodeLand)
-    ], { concurrency: 2 })
+    const collection = yield* getAtlas("/api/v1/layers/collectibles/features", FeatureCollectionSchema)
     const signals = eligibleSignals(collection.features)
+    if (signals.length < STOP_COUNT) return yield* new DriftApiError({ reason: "The Atlas feed has too few distinct collectible names" })
     const route = generateRoute(signals, seed)
     const details = yield* Effect.forEach(
       route,
-      (place) => decode(getJson(`/api/v1/places/${encodeURIComponent(place.id)}`), decodeSchema(PlaceDetailSchema)),
+      (place) => getAtlas(`/api/v1/places/${encodeURIComponent(place.id)}`, PlaceDetailSchema),
       { concurrency: 5 }
     )
-    return { seed, route, ciphers: cipherRoute(route, seed), details, collection, land }
+    if (details.some((detail, index) => detail.hit.place.id !== route[index]?.id || detail.hit.place.name.trim() !== route[index]?.name)) {
+      return yield* new DriftApiError({ reason: "Atlas records changed during tuning" })
+    }
+    return { seed, signals, route, ciphers: cipherRoute(route, seed), details }
   })
-
-export type { FeatureCollection, PlaceDetail, SignalFeature }

@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#090b09" />
+  <meta name="description" content="DRIFT is a daily cipher expedition through five real places in Leonida. Decode the signal, lock the frequency, draw a route no one else has." />
+  <meta property="og:title" content="DRIFT — a daily Leonida dérive" />
+  <meta property="og:description" content="Five real places. Five intercepted signals. One route through Leonida." />
+  <meta property="og:type" content="website" />
+  <link rel="canonical" href="https://gta.phall.io/lab/drift/" />
+  <title>DRIFT° — Leonida Atlas Lab</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23090b09'/%3E%3Cpath d='M16 3 29 16 16 29 3 16Z' fill='%23d7ff45'/%3E%3Cpath d='m16 10 6 6-6 6-6-6Z' fill='%23090b09'/%3E%3C/svg%3E" />
+  <link rel="preload" href="/api/v1/layers/collectibles/features" as="fetch" crossorigin="anonymous" />
+  <!-- Uppercase tags keep this standalone page out of the map's first-paint injection. -->
+</HEAD>
+<BODY>
+<a class="skip-link" href="#receiver">Skip to receiver</a>
+<div class="lab-shell" id="app">
+  <header class="topbar">
+    <a class="atlas-link" href="/" aria-label="Back to Leonida Atlas">
+      <span class="atlas-mark" aria-hidden="true"></span>
+      LEONIDA ATLAS <span class="muted">/ LAB 001</span>
+    </a>
+    <nav class="top-actions" aria-label="Expedition controls">
+      <button class="text-button" id="seed-button" type="button">FREQUENCY</button>
+      <button class="icon-button" id="sound-button" type="button" aria-pressed="false" aria-label="Turn radio sound on">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4Zm12.5-.5a5 5 0 0 1 0 7M19 6a9 9 0 0 1 0 12"/></svg>
+        <span id="sound-label">SOUND OFF</span>
+      </button>
+      <button class="icon-button" id="about-button" type="button" aria-label="How DRIFT works">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.7 9a2.4 2.4 0 0 1 4.65.8c0 1.8-2.35 2-2.35 3.7M12 17h.01"/></svg>
+        <span>FIELD MANUAL</span>
+      </button>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero" aria-labelledby="drift-title">
+      <div class="hero-title-wrap">
+        <p class="eyebrow">EXPERIMENT 001 <span>•</span> A DAILY DÉRIVE</p>
+        <h1 id="drift-title">DRIFT<span>°</span></h1>
+      </div>
+      <p class="hero-copy">The island is transmitting.<br><strong>Get lost on purpose.</strong></p>
+      <div class="frequency-card">
+        <span class="mini-label">CURRENT FREQUENCY</span>
+        <button id="frequency-value" type="button" title="Change frequency"><span id="seed-value">ACQUIRING</span><span aria-hidden="true">↗</span></button>
+        <span class="frequency-note" id="frequency-note">DAILY UTC SIGNAL</span>
+      </div>
+    </section>
+
+    <section class="console" aria-label="DRIFT expedition console">
+      <section class="receiver" id="receiver" aria-labelledby="receiver-title" tabindex="-1">
+        <div class="receiver-head">
+          <div><span class="mini-label">PORTABLE RECEIVER</span><h2 id="receiver-title">NIGHTWAVE / 06</h2></div>
+          <div class="score-block"><span class="mini-label">SCORE</span><strong id="live-score">0000</strong></div>
+        </div>
+
+        <div class="receiver-state loading-state" id="loading-state" role="status">
+          <div class="boot-sequence" aria-hidden="true"><span>ATLAS LINK</span><span>NAME INDEX</span><span>ROUTE SEED</span></div>
+          <p class="state-kicker">LISTENING TO THE ASPHALT</p>
+          <h3>Finding a route<br>that has never existed.</h3>
+          <p class="muted">Fetching collectible records from Leonida Atlas.</p>
+        </div>
+
+        <div class="receiver-state play-state" id="play-state" hidden>
+          <div class="signal-meta"><span id="signal-number">SIGNAL 01 / 05</span><span id="signal-category">UNKNOWN BAND</span></div>
+          <div class="waveform" aria-hidden="true">
+            <svg viewBox="0 0 500 74" preserveAspectRatio="none"><path class="wave-grid" d="M0 37H500M125 0V74M250 0V74M375 0V74"/><path id="wave-path" d="M0 37H500"/></svg>
+            <span id="wave-hz">000.0 MHz</span>
+          </div>
+          <div class="cipher-head"><span class="mini-label" id="cipher-title">ALTERNATE CARRIER</span><span class="cipher-dot" aria-hidden="true"></span></div>
+          <p class="cipher-text" id="cipher-text">··· ······</p>
+          <p class="cipher-instruction" id="cipher-instruction">Decoding instructions.</p>
+          <div class="tuner" id="tuner" hidden>
+            <button id="tune-down" type="button" aria-label="Tune one step down">−</button>
+            <label><span>DIAL <output id="tune-value" for="tune-range">00</output> / 25</span>
+              <input id="tune-range" type="range" min="0" max="25" value="0" aria-label="Frequency offset" aria-describedby="cipher-instruction" />
+            </label>
+            <button id="tune-up" type="button" aria-label="Tune one step up">+</button>
+            <button id="listen-button" type="button" hidden>USE TUNED TEXT AS GUESS</button>
+          </div>
+          <div class="hint-box" id="hint-box" aria-live="polite" hidden>
+            <div id="area-hint" hidden><span>AREA PING</span><strong id="area-hint-text"></strong></div>
+            <div id="fragment-hint" hidden>
+              <span>BAND SCAN / ONE OF THESE NAMES IS THE SIGNAL</span>
+              <strong id="fragment-hint-text"></strong>
+              <ul class="suggestions" id="band-names" aria-label="Band scan candidates"></ul>
+            </div>
+          </div>
+          <form id="answer-form" novalidate>
+            <label for="answer-input">DECODED PLACE NAME</label>
+            <div class="answer-row">
+              <input id="answer-input" name="answer" type="text" maxlength="160" enterkeyhint="go" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Type the place name…" aria-describedby="strength-label cipher-instruction" />
+              <button class="lock-button" type="submit">LOCK <span aria-hidden="true">↵</span></button>
+            </div>
+          </form>
+          <ul class="suggestions" id="suggestions" aria-label="Matching Atlas place names"></ul>
+          <div class="strength-row"><span id="strength-label">NO CARRIER</span><meter id="strength-meter" min="0" max="100" value="0">0%</meter><output id="strength-value">00%</output></div>
+          <div class="assist-actions">
+            <button id="area-button" type="button">AREA PING <small>−150</small></button>
+            <button id="fragment-button" type="button">SCAN BAND <small>−150</small></button>
+            <button id="skip-button" class="danger-link" type="button">ABANDON SIGNAL</button>
+          </div>
+          <p class="attempt-note" id="attempt-note">CLEAN LOCKS SCORE 1,000</p>
+        </div>
+
+        <div class="receiver-state solved-state" id="solved-state" hidden>
+          <p class="state-kicker" id="solved-kicker">SIGNAL ACQUIRED</p>
+          <div class="solved-glyph" aria-hidden="true">⌁</div>
+          <h3 id="solved-name" tabindex="-1">Place name</h3>
+          <p class="solved-category" id="solved-category"></p>
+          <dl class="place-facts">
+            <div><dt>AREA</dt><dd id="solved-area"></dd></div>
+            <div><dt>FROM PREVIOUS</dt><dd id="solved-distance"></dd></div>
+            <div><dt>POSITION CONFIDENCE</dt><dd id="solved-confidence"></dd></div>
+          </dl>
+          <p class="place-description" id="solved-description"></p>
+          <div class="source-list" id="source-list"></div>
+          <a class="atlas-record-link" id="atlas-record-link" href="/" target="_blank" rel="noopener">OPEN ATLAS RECORD ↗</a>
+          <a class="chart-jump" href="#survey-chart">SEE THIS STOP ON THE CHART ↓</a>
+          <button class="primary-button" id="next-button" type="button">INTERCEPT NEXT SIGNAL <span>→</span></button>
+        </div>
+
+        <div class="receiver-state complete-state" id="complete-state" hidden>
+          <p class="state-kicker">TRANSMISSION RECONSTRUCTED</p>
+          <div class="rank-orbit" aria-hidden="true"><span>05 / 05</span></div>
+          <h3 id="complete-rank" tabindex="-1">SIGNAL RUNNER</h3>
+          <div class="final-score"><strong id="final-score">5000</strong><span>/ 5000</span></div>
+          <div class="share-grid" id="share-grid" aria-label="Spoiler-free result">🟩🟩🟩🟩🟩</div>
+          <p class="complete-copy" id="complete-copy">Five real places. One route that belongs to this frequency.</p>
+          <div class="complete-actions">
+            <button class="primary-button" id="share-button" type="button">SHARE EXPEDITION <span>↗</span></button>
+            <button class="secondary-button" id="card-button" type="button">DOWNLOAD FIELD CARD</button>
+          </div>
+          <button class="new-frequency" id="new-frequency-button" type="button">GET LOST AGAIN / RANDOM FREQUENCY</button>
+        </div>
+
+        <div class="receiver-state error-state" id="error-state" hidden role="alert">
+          <p class="state-kicker">SIGNAL LOST</p>
+          <h3>The island went quiet.</h3>
+          <p id="error-message" class="muted">The Atlas feed could not be received.</p>
+          <button class="primary-button" id="retry-button" type="button">RETRY TRANSMISSION</button>
+        </div>
+
+        <div class="receiver-foot"><span id="run-status">NO SAVED PROGRESS</span><span id="elapsed">0s</span></div>
+      </section>
+
+      <section class="chart-panel" id="survey-chart" aria-labelledby="chart-title" tabindex="-1">
+        <div class="panel-bar">
+          <span id="chart-title"><i class="live-dot" aria-hidden="true"></i> LEONIDA / SURVEY CHART</span>
+          <span id="chart-readout">WAITING FOR SIGNALS</span>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="chart" role="img" aria-label="Survey chart of Leonida. Revealed stops will appear here."></canvas>
+          <div class="chart-scan" aria-hidden="true"></div>
+          <div class="chart-loading" id="chart-loading">ACQUIRING COASTLINE</div>
+          <div class="axis-label axis-north" aria-hidden="true">N ↑</div>
+          <div class="axis-label axis-east" aria-hidden="true">E / GAME METRES</div>
+          <button class="fit-button" id="fit-button" type="button" hidden>FOCUS: ISLAND</button>
+          <div class="chart-legend"><span><i class="legend-dot faint"></i>COLLECTIBLE</span><span><i class="legend-dot"></i>SIGNAL LOCK</span></div>
+        </div>
+        <ol class="route-strip" id="route-strip" aria-label="Expedition stops"></ol>
+      </section>
+    </section>
+
+    <footer class="lab-footer">
+      <p><strong>FIVE REAL PLACES. ZERO INVENTED LORE.</strong><br>Ciphers and scores are procedural play. Names, positions, areas and citations come from Leonida Atlas.</p>
+      <p>BUILT ON <a href="/api/docs">OPEN DATA</a> · <a href="/downloads/">DOWNLOADS</a> · <button id="credits-button" type="button">SOURCES &amp; LICENCES</button><br>No imagery. No tracking. Fan-made experiment; not affiliated with Rockstar Games or Take-Two.</p>
+    </footer>
+  </main>
+</div>
+
+<dialog id="about-dialog" class="lab-dialog" aria-labelledby="about-title">
+  <button class="dialog-close" type="button" data-close aria-label="Close field manual">×</button>
+  <p class="eyebrow">NIGHTWAVE FIELD MANUAL</p>
+  <h2 id="about-title">The map is not the territory.<br>Tonight it is the puzzle.</h2>
+  <ol class="manual-steps">
+    <li><span>01</span><div><strong>INTERCEPT</strong><p>Each frequency selects five unambiguous, real collectible places. Every stop uses a different deterministic cipher.</p></div></li>
+    <li><span>02</span><div><strong>DECODE</strong><p>Restore the place name and lock it. Matching Atlas names appear as you type. Case and punctuation do not matter; missing letters do.</p></div></li>
+    <li><span>03</span><div><strong>TRIANGULATE</strong><p>Stuck? Spend 150 points on the sourced area, if the Atlas knows it. A band scan costs 150 and shows a few real names and a plaintext fragment. A wrong lock costs 100.</p></div></li>
+    <li><span>04</span><div><strong>DRIFT</strong><p>Solved signals become a route on the coast chart. Finish to export a field card and a spoiler-free result. Your progress stays on this device.</p></div></li>
+  </ol>
+  <div class="truth-note"><strong>THE LINE BETWEEN PLAY AND FACT</strong><p>Atlas supplies names, coordinates, areas, descriptions, confidence and sources. DRIFT supplies only the ciphers, route, score and strange radio. It does not infer game facts.</p></div>
+  <button class="secondary-button full-width" type="button" data-close>BACK TO THE RECEIVER</button>
+</dialog>
+
+<dialog id="seed-dialog" class="lab-dialog small-dialog" aria-labelledby="seed-title">
+  <button class="dialog-close" type="button" data-close aria-label="Close frequency tuner">×</button>
+  <p class="eyebrow">MANUAL TUNER</p>
+  <h2 id="seed-title">Choose a frequency.<br>Share the same strange route.</h2>
+  <form id="seed-form">
+    <label for="seed-input">SEED / WORDS, NUMBERS, A DATE</label>
+    <input id="seed-input" type="text" maxlength="80" required placeholder="e.g. flamingo-weather" />
+    <p class="input-note">Letters, numbers, hyphens and underscores survive. Same seed + same Atlas data = same five signals.</p>
+    <button class="primary-button full-width" type="submit">TUNE THIS FREQUENCY</button>
+  </form>
+  <div class="seed-presets">
+    <button id="today-button" type="button">TODAY'S DAILY SIGNAL</button>
+    <button id="random-button" type="button">ROLL A RANDOM SIGNAL</button>
+  </div>
+</dialog>
+
+<dialog id="credits-dialog" class="lab-dialog small-dialog" aria-labelledby="credits-title">
+  <button class="dialog-close" type="button" data-close aria-label="Close sources">×</button>
+  <p class="eyebrow">PROVENANCE / NOT STATIC</p>
+  <h2 id="credits-title">Every locked place<br>keeps its receipts.</h2>
+  <p>Open a revealed signal to inspect its canonical Atlas record and original sources. The vector coastline is traced from <a href="https://map.gtadb.org">GTA VI Landmarks Data (rolux / gtadb.org, CC BY 4.0)</a>. No game imagery is redistributed.</p>
+  <div id="credits-list" class="credits-list"><p>Sources appear when this expedition arrives.</p></div>
+  <a class="secondary-button full-width license-link" href="https://github.com/phall1/leonida-atlas/blob/main/DATA-LICENSE.md" target="_blank" rel="noopener">READ THE DATA LICENCE ↗</a>
+</dialog>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+<noscript><div class="noscript">DRIFT needs JavaScript to tune its deterministic radio. The <a href="/">Leonida Atlas map</a> and <a href="/api/docs">open API</a> still work.</div></noscript>
+<script type="module" src="/src/lab/drift/main.ts"></script>
+</BODY>
+</html>
