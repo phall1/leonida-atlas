@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0b0a18" />
+    <title>Leonida Atlas · World: a 3D reconstruction of Leonida from open data</title>
+    <meta name="description" content="Fly over Leonida in 3D: terrain, coast, city and roads rebuilt procedurally from the Leonida Atlas open data. An artistic reconstruction, not game footage." />
+    <link rel="canonical" href="https://gta.phall.io/3d/" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b0a18'/%3E%3Cpath d='M16 5l11 11-11 11L5 16z' fill='%23ff4fa3'/%3E%3C/svg%3E" />
+    <link rel="preload" href="/3d/world.json" as="fetch" crossorigin="anonymous" />
+    <style>
+      html, body { margin: 0; height: 100%; background: #0b0a18; }
+      .boot { position: fixed; inset: 0; display: grid; place-items: center; z-index: 10; font: 12px/1.4 ui-sans-serif, system-ui, sans-serif; letter-spacing: .3em; text-transform: uppercase; color: rgba(255,255,255,.85); background: radial-gradient(120% 80% at 50% 110%, #ff8a5c 0%, #b8467a 28%, #3a2560 55%, #0b0a18 100%); pointer-events: none; }
+    </style>
+  </head>
+  <body>
+    <div class="boot">Building Leonida…</div>
+    <div id="world"></div>
+    <noscript><p style="color:#fff;padding:2rem;font-family:sans-serif">The 3D world needs JavaScript and WebGL. The <a style="color:#4fd8ff" href="/">2D map</a> works everywhere.</p></noscript>
+    <script type="module" src="/src/world/main.ts"></script>
+  </body>
+</html>

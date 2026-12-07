@@ -14,6 +14,8 @@ const firstPaint = (): Plugin => ({
   transformIndexHtml: {
     order: "post",
     handler(html, ctx) {
+      // The 3D world (/3d/) has its own first paint and must not preload the map app.
+      if (ctx.path.startsWith("/3d/")) return html
       const svg = readFileSync(new URL("./src/web/shell.svg", import.meta.url), "utf8")
       let out = html
         .replace(
@@ -59,7 +61,7 @@ export default defineConfig({
     client: {
       build: {
         rolldownOptions: {
-          input: { main: "index.html", constellation: "lab/flamingo-sky/index.html" }
+          input: { main: "index.html", constellation: "lab/flamingo-sky/index.html", world3d: "3d/index.html" }
         }
       }
     }
