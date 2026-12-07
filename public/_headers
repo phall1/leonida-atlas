@@ -16,5 +16,9 @@
   Cache-Control: public, max-age=3600
   Content-Type: application/manifest+json
 
+# Fonts are versioned by name (atlas-text-1.woff2): a change gets a new name.
+/fonts/*
+  Cache-Control: public, max-age=31536000, immutable
+
 /icons/*
   Cache-Control: public, max-age=86400

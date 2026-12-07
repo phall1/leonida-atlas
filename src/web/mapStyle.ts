@@ -30,7 +30,7 @@ export const MAP_STYLE: Style = {
   land: C.land,
   cover: { urban: C.urban, vegetation: C.green, sand: C.sand, wetland: C.wetland },
   lines: {
-    coast: { color: "#3b6b7d", alpha: 0.55, width: widths([9, 0.8], [14, 1.6], [18, 2.4]), minZoom: 0 },
+    coast: { color: "#3f6f6a", alpha: 0.55, width: widths([9, 0.8], [14, 1.6], [18, 2.4]), minZoom: 0 },
     path: { color: over(C.path, 0.9), alpha: 1, width: widths([14, 1], [18, 2]), minZoom: 14.5, dash: 6 },
     track: { color: over("#4a4936", 0.9), alpha: 1, width: widths([13, 0.7], [16, 1.6], [19, 4]), minZoom: 13 },
     minor: {

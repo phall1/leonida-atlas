@@ -6,7 +6,7 @@ import { markSvg, splashLinks } from "./src/web/brand.ts"
 import { buildIndexData } from "./src/web/Find.ts"
 import { INTENT_BUNDLE_DIR } from "./src/web/IntentData.ts"
 import { serviceWorkerSource } from "./src/web/serviceWorker.ts"
-import { deepLinkScript, DESKTOP_MIN_WIDTH, type HeroSet, INTENTS, landingHtml, shellCss, shellHtml } from "./src/web/shell.ts"
+import { deepLinkScript, DESKTOP_MIN_WIDTH, type HeroSet, INTENTS, intentFigure, landingHtml, shellCss, shellHtml } from "./src/web/shell.ts"
 import world from "./src/web/world.json" with { type: "json" }
 import placeholders from "./src/web/hero/placeholders.json" with { type: "json" }
 
@@ -69,6 +69,11 @@ const firstPaint = (): Plugin => ({
         const url = built(`intent-${t.id}.json`)
         return url ? [[t.id, url]] : []
       }))
+      const figures = Object.fromEntries(INTENTS.flatMap((t) => {
+        const path = new URL(`./public${INTENT_BUNDLE_DIR}/${t.id}.json`, import.meta.url)
+        const n = intentFigure(t.id, existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : null)
+        return n === undefined ? [] : [[t.id, n]]
+      }))
       const searchIndex = built("search.json")
       const font = read("./src/web/hero/wm.woff2").toString("base64")
       const wide = `(min-width: ${DESKTOP_MIN_WIDTH}px)`
@@ -89,7 +94,7 @@ const firstPaint = (): Plugin => ({
             splashLinks() +
             `</head>`
         )
-        .replace(/<body([^>]*)>/, `<body$1>${landingHtml({ hero, intents, ...(searchIndex ? { searchIndex } : {}) })}${shellHtml()}`)
+        .replace(/<body([^>]*)>/, `<body$1>${landingHtml({ hero, intents, figures, ...(searchIndex ? { searchIndex } : {}) })}${shellHtml()}`)
       // A favicon without a request, unless the page brings its own.
       if (!/rel="icon"/.test(out)) {
         out = out.replace("</head>", `<link rel="icon" href="data:image/svg+xml,${encodeURIComponent(markSvg(64, { radius: 14, inset: 0.16, glow: false }))}" /></head>`)

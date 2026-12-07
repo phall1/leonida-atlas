@@ -90,9 +90,9 @@ void main() {
   vec2 q = gl_FragCoord.xy / u_vs - vec2(0.5, 0.45);
   float vignette = 1.0 - dot(q, q) * 0.9;
   vec3 deep = u_color * (0.78 + 0.3 * vignette);
-  vec3 shallow = mix(u_color, vec3(0.09, 0.24, 0.29), 0.6);
+  vec3 shallow = mix(u_color, vec3(0.08, 0.22, 0.22), 0.6);
   vec3 c = mix(deep, shallow, smoothstep(0.0, 0.55, near.g) * 0.75);
-  c += vec3(0.10, 0.24, 0.27) * smoothstep(0.04, 0.5, near.r) * 0.42;
+  c += vec3(0.10, 0.22, 0.20) * smoothstep(0.04, 0.5, near.r) * 0.42;
   float fog = smoothstep(u_fog.x, u_fog.y, v_w);
   o = vec4(mix(c, u_fogColor, fog), 1.0);
 }`

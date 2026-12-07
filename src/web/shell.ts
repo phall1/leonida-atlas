@@ -1,7 +1,7 @@
 /**
  * The first paint, written into index.html at build time (vite.config.ts):
  * the landing (a golden-hour render of Vice City from our own 3D world, the
- * wordmark, one search field and four things to do) and, for deep links, a
+ * wordmark, one search field and four answers) and, for deep links, a
  * quiet placeholder of the map's panel. Everything here works before any
  * script: tiles are links (`/?intent=cars`) and the search is a GET form
  * (`/?q=…`), so a tap during start-up still lands where it meant to. Once
@@ -23,17 +23,17 @@ export const FIT_PADDING = {
   phone: { top: 64, right: 6, bottom: 150, left: 6 }
 } as const
 
-/** The map at dusk: harbour-blue water, warm land, amber highways. */
+/** The map at night (DESIGN.md): mangrove-black water, warm dark land, sodium-lit highways. */
 export const MAP_COLORS = {
-  water: "#0b1727",
-  land: "#1b232e",
-  urban: "#232c3a",
-  green: "#18291f",
-  sand: "#3a3529",
-  wetland: "#152c2c",
-  road: "#b88d63",
-  minor: "#3f4a58",
-  path: "#36414f"
+  water: "#0a1416",
+  land: "#1a211d",
+  urban: "#212a26",
+  green: "#162619",
+  sand: "#3a3527",
+  wetland: "#13282a",
+  road: "#c79a5b",
+  minor: "#3e4a45",
+  path: "#34403b"
 } as const
 
 /** The 3D world (/3d/) at the hero's exact view and hour, so "Fly over" continues the picture. */
@@ -75,7 +75,7 @@ export const INTENTS: ReadonlyArray<{ readonly id: IntentId; readonly title: str
   { id: "cars", title: "Fastest cars", sub: "Ranked by speed", color: "#ffb05c" },
   { id: "scores", title: "Biggest scores", sub: "Banks, vaults, safes", color: "#ff6a6a" },
   { id: "flamingos", title: "Cocaine flamingos", sub: `${FLAMINGOS.total} to find`, color: "#ff7cc3" },
-  { id: "plan", title: "What can I do?", sub: "Plan by chapter", color: "#5ad7ff" }
+  { id: "plan", title: "What can I do?", sub: "Plan by chapter", color: "#7fd1b9" }
 ]
 
 /** Other searches offered as chips under the map's search field. */
@@ -102,6 +102,8 @@ export type HeroSet = { readonly avif: string; readonly webp: string; readonly s
 export type LandingAssets = {
   readonly hero: { readonly tall: HeroSet; readonly wide: HeroSet }
   readonly intents?: Partial<Record<IntentId, string>>
+  /** The number each intent leads with (its answer's size), read from the precomputed answers. */
+  readonly figures?: Partial<Record<IntentId, number>>
   /** The instant-search index (Find.ts), loaded after the first paint. */
   readonly searchIndex?: string
 }
@@ -117,26 +119,44 @@ export const heroHtml = ({ tall, wide }: LandingAssets["hero"]) =>
   `<img src="${tall.src}" srcset="${tall.webp}" sizes="100vw" width="${tall.width}" height="${tall.height}" alt="" fetchpriority="high" decoding="async" />` +
   `</picture>`
 
-/** The landing. */
+/**
+ * The number an intent's precomputed answer leads with: how many cars are
+ * ranked, how many scores, how many flamingos, how many chapters planned.
+ * Unknown shapes give nothing, and the row shows no number.
+ */
+export const intentFigure = (id: IntentId, answer: unknown): number | undefined => {
+  const a = answer as { page?: { total?: unknown }; chapters?: unknown } | null
+  const n = id === "cars" || id === "scores" ? a?.page?.total
+    : id === "flamingos" ? FLAMINGOS.total
+    : Array.isArray(a?.chapters) ? a.chapters.length : undefined
+  return typeof n === "number" && Number.isFinite(n) && n > 0 ? n : undefined
+}
+
+/**
+ * The landing: the render, the name, a search field, then the four answers as
+ * a ranked list (each led by its number, set large), one primary action, and
+ * text links. No cards: rows and rules (DESIGN.md).
+ */
 export const landingHtml = (assets: LandingAssets) =>
   `<section id="landing" class="landing" data-state="open" aria-label="Leonida Atlas"${assets.searchIndex ? ` data-index="${assets.searchIndex}"` : ""}>` +
   heroHtml(assets.hero) +
   `<div class="ld">` +
   `<header class="ld-top"><p class="wm">Leonida Atlas</p><p class="ld-sub">Every known place in GTA VI</p></header>` +
   `<div class="ld-main">` +
-  `<a class="fly" href="${FLY_HREF}">${icon("fly", 14)}<span>Fly over Vice City</span></a>` +
   `<form class="ld-search" action="/" method="get" role="search">` +
   `<input name="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="Search places, cars, scores" aria-label="Search Leonida" />` +
   `</form>` +
-  `<nav class="tiles" aria-label="Start here">` +
+  `<nav class="answers" aria-label="Start here">` +
   INTENTS.map((t) => {
     const src = assets.intents?.[t.id]
-    return `<a class="tile" href="/?intent=${t.id}" data-intent="${t.id}"${src ? ` data-src="${src}"` : ""} style="--c:${t.color}">` +
-      `<i>${icon(t.id)}</i><b>${escape(t.title)}</b><span data-sub="${t.id}">${escape(t.sub)}</span></a>`
+    const n = assets.figures?.[t.id]
+    return `<a class="answer" href="/?intent=${t.id}" data-intent="${t.id}"${src ? ` data-src="${src}"` : ""} style="--c:${t.color}">` +
+      `<span class="answer-n">${n === undefined ? "" : n.toLocaleString("en-US")}</span>` +
+      `<span class="answer-t"><b>${escape(t.title)}</b><span data-sub="${t.id}">${escape(t.sub)}</span></span></a>`
   }).join("") +
   `</nav>` +
-  `<a class="explore" href="/?map" data-intent="map">${icon("map", 20)}<span>Explore the map</span></a>` +
-  `<p class="ld-foot"><a href="/about">About</a><a href="/api/docs">API</a><a href="/llms.txt">For AI agents</a></p>` +
+  `<a class="go" href="/?map" data-intent="map">Open the map</a>` +
+  `<p class="ld-foot"><a href="${FLY_HREF}">Fly over Vice City</a><a href="/about">About</a><a href="/api/docs">API</a><a href="/llms.txt">For AI agents</a></p>` +
   `</div></div></section>`
 
 /** Before the body paints: a deep link (`?place=`, `?q=`…) goes straight to the map, so the landing never flashes. */
@@ -150,12 +170,12 @@ export const shellHtml = () =>
 /** First-paint CSS for the deep-link placeholder; the landing's own CSS is in style.css (inlined with it). */
 export const shellCss = () =>
   [
-    `#shell{position:fixed;inset:0;z-index:1;pointer-events:none;background:radial-gradient(120% 70% at 50% 35%,#13203a 0,${MAP_COLORS.water} 70%)}`,
+    `#shell{position:fixed;inset:0;z-index:1;pointer-events:none;background:${MAP_COLORS.water}}`,
     `html:not(.deep) #shell{display:none}html.deep #landing{display:none}`,
     // Under the open landing nothing shows, so nothing there is painted: on a slow GPU that is most of the first frame.
     `html:not(.deep) #landing[data-state=open]~#about,html:not(.deep) #landing[data-state=open]~#app{visibility:hidden}`,
-    `.sp{position:absolute;left:0;right:0;bottom:0;height:calc(136px + env(safe-area-inset-bottom));box-sizing:border-box;padding:28px 12px 0;background:#121a2c;box-shadow:inset 0 1px 0 rgba(255,255,255,.09);border-radius:24px 24px 0 0}`,
-    `.sp-r{display:flex;gap:8px}.sp-b{flex:none;width:48px;height:48px;border-radius:15px;background:rgba(255,255,255,.05)}`,
-    `.sp-i{flex:1;height:48px;border-radius:15px;background:rgba(255,255,255,.06)}`,
-    `@media (min-width:${DESKTOP_MIN_WIDTH}px){.sp{left:12px;top:12px;bottom:12px;width:400px;height:auto;padding:12px;border-radius:22px}}`
+    `.sp{position:absolute;left:0;right:0;bottom:0;height:calc(136px + env(safe-area-inset-bottom));box-sizing:border-box;padding:28px 12px 0;background:#121b18;box-shadow:inset 0 1px 0 rgba(241,234,220,.1);border-radius:20px 20px 0 0}`,
+    `.sp-r{display:flex;gap:8px}.sp-b{flex:none;width:48px;height:48px;border-radius:6px;background:#1b2622}`,
+    `.sp-i{flex:1;height:48px;border-radius:6px;background:#1b2622}`,
+    `@media (min-width:${DESKTOP_MIN_WIDTH}px){.sp{left:12px;top:12px;bottom:12px;width:400px;height:auto;padding:12px;border-radius:12px}}`
   ].join("")

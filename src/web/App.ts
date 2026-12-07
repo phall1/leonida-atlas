@@ -995,7 +995,7 @@ export const App = Html.component({
           blip(p.category, detail.hit.layer, color, "big"),
           h.div.class("min-w-0 flex-1").children(
             h.p.class("text-[13px] font-semibold").attr("style", `color:${color}`).children(detail.category.name),
-            h.h2.class("text-[22px] font-semibold leading-tight tracking-[-0.01em] text-white").children(p.name),
+            h.h2.class("title text-white").children(p.name),
             h.p.class("mt-0.5 truncate text-[13px] text-slate-400").children(
               [p.area[0], model.me ? `${fmtDistance(distance(p.position, model.me))} away` : null].filter(Boolean).join(", ")
             )
@@ -1059,7 +1059,7 @@ export const App = Html.component({
         h.header.class("card-head").children(
           h.div.class("min-w-0 flex-1").children(
             h.p.class("card-kind").children(kind ?? TYPE_NAME[e.type] ?? e.type),
-            h.h2.class("text-[24px] font-semibold leading-tight tracking-[-0.015em] text-white").children(e.name),
+            h.h2.class("title text-white").children(e.name),
             e.area && e.area.length > 0 && h.p.class("mt-0.5 truncate text-[13px] text-slate-400").children(e.area[0])
           ),
           h.button.class("close").attr("aria-label", `Close ${e.name}`).on("click", AppMessage.ClosedEntity())
@@ -1148,7 +1148,7 @@ export const App = Html.component({
         h.header.class("card-head").children(
           h.span.class("relative grid place-items-center").children(ring(found, total, color, 56), blip(category.id, category.layer, color, "absolute big")),
           h.div.class("min-w-0 flex-1").children(
-            h.h2.class("text-[22px] font-semibold leading-tight tracking-[-0.01em] text-white").children(category.name),
+            h.h2.class("title text-white").children(category.name),
             h.p.class("text-[15px] tabular-nums").attr("style", `color:${color}`).children(`${found} of ${total}`)
           ),
           h.button.class("close").attr("aria-label", "Stop hunting").on("click", AppMessage.EndedHunt())
@@ -1196,7 +1196,7 @@ export const App = Html.component({
       h.header.class("intent-head").attr("style", `--accent:${intentColor(intent)}`).children(
         h.span.class("intent-icon").attr("aria-hidden", "true").children(h.i.class("ico").attr("style", iconMask(intent))),
         h.div.class("min-w-0 flex-1").children(
-          h.h2.class("text-[22px] font-semibold leading-tight tracking-[-0.015em] text-white").children(INTENT_TITLE[intent]),
+          h.h2.class("title text-white").children(INTENT_TITLE[intent]),
           aside && h.p.class("mt-0.5 text-[13px] text-slate-400").children(aside)
         ),
         ShareButton(`Share ${INTENT_TITLE[intent]}`, INTENT_TITLE[intent], `${origin}/?intent=${intent}${intent === "plan" ? `&chapter=${model.chapter}` : ""}`)

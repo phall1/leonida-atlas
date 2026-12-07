@@ -1,29 +1,24 @@
 /**
- * The Atlas mark as SVG: a diamond (the map's waypoint) lit from the sunset,
- * Vice pink into amber, on harbour ink. One source for the favicon, the app
+ * The Atlas mark as SVG: a diamond (the map's waypoint) in sodium amber on
+ * night (DESIGN.md), solid, no glow. One source for the favicon, the app
  * icons and the iOS launch screens (`bun src/web/brand-icons.ts` renders the
  * PNGs into public/icons).
  */
-export const INK = "#0b1220"
-export const PINK = "#ff5a9e"
-export const SUN = "#ffb05c"
+export const INK = "#0b1311"
+export const SODIUM = "#ffae1a"
 
 /**
  * The mark on a square of `size` units. `inset` is the share of the square
  * kept clear around the diamond: maskable icons need the art inside the
  * centre 80% circle, so they use a larger inset.
  */
-export const markSvg = (size: number, options: { readonly inset?: number; readonly radius?: number; readonly glow?: boolean } = {}) => {
+export const markSvg = (size: number, options: { readonly inset?: number; readonly radius?: number; /** Ignored: the mark has no glow. */ readonly glow?: boolean } = {}) => {
   const inset = options.inset ?? 0.2
   const c = size / 2
   const r = c * (1 - inset * 2)
-  const glow = options.glow ?? true
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}">` +
-    `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${PINK}"/><stop offset="1" stop-color="${SUN}"/></linearGradient>` +
-    `<radialGradient id="h" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="${PINK}" stop-opacity=".45"/><stop offset="1" stop-color="${PINK}" stop-opacity="0"/></radialGradient></defs>` +
     `<rect width="${size}" height="${size}" rx="${options.radius ?? 0}" fill="${INK}"/>` +
-    (glow ? `<circle cx="${c}" cy="${c}" r="${r * 1.6}" fill="url(#h)"/>` : "") +
-    `<path d="M${c} ${c - r}L${c + r} ${c}L${c} ${c + r}L${c - r} ${c}Z" fill="url(#g)"/>` +
+    `<path d="M${c} ${c - r}L${c + r} ${c}L${c} ${c + r}L${c - r} ${c}Z" fill="${SODIUM}"/>` +
     `<path d="M${c} ${c - r * 0.42}L${c + r * 0.42} ${c}L${c} ${c + r * 0.42}L${c - r * 0.42} ${c}Z" fill="${INK}" fill-opacity=".9"/>` +
     `</svg>`
 }
