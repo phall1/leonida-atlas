@@ -11,7 +11,7 @@ struct LeonidaAtlasApp: App {
             RootView()
                 .environment(model)
                 .preferredColorScheme(.dark)
-                .tint(Theme.sodium)
+                .tint(Theme.bleach)
                 .foregroundStyle(Theme.bleach, Theme.salt)
                 .task {
                     // `-AtlasOpenURL leonida-atlas://…` at launch (UI checks, `simctl launch`): open a link without the system prompt.
@@ -33,11 +33,11 @@ extension AppModel {
         if let q = value("q") { submit(q); return }
         if let q = value("find") {
             // Typed, not submitted: the instant results.
-            enterMap(detent: .large)
+            showSheet(.large)
             query = q
             return
         }
-        if value("map") != nil { enterMap(detent: SheetHeight.peek); return }
+        if value("map") != nil { showSheet(SheetHeight.peek); return }
         // A custom-scheme link carries the first path part as its host.
         let host = url.scheme == "leonida-atlas" ? [url.host()].compactMap { $0 } : []
         let parts = host + url.pathComponents.filter { $0 != "/" }

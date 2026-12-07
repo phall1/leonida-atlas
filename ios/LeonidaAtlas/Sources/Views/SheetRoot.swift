@@ -12,7 +12,7 @@ extension View {
     }
 }
 
-/// The sheet over the map: search and the four intents at its root, answers and cards pushed on top.
+/// The sheet over the map: search at its root, answers and cards pushed on top.
 struct SheetRoot: View {
     @Environment(AppModel.self) private var model
     @Namespace private var cards
@@ -46,16 +46,10 @@ struct SheetRoot: View {
     }
 }
 
-/// Searches people type often (the web's chips).
-private let chips: [(label: String, query: String, symbol: String)] = [
-    ("Gun stores", "gun store", "scope"), ("Treasure", "treasure", "shippingbox"), ("Legendary animals", "legendary", "pawprint"),
-    ("UFOs", "ufo", "sparkles"), ("Stunt jumps", "stunt jumps", "figure.skiing.crosscountry"), ("Mod shops", "mod shop", "wrench.adjustable"),
-    ("Luxury watches", "watches", "watch.analog"), ("Safehouses", "safehouse", "house"),
-]
-
+/// The sheet's root: one search field. Raised or focused, recent searches, then the four
+/// answers as plain suggestions; typing, the instant results.
 struct SheetHome: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.cards) private var cards
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -68,8 +62,8 @@ struct SheetHome: View {
             List {
                 if let found = model.local(model.query) {
                     LocalResults(found: found)
-                } else {
-                    startHere
+                } else if focused || model.detent != SheetHeight.peek {
+                    Suggestions()
                 }
             }
             .listStyle(.plain)
@@ -86,49 +80,77 @@ struct SheetHome: View {
         }
         .onChange(of: model.searchFocused, initial: true) { _, now in if focused != now { focused = now } }
     }
+}
 
-    @ViewBuilder private var startHere: some View {
-        Section {
-            ForEach(Intent.allCases) { intent in
-                IntentRow(intent: intent, figure: intent.figure, subtitle: intent.subtitle(found: model.huntProgress.found)) { model.open(intent: intent) }
-                    .cardSource(.intent(intent), in: cards)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-            }
-        }
-        .listRowBackground(Theme.asphalt)
+/// Recent searches, then the four answers, then the atlas's own links.
+struct Suggestions: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.cards) private var cards
 
+    var body: some View {
         if !model.recents.isEmpty {
-            Section("Recent") {
+            Section {
                 ForEach(model.recents, id: \.self) { q in
-                    Button { model.query = q; model.submit(q) } label: {
-                        Label(q, systemImage: "clock.arrow.circlepath").foregroundStyle(.primary)
-                    }
-                    .swipeActions { Button("Forget", systemImage: "trash", role: .destructive) { model.forgetRecent(q) } }
+                    SuggestionRow(label: q) { model.query = q; model.submit(q) }
+                        .swipeActions { Button("Forget", systemImage: "trash", role: .destructive) { model.forgetRecent(q) } }
                 }
+            } header: {
+                SectionLabel("Recent")
             }
             .listRowBackground(Theme.asphalt)
         }
 
-        Section("Popular") {
-            ForEach(chips, id: \.query) { chip in
-                Button { model.query = chip.query; model.submit(chip.query) } label: {
-                    Label(chip.label, systemImage: chip.symbol).foregroundStyle(.primary)
-                }
+        Section {
+            ForEach(Intent.allCases) { intent in
+                SuggestionRow(label: intent.suggestion(found: model.huntProgress.found)) { model.open(intent: intent) }
+                    .cardSource(.intent(intent), in: cards)
             }
+        } header: {
+            SectionLabel("Suggestions")
         }
         .listRowBackground(Theme.asphalt)
 
         Section {
-            Link(destination: URL(string: "https://gta.phall.io/about")!) {
-                Label("About the atlas and its sources", systemImage: "info.circle")
-            }
-            Link(destination: URL(string: "https://gta.phall.io/api/docs")!) {
-                Label("Open data API and MCP server", systemImage: "curlybraces")
-            }
+            Link("About the atlas and its sources", destination: URL(string: "https://gta.phall.io/about")!)
+            Link("Open data API", destination: URL(string: "https://gta.phall.io/api/docs")!)
         } footer: {
             Text("A fan project. Not affiliated with Rockstar Games or Take-Two Interactive. Facts carry their source; unknown means no source says.")
         }
+        .archivo(.text(weight: 400), 14, relativeTo: .footnote)
+        .foregroundStyle(Theme.salt)
         .listRowBackground(Theme.asphalt)
+    }
+}
+
+/// A plain text row: Text 16 in bleach, on a hairline rule.
+struct SuggestionRow: View {
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(label)
+                .archivo(.text(weight: 400), 16, relativeTo: .body)
+                .foregroundStyle(Theme.bleach)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+    }
+}
+
+/// A list section's name, small and quiet.
+struct SectionLabel: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .archivo(.text(weight: 600), 13, relativeTo: .footnote)
+            .foregroundStyle(Theme.salt)
     }
 }
 
@@ -140,7 +162,7 @@ struct SearchField: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary).font(.body.weight(.semibold))
-            TextField("Search places, cars, scores", text: $text)
+            TextField("Search Leonida", text: $text)
                 .focused(focused)
                 .submitLabel(.search)
                 .autocorrectionDisabled()
@@ -170,19 +192,8 @@ struct LocalResults: View {
     var body: some View {
         if let intent = found.intent {
             Section {
-                Button { model.open(intent: intent) } label: {
-                    HStack {
-                        Image(systemName: intent.symbol).foregroundStyle(intent.color).frame(width: 28)
-                        VStack(alignment: .leading) {
-                            Text(intent.title).font(.headline)
-                            Text(intent.subtitle).font(.footnote).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right").foregroundStyle(.tertiary)
-                    }
-                }
-                .foregroundStyle(.primary)
-                .cardSource(.intent(intent), in: cards)
+                SuggestionRow(label: intent.suggestion(found: model.huntProgress.found)) { model.open(intent: intent) }
+                    .cardSource(.intent(intent), in: cards)
             }
             .listRowBackground(Theme.asphalt)
         }

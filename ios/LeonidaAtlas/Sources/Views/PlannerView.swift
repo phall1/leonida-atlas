@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// "What can I do?": what each story chapter opens up, ranked, from the planner.
+/// Plan by chapter: what each story chapter opens up, ranked, from the planner.
 struct PlannerView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.cards) private var cards
@@ -39,7 +39,7 @@ struct PlannerView: View {
             }
         }
         .sheetList()
-        .navigationTitle("What can I do?")
+        .navigationTitle(Intent.plan.title)
         .navigationBarTitleDisplayMode(.large)
         .task(id: chapter) { await model.loadPlan(chapter) }
     }

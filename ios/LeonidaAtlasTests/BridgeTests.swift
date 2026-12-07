@@ -82,10 +82,10 @@ struct BridgeTests {
         let state = model.mapState
         #expect(state.markers.isEmpty)
         #expect(state.layers == nil)
-        // The landing shows nothing on the map until the player picks something.
+        // The map shows nothing extra until the player picks something.
         model.open(intent: .flamingos)
         await model.loadHunt()
-        #expect(model.stage == .map)
+        #expect(model.path == [.intent(.flamingos)])
         #expect(model.mapState.markers.count == Hunt.flamingoTotal - model.found.count)
         #expect(model.mapState.dim)
     }

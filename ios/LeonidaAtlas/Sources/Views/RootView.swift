@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// The map, always there, with the landing over it until the player picks
-/// something, then the sheet and a few plates over the map.
+/// The map, full bleed, from launch; the sheet and a few plates over it.
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @State private var safeTop: CGFloat = 59
@@ -12,20 +11,10 @@ struct RootView: View {
             MapView(controller: model.map)
                 .ignoresSafeArea()
                 .accessibilityLabel("Map of Leonida")
-
-            if model.stage == .map {
-                MapChrome()
-                    .transition(.opacity)
-            }
-
-            if model.stage == .landing {
-                LandingView()
-                    .transition(.asymmetric(insertion: .opacity, removal: .opacity.combined(with: .scale(scale: 1.08))))
-                    .zIndex(1)
-            }
+            MapChrome()
         }
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { safeTop = $0 }
-        .sheet(isPresented: Binding(get: { model.stage == .map }, set: { if !$0 { model.goHome() } })) {
+        .sheet(isPresented: .constant(true)) {
             SheetRoot()
                 .presentationDetents(SheetHeight.all, selection: $model.detent)
                 .presentationBackgroundInteraction(.enabled(upThrough: .medium))
@@ -50,7 +39,7 @@ struct RootView: View {
     }
 }
 
-/// Plates over the map (DESIGN.md HUD buttons): home, layers, tilt; a peek at a held place; a toast.
+/// Plates over the map (DESIGN.md HUD buttons): layers, tilt, show all; a peek at a held place; a toast.
 struct MapChrome: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -58,12 +47,6 @@ struct MapChrome: View {
     var body: some View {
         VStack(spacing: 10) {
             HStack(alignment: .top) {
-                Button { model.goHome() } label: {
-                    AtlasMark(size: 18)
-                }
-                .buttonStyle(PlateButtonStyle())
-                .accessibilityLabel("Home")
-
                 Spacer()
 
                 VStack(spacing: 8) {

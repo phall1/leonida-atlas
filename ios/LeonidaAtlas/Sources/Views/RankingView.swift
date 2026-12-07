@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Fastest cars or biggest scores, ranked, each row opening its card.
+/// Fastest cars or robbery targets, ranked, each row opening its card.
 struct RankingView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.cards) private var cards

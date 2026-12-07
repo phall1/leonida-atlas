@@ -39,11 +39,8 @@ struct MapState: Equatable, Sendable {
 @Observable
 @MainActor
 final class AppModel {
-    enum Stage { case landing, map }
-
-    // Navigation
-    var stage: Stage = .landing
-    var detent: PresentationDetent = .medium
+    // Navigation: the app opens on the map with the sheet at its search bar.
+    var detent: PresentationDetent = SheetHeight.peek
     var path: [Screen] = []
     var query = ""
     var searchFocused = false
@@ -143,23 +140,13 @@ final class AppModel {
 
     var screen: Screen? { path.last }
 
-    func enterMap(_ screen: Screen? = nil, detent: PresentationDetent = .medium) {
-        withAnimation(.smooth(duration: 0.45)) { stage = .map }
-        path = screen.map { [$0] } ?? []
+    /// Back to the sheet's root at `detent`, with nothing pushed.
+    func showSheet(_ detent: PresentationDetent) {
+        path = []
         self.detent = detent
     }
 
-    func goHome() {
-        path = []
-        query = ""
-        route = nil
-        peek = nil
-        withAnimation(.smooth(duration: 0.45)) { stage = .landing }
-        map.send(.reset)
-    }
-
     func open(_ screen: Screen) {
-        if stage == .landing { enterMap(screen); return }
         if path.last == screen { return }
         path.append(screen)
         if detent == SheetHeight.peek { detent = .medium }
@@ -376,7 +363,6 @@ final class AppModel {
         state.me = me.map(MapPoint.init)
         state.layers = hiddenLayers.isEmpty ? nil : catalog?.layers.map(\.id).filter { !hiddenLayers.contains($0) }
         if let route { state.route = route.route.path }
-        guard stage == .map else { return state }
         switch screen {
         case let .intent(intent) where intent == .cars || intent == .scores:
             let previews = rankings[intent]?.value?.previews ?? []

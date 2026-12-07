@@ -54,7 +54,7 @@ struct ChapterBadge: View {
 /// A 0–10 rating as a bar.
 struct RatingBar: View {
     let value: Double
-    var color: Color = Theme.sodium
+    var color: Color = Theme.bleach
 
     var body: some View {
         GeometryReader { geo in

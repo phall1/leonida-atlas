@@ -103,7 +103,7 @@ enum Words {
         "loot": ["treasure", "safe", "vault"],
     ]
 
-    /// Words that, alone or with a "fast"/"best", ask for one of the landing's intents.
+    /// Words that, alone or with a "fast"/"best", ask for one of the four intents.
     static let intentSlang: [(Intent, Set<String>)] = [
         (.cars, ["car", "whip", "ride", "supercar", "hypercar", "fastest", "fast", "quickest"]),
         (.scores, ["score", "heist", "lick", "robbery", "biggest", "money", "payout"]),

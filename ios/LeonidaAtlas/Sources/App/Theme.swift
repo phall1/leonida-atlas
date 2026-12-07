@@ -21,8 +21,6 @@ enum Theme {
     static let sodium = Color(hex: "#ffae1a")
     /// Text on sodium.
     static let inkOnSodium = Color(hex: "#1a1204")
-    /// The wordmark over the sunset sky (the web's landing).
-    static let dusk = Color(hex: "#22132f")
     /// The map's water, behind the map before it paints.
     static let water = Color(hex: "#0a1416")
 
@@ -46,8 +44,7 @@ enum Motion {
 }
 
 /// Archivo (SIL OFL), one family in two widths: condensed ExtraBold for display
-/// (headlines, numerals, button labels), regular width for text; the wordmark
-/// is Expanded Black.
+/// (headlines, numerals, button labels), regular width for text.
 enum Typeface {
     private static let wght = 0x7767_6874 // 'wght'
     private static let wdth = 0x7764_7468 // 'wdth'
@@ -85,14 +82,11 @@ enum Face {
     case display
     /// Archivo at regular width.
     case text(weight: CGFloat)
-    /// Archivo Expanded Black.
-    case wordmark
 
     var axes: (weight: CGFloat, width: CGFloat) {
         switch self {
         case .display: (800, 62)
         case let .text(weight): (weight, 100)
-        case .wordmark: (900, 125)
         }
     }
 }
@@ -118,32 +112,6 @@ extension View {
     /// Archivo in `face` at `points`, scaling with Dynamic Type like `style`.
     func archivo(_ face: Face, _ points: CGFloat, relativeTo style: UIFont.TextStyle = .body) -> some View {
         modifier(ArchivoFont(face: face, points: points, style: style))
-    }
-}
-
-/// The Atlas mark: a solid sodium diamond with a night core (`src/web/brand.ts`).
-struct AtlasMark: View {
-    var size: CGFloat = 28
-
-    var body: some View {
-        ZStack {
-            Diamond().fill(Theme.sodium)
-            Diamond().fill(Theme.night.opacity(0.9)).scaleEffect(0.42)
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
-    }
-}
-
-struct Diamond: Shape {
-    func path(in rect: CGRect) -> Path {
-        Path { p in
-            p.move(to: CGPoint(x: rect.midX, y: rect.minY))
-            p.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
-            p.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
-            p.addLine(to: CGPoint(x: rect.minX, y: rect.midY))
-            p.closeSubpath()
-        }
     }
 }
 

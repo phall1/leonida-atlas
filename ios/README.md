@@ -1,8 +1,10 @@
 # Leonida Atlas for iOS
 
 A native SwiftUI app (iOS 26+, Swift 6 strict concurrency, Observation) over the same
-data as https://gta.phall.io. The chrome is native: the landing, the sheet with its
-three heights, ranked lists, cards, the flamingo hunt, the planner and instant search.
+data as https://gta.phall.io. It opens straight onto the full-bleed map with the sheet
+at its search bar. The chrome is native: the sheet with its three heights (search field;
+raised or focused, recent searches and four suggestions), ranked lists, cards, the
+flamingo hunt, the planner and instant search.
 The map is our own WebGL engine (`src/web/engine`), loaded from the app bundle in a
 `WKWebView` and driven over a message bridge.
 
@@ -29,8 +31,8 @@ What each step does:
   `ios/LeonidaAtlas/Web` (gitignored), and writes the generated test fixtures
   (this checkout's OpenAPI document and the web search's golden rankings).
 - `scripts/ios/xcode.ts`: `tuist generate`, then `xcodebuild` for the simulator.
-- `bun scripts/ios/assets.ts`: re-renders the app icon, launch mark and hero from our own
-  art (`src/web/brand.ts`, `src/web/hero`). Run it when those change; the outputs are committed.
+- `bun scripts/ios/assets.ts`: re-renders the app icon and launch mark from our own
+  vector logo (`src/web/brand.ts`). Run it when that changes; the outputs are committed.
 
 Links open the app: `leonida-atlas://vehicles/thrax`, `leonida-atlas://places/<id>`,
 `leonida-atlas://?intent=cars|scores|flamingos|plan`, `leonida-atlas://?q=bank`,

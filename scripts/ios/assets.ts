@@ -1,8 +1,7 @@
 /**
  * Renders the iOS app's images from our own art into its asset catalog
  * (ios/LeonidaAtlas/Resources/Assets.xcassets): the app icon and launch mark
- * from the vector logo (`src/web/brand.ts`), and the landing's hero from the
- * render of our 3D world (`src/web/hero`). Run by hand when either changes:
+ * from the vector logo (`src/web/brand.ts`). Run by hand when it changes:
  * `bun scripts/ios/assets.ts`. Uses sharp, as `src/web/brand-icons.ts` does.
  */
 import { mkdirSync, writeFileSync } from "node:fs"
@@ -48,8 +47,4 @@ for (const scale of [1, 2, 3]) {
 set("LaunchBackground.colorset", { colors: [{ color: rgb(INK), idiom: "universal" }], info })
 set("AccentColor.colorset", { colors: [{ color: rgb(SODIUM), idiom: "universal" }], info })
 
-// The landing's hero: our own render of Vice City at golden hour.
-const hero = set("Hero.imageset", { images: [{ filename: "Hero.jpg", idiom: "universal" }], info })
-await sharp(join(root, "src/web/hero/tall-780.webp")).jpeg({ quality: 86, mozjpeg: true }).toFile(join(hero, "Hero.jpg"))
-
-console.log(`ios assets: icon, launch mark and hero in ${catalog}`)
+console.log(`ios assets: icon and launch mark in ${catalog}`)
