@@ -52,6 +52,8 @@ export class Overlay {
   private width = 1
   private height = 1
   private placed: Array<number> = []
+  /** Screen boxes the page draws over the map (buttons); labels never sit under them. */
+  private blocked: Array<number> = []
   /** Each label's opacity (by style and text) and the frame it was last asked for. */
   private readonly fades = new Map<string, { a: number; frame: number }>()
   private frameNo = 0
@@ -176,7 +178,7 @@ export class Overlay {
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height)
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0)
-    this.placed = []
+    this.placed = this.blocked.slice()
     this.budget = 24
     this.starved = false
     this.animating = false
@@ -202,6 +204,14 @@ export class Overlay {
     f.a = shown ? Math.min(1, f.a + this.dt / FADE_IN) : Math.max(0, f.a - this.dt / FADE_OUT)
     if (f.a > 0 && f.a < 1) this.animating = true
     return f.a
+  }
+
+  /** Keeps labels out of these boxes (CSS pixels, relative to the map), e.g. the floating buttons. */
+  block(boxes: ReadonlyArray<{ readonly left: number; readonly top: number; readonly right: number; readonly bottom: number }>) {
+    const next = boxes.flatMap((b) => [b.left - 4, b.top - 4, b.right + 4, b.bottom + 4])
+    if (next.length === this.blocked.length && next.every((v, i) => v === this.blocked[i])) return
+    this.blocked = next
+    this.redraw()
   }
 
   /** Reserves a box (a blip, a marker) so labels avoid it. */

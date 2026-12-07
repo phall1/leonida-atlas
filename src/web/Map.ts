@@ -43,6 +43,20 @@ const revealMap = (node: HTMLElement) => {
   setTimeout(() => document.getElementById("shell")?.remove(), 600)
 }
 
+/**
+ * The floating buttons over the map (brand, tilt, world, compass, zoom), as
+ * boxes relative to the map, so labels never hide under them. Read outside
+ * the frame loop: on resize, after changes, and once a second.
+ */
+const hudBoxes = (node: HTMLElement) => {
+  const origin = node.getBoundingClientRect()
+  return [...document.querySelectorAll<HTMLElement>(".hud-btn, .atlas-zoom")].flatMap((el) => {
+    const r = el.getBoundingClientRect()
+    if (r.width === 0 || r.height === 0 || getComputedStyle(el).opacity === "0") return []
+    return [{ left: r.left - origin.left, top: r.top - origin.top, right: r.right - origin.left, bottom: r.bottom - origin.top }]
+  })
+}
+
 /** A small HUD tooltip: name, then category, in the layer's colour. */
 const makeTip = (node: HTMLElement) => {
   const tip = document.createElement("div")
@@ -222,6 +236,15 @@ export const AttachMap = Mount.makeStream(
       tip = makeTip(node)
       sync = controls(node, engine).syncTilt
       engine.jumpToBounds(SHELL_BOUNDS, padding())
+      const blockHud = () => engine.overlay.block(hudBoxes(node))
+      blockHud()
+      const hudWatch = new ResizeObserver(blockHud)
+      hudWatch.observe(node)
+      const hudTimer = setInterval(blockHud, 1000)
+      yield* Effect.addFinalizer(() => Effect.sync(() => {
+        hudWatch.disconnect()
+        clearInterval(hudTimer)
+      }))
       setTimeout(() => revealMap(node), 6000)
 
       const apply = (args: typeof initial, previous: typeof initial | undefined) => {
