@@ -14,6 +14,7 @@ struct HuntView: View {
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             }
+            .listRowBackground(Theme.raised)
             switch model.hunt {
             case let .loaded(hits):
                 let open = hits.filter { !model.isFound($0.place.id) }
@@ -27,6 +28,7 @@ struct HuntView: View {
                     } header: {
                         Text("Found · \(done.count)")
                     }
+                    .listRowBackground(Theme.raised)
                 }
             case let .failed(error):
                 FailureView(error: error) { await model.loadHunt() }

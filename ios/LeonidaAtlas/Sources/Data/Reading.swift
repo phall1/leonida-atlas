@@ -123,6 +123,14 @@ struct Rating: Hashable, Identifiable, Sendable {
     var id: String { key }
 }
 
+enum Prose {
+    /// "super car" → "Super car".
+    static func sentence(_ s: String) -> String {
+        guard let first = s.first else { return s }
+        return first.uppercased() + s.dropFirst()
+    }
+}
+
 enum Facts {
     private static let ratings: [(String, String)] = [
         ("speedRating", "Speed"), ("accelerationRating", "Acceleration"), ("brakingRating", "Braking"),
@@ -244,11 +252,51 @@ struct Linked: Hashable, Identifiable, Sendable {
 }
 
 extension EntityDetail {
+    /// Where it is on the map. A vehicle's `spawns-at` list can also hold a variant's
+    /// spot (the Thrax lists Andrew Node's Thrax, a record of its own); when the spots
+    /// named for the vehicle add up to its recorded spawn count, only those are its spawns.
     var places: [MappedPlace] {
-        related.compactMap { r in
+        let all = related.compactMap { r -> MappedPlace? in
             guard r.type == "place", let p = r.position else { return nil }
             return MappedPlace(id: r.id.replacing(/^place:/, with: ""), name: r.name, area: r.area?.first, position: p)
         }
+        guard let count = entity.number("spawnCount") else { return all }
+        let own = all.filter { $0.name == entity.name }
+        return own.count == Int(count) && own.count < all.count ? own : all
+    }
+
+    /// How many places it has, as the card quotes it everywhere: the recorded spawn
+    /// count when there is one (the API lists at most 25 spawns), else the places listed.
+    var placeCount: Int {
+        entity.number("spawnCount").map { max(Int($0), places.count) } ?? places.count
+    }
+
+    /// "See 4 spawns", "See 25 of 54 spawns", "See 3 on the map".
+    var placesLabel: String {
+        let shown = places.count, total = placeCount
+        let noun = entity.type == "vehicle" ? (total == 1 ? " spawn" : " spawns") : " on the map"
+        return shown < total ? "See \(shown) of \(total)\(noun)" : "See \(total)\(noun)"
+    }
+
+    /// A vehicle's identity in one line: "Truffade · Super car · 2019".
+    var vehicleLine: String? {
+        guard entity.type == "vehicle" else { return nil }
+        let kind = [entity.text("vehicleClass"), entity.text("type")].compactMap { $0 }.joined(separator: " ")
+        let year = entity.number("year").map { String(Int($0)) }
+        let parts = [entity.text("make"), kind.isEmpty ? nil : Prose.sentence(kind), year].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// "Hyper, Standout Vehicle".
+    var spawnGroups: String? {
+        guard case let .array(a)? = entity.fact("mapGroups")?.value else { return nil }
+        let names = a.compactMap(\.string)
+        return names.isEmpty ? nil : names.joined(separator: ", ")
+    }
+
+    /// The summary as a sentence, for records without structured facts to show instead.
+    var sentence: String? {
+        entity.summary.isEmpty ? nil : Prose.sentence(entity.summary)
     }
 
     /// Other entities it is linked to, either way round, without duplicates or places.

@@ -30,6 +30,7 @@ struct RootView: View {
                 .presentationDetents(SheetHeight.all, selection: $model.detent)
                 .presentationBackgroundInteraction(.enabled(upThrough: .medium))
                 .presentationDragIndicator(.visible)
+                .presentationBackground(Theme.ink)
                 .interactiveDismissDisabled()
                 .onGeometryChange(for: CGFloat.self) { ($0.size.height / 8).rounded() * 8 } action: { height in
                     model.map.send(.setInsets(MapInsets(top: safeTop + 52, right: 60, bottom: min(height, 520), left: 8)))

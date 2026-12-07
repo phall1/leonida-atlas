@@ -23,6 +23,7 @@ struct RankingView: View {
                 } footer: {
                     if let note = bundle.page.coverage.first?.note { Text(note) }
                 }
+                .listRowBackground(Theme.raised)
             case let .failed(error):
                 FailureView(error: error) { await model.loadRanking(intent) }
             default:

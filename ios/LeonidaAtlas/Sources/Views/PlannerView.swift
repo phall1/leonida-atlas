@@ -18,6 +18,7 @@ struct PlannerView: View {
             } footer: {
                 Text("The planner shows what is open by then, with the evidence for each lock.")
             }
+            .listRowBackground(Theme.raised)
             switch model.plans[chapter] ?? .idle {
             case let .loaded(plan):
                 ForEach(plan.sections.filter { !$0.candidates.isEmpty }) { section in
@@ -28,6 +29,7 @@ struct PlannerView: View {
                     } footer: {
                         Text(section.note).lineLimit(3)
                     }
+                    .listRowBackground(Theme.raised)
                 }
             case let .failed(error):
                 FailureView(error: error) { await model.loadPlan(chapter) }

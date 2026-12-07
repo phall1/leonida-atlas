@@ -139,6 +139,7 @@ extension View {
     func sheetList() -> some View {
         listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
+            .background(Theme.ink)
             .listSectionSpacing(.compact)
             .contentMargins(.top, 4, for: .scrollContent)
     }

@@ -49,6 +49,7 @@ struct PlaceCard: View {
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
             }
+            .listRowBackground(Theme.raised)
 
             if let described = model.placeEntities[id], !described.isEmpty {
                 Section("About it") {
@@ -71,6 +72,7 @@ struct PlaceCard: View {
                         .cardSource(.entity(d.id), in: cards)
                     }
                 }
+                .listRowBackground(Theme.raised)
             }
 
             if !detail.nearby.isEmpty {
@@ -82,6 +84,7 @@ struct PlaceCard: View {
                         }
                     }
                 }
+                .listRowBackground(Theme.raised)
             }
 
             Section {
@@ -89,6 +92,7 @@ struct PlaceCard: View {
                 LabeledContent("Sources", value: p.sources.joined(separator: ", "))
                 LabeledContent("Confidence", value: p.confidence)
             }
+            .listRowBackground(Theme.raised)
             .font(.footnote)
         }
         .sheetList()
@@ -139,6 +143,7 @@ struct CategoryView: View {
         List {
             if let cat {
                 Section { Text(cat.description).font(.subheadline).foregroundStyle(.secondary) }
+                .listRowBackground(Theme.raised)
             }
             switch model.categoryPlaces[id] ?? .idle {
             case let .loaded(hits):
@@ -185,6 +190,7 @@ struct ResultsView: View {
                             }
                         }
                     }
+                    .listRowBackground(Theme.raised)
                 }
                 Section(result.hits.isEmpty ? "Nothing found" : "\(Int(result.total)) places") {
                     ForEach(result.hits) { hit in
@@ -203,6 +209,7 @@ struct ResultsView: View {
                             }
                         }
                     }
+                    .listRowBackground(Theme.raised)
                 }
             case let .failed(error):
                 FailureView(error: error) { await model.loadResults(query) }

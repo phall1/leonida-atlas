@@ -27,6 +27,19 @@ struct APIDecodingTests {
         #expect(Facts.ratings(detail.entity).map(\.label).prefix(2) == ["Speed", "Acceleration"])
     }
 
+    @Test func aVehicleQuotesOneSpawnCount() throws {
+        // The Thrax records 4 spawn points; its spawns-at list also holds Andrew Node's
+        // Thrax, a variant with a record of its own. The card, the map and the button agree.
+        let detail = try Fixture.decode(EntityDetail.self, "api/entity-thrax.json")
+        #expect(detail.places.count == 4)
+        #expect(detail.places.allSatisfy { $0.name == "Truffade Thrax" })
+        #expect(detail.placeCount == 4)
+        #expect(detail.placesLabel == "See 4 spawns")
+        #expect(detail.vehicleLine == "Truffade · Super car · 2019")
+        #expect(detail.spawnGroups == "Hyper, Standout Vehicle")
+        #expect(detail.linked.contains { $0.id == "vehicle:andrew-nodes-thrax" })
+    }
+
     @Test func entityPages() throws {
         let cars = try Fixture.decode(EntityPage.self, "api/entities-vehicles.json")
         #expect(cars.items.count == 3)

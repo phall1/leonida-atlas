@@ -74,6 +74,7 @@ struct SheetHome: View {
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
+            .background(Theme.ink)
             .scrollDismissesKeyboard(.immediately)
             .contentMargins(.top, 0, for: .scrollContent)
         }
@@ -92,6 +93,7 @@ struct SheetHome: View {
                     .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
             }
         }
+        .listRowBackground(Theme.raised)
 
         if !model.recents.isEmpty {
             Section("Recent") {
@@ -102,6 +104,7 @@ struct SheetHome: View {
                     .swipeActions { Button("Forget", systemImage: "trash", role: .destructive) { model.forgetRecent(q) } }
                 }
             }
+            .listRowBackground(Theme.raised)
         }
 
         Section("Popular") {
@@ -111,6 +114,7 @@ struct SheetHome: View {
                 }
             }
         }
+        .listRowBackground(Theme.raised)
 
         Section {
             Link(destination: URL(string: "https://gta.phall.io/about")!) {
@@ -122,6 +126,7 @@ struct SheetHome: View {
         } footer: {
             Text("A fan project. Not affiliated with Rockstar Games or Take-Two Interactive. Facts carry their source; unknown means no source says.")
         }
+        .listRowBackground(Theme.raised)
     }
 }
 
@@ -177,6 +182,7 @@ struct LocalResults: View {
                 .foregroundStyle(.primary)
                 .cardSource(.intent(intent), in: cards)
             }
+            .listRowBackground(Theme.raised)
         }
         if !found.things.isEmpty {
             Section("Records") {
@@ -195,6 +201,7 @@ struct LocalResults: View {
                     .cardSource(.entity(thing.id), in: cards)
                 }
             }
+            .listRowBackground(Theme.raised)
         }
         if !found.places.isEmpty {
             Section("Places") {
@@ -209,6 +216,7 @@ struct LocalResults: View {
                     }
                 }
             }
+            .listRowBackground(Theme.raised)
         }
         if !found.categories.isEmpty {
             Section("Kinds of place") {
@@ -218,11 +226,13 @@ struct LocalResults: View {
                     }
                 }
             }
+            .listRowBackground(Theme.raised)
         }
         Section {
             Button { model.submit(found.query) } label: {
                 Label("Search the atlas for “\(found.query)”", systemImage: "text.magnifyingglass")
             }
         }
+        .listRowBackground(Theme.raised)
     }
 }

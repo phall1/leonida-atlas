@@ -23,7 +23,7 @@ struct EntityCard: View {
         let e = detail.entity
         let ratings = Facts.ratings(e)
         let places = detail.places
-        let lines = Facts.lines(e, skipping: Facts.ratingKeys)
+        let lines = Facts.lines(e, skipping: Facts.ratingKeys.union(e.type == "vehicle" ? EntityCard.inHeader : []))
         let color = Color(hex: Theme.hex(for: e.type))
         return List {
             Section {
@@ -36,8 +36,15 @@ struct EntityCard: View {
                         Spacer()
                         StatusDot(status: e.verification)
                     }
-                    if !e.summary.isEmpty {
-                        Text(e.summary).font(.body).foregroundStyle(.secondary)
+                    if let line = detail.vehicleLine {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(line).font(.title3.weight(.semibold))
+                            Text(spawnSummary(detail))
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else if let sentence = detail.sentence {
+                        Text(sentence).font(.body).foregroundStyle(.secondary)
                     }
                     if let take = e.take {
                         Text(take)
@@ -49,6 +56,7 @@ struct EntityCard: View {
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
             }
+            .listRowBackground(Theme.raised)
 
             if !ratings.isEmpty {
                 Section("Ratings") {
@@ -63,6 +71,7 @@ struct EntityCard: View {
                         .accessibilityLabel("\(r.label) \(String(format: "%.1f", r.value)) out of 10, \(r.status.name)")
                     }
                 }
+                .listRowBackground(Theme.raised)
             }
 
             if !places.isEmpty {
@@ -75,11 +84,12 @@ struct EntityCard: View {
                         .foregroundStyle(.primary)
                     }
                     if places.count > 6 {
-                        Button("See all \(places.count) on the map") { model.showAll(places.map(\.position)) }
+                        Button(detail.placesLabel) { model.showAll(places.map(\.position)) }
                     }
                 } header: {
                     Text(e.type == "vehicle" ? "Spawns" : "On the map")
                 }
+                .listRowBackground(Theme.raised)
             }
 
             if !lines.isEmpty {
@@ -94,6 +104,7 @@ struct EntityCard: View {
                         .accessibilityElement(children: .combine)
                     }
                 }
+                .listRowBackground(Theme.raised)
             }
 
             let linked = detail.linked
@@ -114,6 +125,7 @@ struct EntityCard: View {
                         .cardSource(.entity(l.id), in: cards)
                     }
                 }
+                .listRowBackground(Theme.raised)
             }
 
             if !detail.unknown.isEmpty {
@@ -126,6 +138,7 @@ struct EntityCard: View {
                 } footer: {
                     Text("These stay unknown until a source records them. Know one? Open a data correction on GitHub.")
                 }
+                .listRowBackground(Theme.raised)
             }
 
             if !detail.citations.isEmpty {
@@ -141,11 +154,23 @@ struct EntityCard: View {
                         }
                     }
                 }
+                .listRowBackground(Theme.raised)
             }
         }
         .sheetList()
         .navigationTitle(e.name)
         .safeAreaInset(edge: .bottom) { dock(detail) }
+    }
+
+    /// Facts a vehicle's header already says.
+    static let inHeader: Set<String> = ["make", "vehicleClass", "year", "mapGroups", "spawnCount"]
+
+    /// "4 spawn points · Hyper, Standout Vehicle spawn groups".
+    private func spawnSummary(_ detail: EntityDetail) -> String {
+        let n = detail.placeCount
+        let points = n == 0 ? "No mapped spawns" : "\(n) spawn point\(n == 1 ? "" : "s")"
+        guard let groups = detail.spawnGroups else { return points }
+        return "\(points) · \(groups) spawn group\(groups.contains(",") ? "s" : "")"
     }
 
     private func dock(_ detail: EntityDetail) -> some View {
@@ -164,7 +189,7 @@ struct EntityCard: View {
                 Button {
                     model.showAll(places.map(\.position))
                 } label: {
-                    Label(e.type == "vehicle" ? "See \(places.count) spawns" : "See \(places.count) on the map", systemImage: "map.fill").dockButton()
+                    Label(detail.placesLabel, systemImage: "map.fill").dockButton()
                 }
                 .primaryAction()
             }
