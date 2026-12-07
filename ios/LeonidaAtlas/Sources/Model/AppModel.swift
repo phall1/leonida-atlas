@@ -367,44 +367,44 @@ final class AppModel {
         case let .intent(intent) where intent == .cars || intent == .scores:
             let previews = rankings[intent]?.value?.previews ?? []
             state.markers = previews.flatMap { d in
-                d.places.prefix(12).enumerated().map { i, p in MapMarker(id: p.id, name: d.entity.name, x: p.position.x, y: p.position.y, color: intent.hex, label: i == 0) }
+                d.places.prefix(12).enumerated().map { i, p in MapMarker(id: p.id, name: d.entity.name, x: p.position.x, y: p.position.y, color: Theme.sodiumHex, label: i == 0) }
             }
             state.dim = true
         case .intent(.flamingos):
             // Only the nearest is named: 125 labels would hide the island.
             let next = nextFlamingo?.place.id
             state.markers = (hunt.value ?? []).filter { !isFound($0.place.id) }.map { hit in
-                var m = marker(hit, color: Intent.flamingos.hex)
+                var m = marker(hit)
                 m.label = hit.place.id == next
                 return m
             }
             state.dim = true
         case let .entity(id):
             if let d = entities[id]?.value {
-                state.markers = d.places.prefix(60).enumerated().map { i, p in MapMarker(id: p.id, name: d.entity.name, x: p.position.x, y: p.position.y, color: Theme.hex(for: d.entity.type), label: i == 0) }
+                state.markers = d.places.prefix(60).enumerated().map { i, p in MapMarker(id: p.id, name: d.entity.name, x: p.position.x, y: p.position.y, color: Theme.sodiumHex, label: i == 0) }
                 state.dim = !state.markers.isEmpty
             }
         case let .place(id):
             state.selected = id
-            if let hit = places[id]?.value?.hit { state.markers = [marker(hit, color: category(hit.place.category)?.color ?? "#ffb05c")] }
+            if let hit = places[id]?.value?.hit { state.markers = [marker(hit)] }
         case let .category(id):
-            let color = category(id)?.color ?? "#ffb05c"
-            state.markers = (categoryPlaces[id]?.value ?? []).map { marker($0, color: color) }
+            state.markers = (categoryPlaces[id]?.value ?? []).map { marker($0) }
             state.dim = true
         case let .results(q):
-            state.markers = (results[q]?.value?.hits.prefix(20) ?? []).map { marker($0, color: category($0.place.category)?.color ?? "#ffb05c") }
+            state.markers = (results[q]?.value?.hits.prefix(20) ?? []).map { marker($0) }
             state.dim = !state.markers.isEmpty
         default:
             if let found = local(query) {
-                state.markers = found.places.map { MapMarker(id: $0.id, name: $0.name, x: $0.position.x, y: $0.position.y, color: $0.color, label: true) }
+                state.markers = found.places.map { MapMarker(id: $0.id, name: $0.name, x: $0.position.x, y: $0.position.y, color: Theme.sodiumHex, label: true) }
             }
         }
         if let peek { state.selected = peek.place.id }
         return state
     }
 
-    private func marker(_ hit: PlaceHit, color: String) -> MapMarker {
-        MapMarker(id: hit.place.id, name: hit.place.name, x: hit.place.position.x, y: hit.place.position.y, color: color, label: true)
+    /// A result on the map: what the player asked for, so in the signal colour (DESIGN.md).
+    private func marker(_ hit: PlaceHit) -> MapMarker {
+        MapMarker(id: hit.place.id, name: hit.place.name, x: hit.place.position.x, y: hit.place.position.y, color: Theme.sodiumHex, label: true)
     }
 
     /// Sends what changed, and moves the camera when the set of things shown changes.
@@ -439,8 +439,8 @@ final class AppModel {
 }
 
 extension Theme {
-    /// A colour per record type, for markers and badges.
+    /// A muted tone per record type, for an open card's header.
     static func hex(for type: String) -> String {
-        ["vehicle": "#ffb05c", "robbery": "#ff6a6a", "collectible": "#ff7cc3", "mission": "#5ad7ff", "property": "#a78bfa", "species": "#34d399", "weapon": "#f87171"][type] ?? "#ffb05c"
+        ["vehicle": Tone.slate, "robbery": Tone.clay, "collectible": Tone.brass, "mission": Tone.dusk, "property": Tone.bone, "species": Tone.sage, "weapon": Tone.clay][type] ?? Tone.bone
     }
 }

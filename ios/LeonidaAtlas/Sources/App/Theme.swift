@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// Night dispatch (DESIGN.md at the repo root, shared with the web): solid
-/// colours, one sodium signal, bleached-paper text. Data colours (layers,
+/// colours, one sodium signal, bleached-paper text. Data colours (the muted layer tones,
 /// verification) stay what they are and only ever appear as small marks.
 enum Theme {
     /// The base: the page, the map water's darkest.
@@ -23,6 +23,23 @@ enum Theme {
     static let inkOnSodium = Color(hex: "#1a1204")
     /// The map's water, behind the map before it paints.
     static let water = Color(hex: "#0a1416")
+    /// Sodium as hex, for what the bridge draws: results, the route, "you".
+    static let sodiumHex = "#ffae1a"
+
+    /// The category palette (DESIGN.md, "Category colour"): seven muted tones of
+    /// about the same lightness. The API's layer colours are these; the app uses
+    /// them only as small marks, glyph strokes and progress rules.
+    enum Tone {
+        static let brass = "#c4ab7c"
+        static let clay = "#d39c87"
+        static let sea = "#82b4af"
+        static let slate = "#96a9c4"
+        static let sage = "#93b394"
+        static let dusk = "#bf9db6"
+        static let bone = "#bdb6a8"
+    }
+    /// "Found": a collectible marked, a requirement met.
+    static let found = Color(hex: Tone.sage)
 
     /// Radii by object.
     enum Radius {

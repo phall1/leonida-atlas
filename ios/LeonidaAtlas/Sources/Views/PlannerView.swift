@@ -81,12 +81,12 @@ struct PlannerView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(c.name).font(.body.weight(.semibold)).lineLimit(1)
                     if let gate {
-                        Label(gate.requirement, systemImage: gate.status == "unmet" ? "lock.fill" : "questionmark.circle")
+                        Label(gate.requirement, systemImage: gate.status == "unmet" ? "lock" : "questionmark.circle")
                             .font(.footnote)
-                            .foregroundStyle(gate.status == "unmet" ? Color.orange : .secondary)
+                            .foregroundStyle(gate.status == "unmet" ? Color(hex: Theme.Tone.clay) : .secondary)
                             .lineLimit(2)
                     } else {
-                        Label("Open to you", systemImage: "checkmark.seal.fill").font(.footnote).foregroundStyle(.green)
+                        Label("Open to you", systemImage: "checkmark.seal").font(.footnote).foregroundStyle(Theme.found)
                     }
                 }
                 Spacer(minLength: 8)

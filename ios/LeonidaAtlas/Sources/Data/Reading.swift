@@ -84,9 +84,9 @@ enum Security: String, Sendable {
 
     var color: Color {
         switch self {
-        case .high: Color(hex: "#ff6a6a")
-        case .medium: Color(hex: "#fbbf24")
-        case .low: Color(hex: "#34d399")
+        case .high: Color(hex: Theme.Tone.clay)
+        case .medium: Color(hex: Theme.Tone.brass)
+        case .low: Color(hex: Theme.Tone.sage)
         }
     }
 }
@@ -197,11 +197,11 @@ enum Facts {
 extension Verification {
     var color: Color {
         switch self {
-        case .confirmed: Color(hex: "#34d399")
-        case .communityReported: Color(hex: "#fbbf24")
-        case .estimated: Color(hex: "#60a5fa")
-        case .speculative: Color(hex: "#f472b6")
-        case .unknown: Color(hex: "#64748b")
+        case .confirmed: Color(hex: Theme.Tone.sage)
+        case .communityReported: Color(hex: Theme.Tone.brass)
+        case .estimated: Color(hex: Theme.Tone.slate)
+        case .speculative: Color(hex: Theme.Tone.dusk)
+        case .unknown: Color(hex: "#5f6a64")
         }
     }
 

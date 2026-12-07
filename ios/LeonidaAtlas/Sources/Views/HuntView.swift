@@ -46,7 +46,7 @@ struct HuntView: View {
                     Button {
                         model.open(.place(next.place.id))
                     } label: {
-                        Label(nextLabel(next), systemImage: "location.north.line.fill").dockButton()
+                        Label(nextLabel(next), systemImage: "location.north.line").dockButton()
                     }
                     .primaryAction()
                     .tint(Intent.flamingos.color)
@@ -71,8 +71,8 @@ struct HuntView: View {
     private func row(_ hit: PlaceHit, found: Bool) -> some View {
         NavigationLink(value: Screen.place(hit.place.id)) {
             HStack(spacing: 12) {
-                Image(systemName: found ? "checkmark.circle.fill" : "bird.fill")
-                    .foregroundStyle(found ? Color.green : Intent.flamingos.color)
+                Image(systemName: found ? "checkmark.circle" : "bird")
+                    .foregroundStyle(found ? Theme.found : Theme.salt)
                     .font(.title3)
                     .frame(width: 28)
                 VStack(alignment: .leading, spacing: 2) {
@@ -94,7 +94,7 @@ struct HuntView: View {
             Button(found ? "Not found" : "Found", systemImage: found ? "arrow.uturn.backward" : "checkmark") {
                 model.toggleFound(hit.place.id)
             }
-            .tint(found ? .gray : .green)
+            .tint(found ? .gray : Theme.found)
         }
         .swipeActions(edge: .trailing) {
             Button("Map", systemImage: "map") { model.show(hit.place.position, zoom: 17) }.tint(.blue)
@@ -108,36 +108,31 @@ struct HuntView: View {
     }
 }
 
+/// Progress through the set as a plain row and a thin rule: "Cocaine flamingos 0/125". No rings, no badges.
 struct HuntHeader: View {
     let found: Int
     let total: Int
     let measuredFromMe: Bool
 
     var body: some View {
-        HStack(spacing: 18) {
-            ZStack {
-                Circle().stroke(Theme.rule, lineWidth: 6)
-                Circle()
-                    .trim(from: 0, to: CGFloat(found) / CGFloat(max(total, 1)))
-                    .stroke(Intent.flamingos.color, style: StrokeStyle(lineWidth: 6, lineCap: .butt))
-                    .rotationEffect(.degrees(-90))
-                VStack(spacing: 0) {
-                    Text("\(found)").display(30, relativeTo: .title1).monospacedDigit().contentTransition(.numericText())
-                    Text("of \(total)").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                }
-            }
-            .frame(width: 86, height: 86)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(found) of \(total) found")
-            VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
                 Text(found == total ? "Every flamingo found." : "\(total - found) left to find")
                     .font(.headline)
-                Text(measuredFromMe
-                     ? "Nearest first, from your pin. Swipe right on one you've found."
-                     : "Nearest first, from the middle of the island. Hold a finger on the map where you are.")
-                    .font(.footnote)
+                Spacer(minLength: 8)
+                Text("\(found)/\(total)")
+                    .font(.body.monospacedDigit())
                     .foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(found) of \(total) found")
+            ProgressRule(value: Double(found) / Double(max(total, 1)), color: Color(hex: Intent.flamingos.hex))
+            Text(measuredFromMe
+                 ? "Nearest first, from your pin. Swipe right on one you've found."
+                 : "Nearest first, from the middle of the island. Hold a finger on the map where you are.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         }
         .padding(.vertical, 6)
         .padding(.horizontal, 4)

@@ -1,18 +1,20 @@
 import SwiftUI
 
-/// A place in a list: its layer's colour, its name, what and where it is.
+/// A place in a list: its category's line glyph (monochrome), its name, what and where it is.
 struct PlaceRowLabel: View {
     let name: String
     let detail: String
-    let color: String
+    /// An SF Symbol from `Glyph.symbol` or `EntityType.symbol`.
+    let glyph: String
     let trailing: String?
 
     var body: some View {
         HStack(spacing: 12) {
-            Circle()
-                .fill(Color(hex: color))
-                .frame(width: 10, height: 10)
-                .overlay { Circle().stroke(Theme.night.opacity(0.6), lineWidth: 1) }
+            Image(systemName: glyph)
+                .font(.system(size: 16, weight: .regular))
+                .foregroundStyle(Theme.salt)
+                .frame(width: 22)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(name).archivo(.text(weight: 600), 16).lineLimit(1)
                 if !detail.isEmpty { Text(detail).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
@@ -48,6 +50,24 @@ struct ChapterBadge: View {
                 .padding(.vertical, 2)
                 .background(Theme.kerb, in: .rect(cornerRadius: Theme.Radius.tag))
         }
+    }
+}
+
+/// Progress through a set (0–1) as a thin 2 pt rule in the set's tone.
+struct ProgressRule: View {
+    let value: Double
+    let color: Color
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Rectangle().fill(Theme.rule)
+                Rectangle().fill(color).frame(width: geo.size.width * min(1, max(0, value)))
+            }
+        }
+        .frame(height: 2)
+        .clipShape(.rect(cornerRadius: 1))
+        .accessibilityHidden(true)
     }
 }
 
@@ -106,7 +126,7 @@ struct LoadingRows: View {
 
     var body: some View {
         ForEach(0..<count, id: \.self) { _ in
-            PlaceRowLabel(name: "Loading a place name", detail: "Category · Area", color: "#3e4a45", trailing: nil)
+            PlaceRowLabel(name: "Loading a place name", detail: "Category · Area", glyph: "mappin", trailing: nil)
                 .redacted(reason: .placeholder)
         }
         .accessibilityLabel("Loading")

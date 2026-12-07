@@ -96,7 +96,7 @@ struct LayersMenu: View {
             if let layers = model.catalog?.layers.sorted(by: { $0.order < $1.order }) {
                 ForEach(layers) { layer in
                     Toggle(isOn: Binding(get: { !model.hiddenLayers.contains(layer.id) }, set: { _ in model.toggleLayer(layer.id) })) {
-                        Label(layer.name, systemImage: "circle.fill")
+                        Label(layer.name, systemImage: Glyph.symbol(layer: layer.id))
                     }
                 }
                 if !model.hiddenLayers.isEmpty {
@@ -141,7 +141,8 @@ struct PeekCard: View {
     var body: some View {
         let place = peek.place
         HStack(spacing: 12) {
-            Circle().fill(Color(hex: place.color)).frame(width: 12, height: 12)
+            Image(systemName: Glyph.symbol(layer: place.layer, category: place.category))
+                .font(.system(size: 17)).foregroundStyle(Color(hex: place.color)).frame(width: 24).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(place.name).archivo(.text(weight: 600), 16).foregroundStyle(Theme.bleach).lineLimit(1)
                 HStack(spacing: 6) {

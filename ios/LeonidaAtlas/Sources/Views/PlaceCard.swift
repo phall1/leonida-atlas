@@ -25,7 +25,7 @@ struct PlaceCard: View {
         return List {
             Section {
                 VStack(alignment: .leading, spacing: 8) {
-                    Label(detail.category.name, systemImage: "circle.fill")
+                    Label(detail.category.name, systemImage: Glyph.symbol(layer: detail.category.layer, category: detail.category.id))
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(color)
                     if !p.area.isEmpty {
@@ -80,7 +80,7 @@ struct PlaceCard: View {
                 Section("Nearby") {
                     ForEach(detail.nearby.prefix(6)) { hit in
                         NavigationLink(value: Screen.place(hit.place.id)) {
-                            PlaceRowLabel(name: hit.place.name, detail: hit.categoryName, color: model.category(hit.place.category)?.color ?? "#94a3b8",
+                            PlaceRowLabel(name: hit.place.name, detail: hit.categoryName, glyph: Glyph.symbol(layer: hit.layer, category: hit.place.category),
                                           trailing: hit.distance.map { "\(Distance.text($0)) \(hit.direction ?? "")" })
                         }
                     }
@@ -109,14 +109,14 @@ struct PlaceCard: View {
             Button {
                 Task { await model.requestRoute(to: p.position) }
             } label: {
-                Label(model.routeFor(p.position) == nil ? "Route" : "Route shown", systemImage: "car.fill").dockButton()
+                Label(model.routeFor(p.position) == nil ? "Route" : "Route shown", systemImage: "car").dockButton()
             }
             .primaryAction()
             if detail.category.collectible {
                 Button {
                     model.toggleFound(p.id)
                 } label: {
-                    Label(found ? "Found" : "Mark found", systemImage: found ? "checkmark.circle.fill" : "circle").dockButton()
+                    Label(found ? "Found" : "Mark found", systemImage: found ? "checkmark.circle" : "circle").dockButton()
                 }
                 .secondaryAction()
                 .tint(found ? .green : nil)
@@ -151,7 +151,7 @@ struct CategoryView: View {
                 Section("\(hits.count) places") {
                     ForEach(hits) { hit in
                         NavigationLink(value: Screen.place(hit.place.id)) {
-                            PlaceRowLabel(name: hit.place.name, detail: hit.place.area.first ?? "", color: cat?.color ?? "#94a3b8",
+                            PlaceRowLabel(name: hit.place.name, detail: hit.place.area.first ?? "", glyph: Glyph.symbol(layer: hit.layer, category: hit.place.category),
                                           trailing: hit.distance.map { Distance.text($0) })
                         }
                         .cardSource(.place(hit.place.id), in: cards)
@@ -188,7 +188,7 @@ struct ResultsView: View {
                     Section("Kinds of place") {
                         ForEach(result.categories.prefix(4)) { cat in
                             NavigationLink(value: Screen.category(cat.id)) {
-                                PlaceRowLabel(name: cat.name, detail: "\(Int(cat.count)) on the map", color: cat.color, trailing: nil)
+                                PlaceRowLabel(name: cat.name, detail: "\(Int(cat.count)) on the map", glyph: Glyph.symbol(layer: cat.layer, category: cat.id), trailing: nil)
                             }
                         }
                     }
@@ -198,7 +198,7 @@ struct ResultsView: View {
                     ForEach(result.hits) { hit in
                         NavigationLink(value: Screen.place(hit.place.id)) {
                             PlaceRowLabel(name: hit.place.name, detail: [hit.categoryName, hit.place.area.first].compactMap { $0 }.joined(separator: " · "),
-                                          color: model.category(hit.place.category)?.color ?? "#94a3b8", trailing: hit.distance.map { Distance.text($0) })
+                                          glyph: Glyph.symbol(layer: hit.layer, category: hit.place.category), trailing: hit.distance.map { Distance.text($0) })
                         }
                         .cardSource(.place(hit.place.id), in: cards)
                         .listRowBackground(Theme.asphalt)

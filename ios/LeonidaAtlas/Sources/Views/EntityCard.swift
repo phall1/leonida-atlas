@@ -82,7 +82,7 @@ struct EntityCard: View {
                 Section {
                     ForEach(places.prefix(6)) { p in
                         Button { model.open(.place(p.id)) } label: {
-                            PlaceRowLabel(name: p.name, detail: p.area ?? "", color: Theme.hex(for: e.type),
+                            PlaceRowLabel(name: p.name, detail: p.area ?? "", glyph: "mappin",
                                           trailing: model.me.map { Distance.text(Distance.between($0, p.position)) })
                         }
                         .foregroundStyle(.primary)
@@ -123,7 +123,7 @@ struct EntityCard: View {
                                         .font(.footnote).foregroundStyle(.secondary)
                                 }
                             } icon: {
-                                Image(systemName: EntityType.symbol(l.type)).foregroundStyle(Color(hex: Theme.hex(for: l.type)))
+                                Image(systemName: EntityType.symbol(l.type)).foregroundStyle(Theme.salt)
                             }
                         }
                         .cardSource(.entity(l.id), in: cards)
@@ -186,19 +186,19 @@ struct EntityCard: View {
                 Button {
                     Task { await model.requestRoute(to: p.position) }
                 } label: {
-                    Label(route.map { "\(Distance.text($0.distance)) · \(Distance.time($0.seconds))" } ?? "Route", systemImage: "car.fill").dockButton()
+                    Label(route.map { "\(Distance.text($0.distance)) · \(Distance.time($0.seconds))" } ?? "Route", systemImage: "car").dockButton()
                 }
                 .primaryAction()
             } else if places.count > 1 {
                 Button {
                     model.showAll(places.map(\.position))
                 } label: {
-                    Label(detail.placesLabel, systemImage: "map.fill").dockButton()
+                    Label(detail.placesLabel, systemImage: "map").dockButton()
                 }
                 .primaryAction()
             }
             if e.type == "collectible", e.id == "collectible:\(Hunt.flamingoCategory)" {
-                Button { model.open(intent: .flamingos) } label: { Label("Hunt", systemImage: "bird.fill").dockButton() }
+                Button { model.open(intent: .flamingos) } label: { Label("Hunt", systemImage: "bird").dockButton() }
                     .secondaryAction()
             }
             if let url = URL(string: e.url) {

@@ -208,7 +208,7 @@ struct LocalResults: View {
                                     .font(.footnote).foregroundStyle(.secondary)
                             }
                         } icon: {
-                            Image(systemName: EntityType.symbol(thing.type)).foregroundStyle(Color(hex: Theme.hex(for: thing.type)))
+                            Image(systemName: EntityType.symbol(thing.type)).foregroundStyle(Theme.salt)
                         }
                     }
                     .cardSource(.entity(thing.id), in: cards)
@@ -221,7 +221,7 @@ struct LocalResults: View {
                 ForEach(found.places) { place in
                     NavigationLink(value: Screen.place(place.id)) {
                         PlaceRowLabel(name: place.name, detail: [place.categoryName, place.area].compactMap { $0 }.joined(separator: " · "),
-                                      color: place.color, trailing: place.count > 1 ? "\(place.count)×" : nil)
+                                      glyph: Glyph.symbol(layer: place.layer, category: place.category), trailing: place.count > 1 ? "\(place.count)×" : nil)
                     }
                     .cardSource(.place(place.id), in: cards)
                     .swipeActions(edge: .leading) {
@@ -235,7 +235,7 @@ struct LocalResults: View {
             Section("Kinds of place") {
                 ForEach(found.categories) { cat in
                     NavigationLink(value: Screen.category(cat.id)) {
-                        PlaceRowLabel(name: cat.name, detail: "\(cat.count) on the map", color: cat.color, trailing: nil)
+                        PlaceRowLabel(name: cat.name, detail: "\(cat.count) on the map", glyph: Glyph.symbol(layer: cat.layer, category: cat.id), trailing: nil)
                     }
                 }
             }

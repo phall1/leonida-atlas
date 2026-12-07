@@ -22,15 +22,15 @@ enum Intent: String, CaseIterable, Identifiable, Hashable, Sendable, Codable {
     }
 
     /// Marks in the chrome are bleach: sodium is kept for the one action per view, and an
-    /// intent's own colour (`hex`) marks its places on the map.
+    /// intent's muted tone (`hex`) marks its progress; its places are sodium on the map.
     var color: Color { Theme.bleach }
 
     var hex: String {
         switch self {
-        case .cars: "#ffb05c"
-        case .scores: "#ff6a6a"
-        case .flamingos: "#ff7cc3"
-        case .plan: "#5ad7ff"
+        case .cars: Theme.Tone.slate
+        case .scores: Theme.Tone.clay
+        case .flamingos: Theme.Tone.brass
+        case .plan: Theme.Tone.sage
         }
     }
 }
