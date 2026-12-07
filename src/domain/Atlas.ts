@@ -1,4 +1,4 @@
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { Entity } from "./Knowledge.ts"
 import { Position } from "./World.ts"
 
@@ -27,6 +27,13 @@ export const Tone = Schema.Literals(TONES)
 export type Tone = typeof Tone.Type
 
 /**
+ * A record's tone, read leniently: a store still serving data from before
+ * tones (the minutes after a deploy) decodes as the neutral `bone`, instead
+ * of failing every card. Always written.
+ */
+const RecordTone = Tone.pipe(Schema.withDecodingDefaultKey(Effect.succeed("bone" as const)))
+
+/**
  * A layer is what a person toggles on the map: "Collectibles", "Vehicles",
  * "Shops". Categories belong to exactly one layer.
  */
@@ -36,7 +43,7 @@ export const Layer = Schema.Struct({
   description: Schema.String,
   /** The tone in the default theme, as hex (kept for API clients that predate `tone`). */
   color: Schema.String,
-  tone: Tone,
+  tone: RecordTone,
   icon: Schema.String,
   /** Hidden until asked for, because it is dense (vehicle spawns, street furniture). */
   dense: Schema.Boolean,
@@ -52,7 +59,7 @@ export const Category = Schema.Struct({
   icon: Schema.String,
   /** The layer's tone in the default theme, as hex (kept for API clients that predate `tone`). */
   color: Schema.String,
-  tone: Tone,
+  tone: RecordTone,
   /** A set to complete, such as 36 cards of one suit. */
   collectible: Schema.Boolean,
   total: Schema.optionalKey(Schema.Finite),
