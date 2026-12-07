@@ -456,6 +456,7 @@ export class MapEngine {
   /** Draws one frame now (benchmarks call this directly). */
   frame(t = now()) {
     if (!this.header || !this.lo) return
+    if (!this.renderer.ready()) return this.request()
     const start = now()
     const moving = this.stepMotion(t)
     this.clampCamera()

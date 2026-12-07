@@ -1,9 +1,10 @@
 /**
  * The WebGL2 renderer: water, land and cover (lit by the relief), roads and
- * coast as anti-aliased round-capped lines, places as instanced blips and
- * dots, and stalks under raised places when the map is tilted. A handful of
- * draw calls per frame; all geometry stays on the GPU.
+ * coast as anti-aliased round-capped lines, places as blips and dots, and
+ * stalks under raised places when the map is tilted. A handful of draw calls
+ * per frame; all geometry stays on the GPU.
  */
+
 import type { Camera } from "./camera.ts"
 
 const INK = [0.027, 0.063, 0.082] as const
@@ -60,8 +61,8 @@ void main() {
  * on software rasterisers and some mobile GPUs. VID is the quad corner, 0-3.
  */
 const CORNER = `
-const int QUAD[6] = int[6](0, 1, 2, 1, 3, 2);
-#define VID QUAD[gl_VertexID % 6]
+int quadCorner(int i) { return i < 3 ? i : i == 3 ? 1 : i == 4 ? 3 : 2; }
+#define VID quadCorner(gl_VertexID % 6)
 `
 
 const LINE_VS = HEAD + CORNER + `
@@ -259,30 +260,49 @@ void main() {
 
 type Program = { readonly program: WebGLProgram; readonly u: Record<string, WebGLUniformLocation | null>; readonly a: Record<string, number> }
 
-const compile = (gl: WebGL2RenderingContext, vs: string, fs: string): Program => {
+/** Fixed attribute slots, bound before linking, so buffers can be set up while shaders still compile. */
+const ATTRIBUTES: Record<string, number> = { a_pos: 0, a_a: 0, a_b: 1, a_attr: 1, a_state: 2 }
+
+/**
+ * Starts compiling every program and returns them with their uniforms still
+ * empty, plus `finish`, which fills those in once the GPU is done. Status
+ * queries wait for the GPU; with KHR_parallel_shader_compile `finish` asks
+ * without waiting and returns false until then, so start-up never blocks.
+ */
+const compileAll = <K extends string>(gl: WebGL2RenderingContext, sources: Record<K, readonly [string, string]>) => {
+  const parallel = gl.getExtension("KHR_parallel_shader_compile")
   const shader = (type: number, src: string) => {
     const s = gl.createShader(type)!
     gl.shaderSource(s, src)
     gl.compileShader(s)
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) ?? "shader")
     return s
   }
-  const program = gl.createProgram()!
-  gl.attachShader(program, shader(gl.VERTEX_SHADER, vs))
-  gl.attachShader(program, shader(gl.FRAGMENT_SHADER, fs))
-  gl.linkProgram(program)
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) ?? "link")
-  const u: Record<string, WebGLUniformLocation | null> = {}
-  for (let i = 0; i < gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS); i++) {
-    const name = gl.getActiveUniform(program, i)!.name.replace(/\[0\]$/, "")
-    u[name] = gl.getUniformLocation(program, name)
+  const programs = {} as Record<K, Program>
+  const linked = (Object.entries(sources) as Array<[K, readonly [string, string]]>).map(([key, [vs, fs]]) => {
+    const program = gl.createProgram()!
+    const shaders = [shader(gl.VERTEX_SHADER, vs), shader(gl.FRAGMENT_SHADER, fs)]
+    for (const s of shaders) gl.attachShader(program, s)
+    for (const [name, slot] of Object.entries(ATTRIBUTES)) gl.bindAttribLocation(program, slot, name)
+    gl.linkProgram(program)
+    programs[key] = { program, u: {}, a: ATTRIBUTES }
+    return { program, shaders }
+  })
+  const finish = () => {
+    if (parallel && !linked.every(({ program }) => gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR))) return false
+    for (const { program, shaders } of linked) {
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+        throw new Error(shaders.map((s) => gl.getShaderInfoLog(s)).join("\n") + (gl.getProgramInfoLog(program) ?? "link"))
+      }
+    }
+    for (const p of Object.values<Program>(programs)) {
+      for (let i = 0; i < gl.getProgramParameter(p.program, gl.ACTIVE_UNIFORMS); i++) {
+        const name = gl.getActiveUniform(p.program, i)!.name.replace(/\[0\]$/, "")
+        p.u[name] = gl.getUniformLocation(p.program, name)
+      }
+    }
+    return true
   }
-  const a: Record<string, number> = {}
-  for (let i = 0; i < gl.getProgramParameter(program, gl.ACTIVE_ATTRIBUTES); i++) {
-    const name = gl.getActiveAttrib(program, i)!.name
-    a[name] = gl.getAttribLocation(program, name)
-  }
-  return { program, u, a }
+  return { programs, finish }
 }
 
 /**
@@ -370,6 +390,13 @@ export type Frame = {
 
 export class Renderer {
   readonly gl: WebGL2RenderingContext
+  private finish: () => boolean
+  private compiled = false
+  /** Whether the shaders are ready to draw with; asks without blocking where the browser allows. */
+  ready() {
+    if (!this.compiled) this.compiled = this.finish()
+    return this.compiled
+  }
   private readonly fill: Program
   private readonly line: Program
   private readonly dot: Program
@@ -386,11 +413,13 @@ export class Renderer {
     const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, depth: false, stencil: false, premultipliedAlpha: true, powerPreference: "high-performance", preserveDrawingBuffer: false })
     if (!gl) throw new Error("WebGL2 unavailable")
     this.gl = gl
-    this.fill = compile(gl, FILL_VS, FILL_FS)
-    this.line = compile(gl, LINE_VS, LINE_FS)
-    this.dot = compile(gl, DOT_VS, DOT_FS)
-    this.stalk = compile(gl, STALK_VS, STALK_FS)
-    this.bg = compile(gl, BG_VS, BG_FS)
+    const { programs: p, finish } = compileAll(gl, { fill: [FILL_VS, FILL_FS], line: [LINE_VS, LINE_FS], dot: [DOT_VS, DOT_FS], stalk: [STALK_VS, STALK_FS], bg: [BG_VS, BG_FS] })
+    this.finish = finish
+    this.fill = p.fill
+    this.line = p.line
+    this.dot = p.dot
+    this.stalk = p.stalk
+    this.bg = p.bg
     gl.enable(gl.BLEND)
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
   }
