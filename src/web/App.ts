@@ -832,7 +832,7 @@ export const App = Html.component({
 
     const GroupTitle = (text: string, color: string, aside?: string) =>
       h.div.class("flex items-baseline gap-2 px-4 pb-1").children(
-        h.h2.class("text-[13px] font-semibold").attr("style", `color:${color}`).children(text),
+        h.h2.class("group-title").attr("style", `--accent:${color}`).children(text),
         aside && h.span.class("truncate text-xs text-slate-400").children(aside)
       )
 
@@ -872,7 +872,7 @@ export const App = Html.component({
             h.span.class("min-w-0 flex-1").children(h.span.class("rank-name").children(intent.title), h.span.class("rank-meta").children(intent.sub))
           ),
         found.things.length > 0 &&
-          h.section.children(GroupTitle("In the game", "#c4b5fd"), h.ul.class("px-1").children(found.things.map((t) => ThingRow(t, t.chapter)))),
+          h.section.children(GroupTitle("In the game", "#d9d3c5"), h.ul.class("px-1").children(found.things.map((t) => ThingRow(t, t.chapter)))),
         places.length > 0 &&
           h.section.children(GroupTitle(NEAR_ME.test(model.query) && me ? "Closest" : "Places", "#7dd3fc"), h.ul.class("px-1").children(places.map(LocalPlaceRow))),
         found.categories.length > 0 &&
@@ -917,7 +917,7 @@ export const App = Html.component({
           ),
         things.length > 0 &&
           h.section.children(
-            GroupTitle("In the game", "#c4b5fd"),
+            GroupTitle("In the game", "#d9d3c5"),
             h.ul.class("px-1").children(things.map((e) => ThingRow(e, chapterOf(e).chapter)))
           ),
         model.suggest && model.suggest.vehicles.length > 0 &&
@@ -994,10 +994,10 @@ export const App = Html.component({
         h.header.class("card-head").children(
           blip(p.category, detail.hit.layer, color, "big"),
           h.div.class("min-w-0 flex-1").children(
-            h.p.class("text-[13px] font-semibold").attr("style", `color:${color}`).children(detail.category.name),
             h.h2.class("title text-white").children(p.name),
-            h.p.class("mt-0.5 truncate text-[13px] text-slate-400").children(
-              [p.area[0], model.me ? `${fmtDistance(distance(p.position, model.me))} away` : null].filter(Boolean).join(", ")
+            h.p.class("card-sub").children(
+              h.span.class("kind").children(detail.category.name),
+              [p.area[0], model.me ? `${fmtDistance(distance(p.position, model.me))} away` : null].filter(Boolean).map((t) => `, ${t}`).join("")
             )
           ),
           h.button.class("close").attr("aria-label", `Close ${p.name}`).on("click", AppMessage.ClosedPlace())
@@ -1053,14 +1053,16 @@ export const App = Html.component({
       const e = detail.entity
       const places = placesOf(detail)
       const isVehicle = e.type === "vehicle"
-      const accent = model.intent ? intentColor(model.intent) : "#c4b5fd"
+      const accent = model.intent ? intentColor(model.intent) : "#d9d3c5"
       const kind = isVehicle ? vehicleRow(e).kind : e.type === "robbery" ? scoreRow(e).kind : null
       return h.article.class("card rise flex flex-col gap-4 pb-2").attr("style", `--accent:${accent}`).onMount(AttachSwipe({}).pipe(Mount.map(() => AppMessage.SwipedCard()))).children(
         h.header.class("card-head").children(
           h.div.class("min-w-0 flex-1").children(
-            h.p.class("card-kind").children(kind ?? TYPE_NAME[e.type] ?? e.type),
             h.h2.class("title text-white").children(e.name),
-            e.area && e.area.length > 0 && h.p.class("mt-0.5 truncate text-[13px] text-slate-400").children(e.area[0])
+            h.p.class("card-sub").children(
+              h.span.class("kind").children(kind ?? TYPE_NAME[e.type] ?? e.type),
+              e.area && e.area.length > 0 ? `, ${e.area[0]}` : ""
+            )
           ),
           h.button.class("close").attr("aria-label", `Close ${e.name}`).on("click", AppMessage.ClosedEntity())
         ),
@@ -1194,7 +1196,6 @@ export const App = Html.component({
 
     const IntentHead = (intent: IntentId, aside?: string | false) =>
       h.header.class("intent-head").attr("style", `--accent:${intentColor(intent)}`).children(
-        h.span.class("intent-icon").attr("aria-hidden", "true").children(h.i.class("ico").attr("style", iconMask(intent))),
         h.div.class("min-w-0 flex-1").children(
           h.h2.class("title text-white").children(INTENT_TITLE[intent]),
           aside && h.p.class("mt-0.5 text-[13px] text-slate-400").children(aside)
@@ -1299,7 +1300,7 @@ export const App = Html.component({
           ? h.div.class("flex flex-col gap-5").children(
             model.plan.sections.filter((section) => section.candidates.length > 0).map((section) =>
               h.section.key(section.kind).children(
-                GroupTitle(PLAN_SECTION[section.kind] ?? section.kind, "#5ad7ff", section.total > section.candidates.length ? `${section.total}` : undefined),
+                GroupTitle(PLAN_SECTION[section.kind] ?? section.kind, "#7fd1b9", section.total > section.candidates.length ? `${section.total}` : undefined),
                 h.ul.class("px-1").children(
                   section.candidates.map((c) =>
                     h.li.key(c.id).children(

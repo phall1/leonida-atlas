@@ -544,3 +544,13 @@ html:active-view-transition-type(card-back)::view-transition-new(sheet-body) { a
 
 /* Headlines in the sheet: the display face, set large (DESIGN.md type scale). */
 .title { font: 800 30px/1.02 var(--display); letter-spacing: -.005em; }
+
+/* Under a card's headline: what it is (its colour as a mark), then where. */
+.card-sub { margin: 6px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: var(--salt); }
+.card-sub .kind { color: var(--bleach); font-weight: 600; }
+.card-sub .kind::before { content: ""; display: inline-block; width: 8px; height: 8px; margin: 0 7px 1px 0; border-radius: 50%; background: var(--accent, var(--salt)); }
+.intent-head { padding-top: 8px; }
+
+/* Section heads in the sheet: display face, a small mark in the section colour. */
+.group-title { display: flex; align-items: center; gap: 8px; margin: 0; font: 800 20px/1.1 var(--display); color: var(--bleach); }
+.group-title::before { content: ""; width: 8px; height: 8px; background: var(--accent); }

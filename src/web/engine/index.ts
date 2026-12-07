@@ -209,7 +209,7 @@ export class MapEngine {
     this.canvas.setAttribute("aria-label", "Map of Leonida")
     container.appendChild(this.canvas)
     this.renderer = new Renderer(this.canvas)
-    this.overlay = new Overlay(container)
+    this.overlay = new Overlay(container, () => this.request())
     this.resize()
     this.observer = new ResizeObserver(() => {
       if (this.destroyed) return
@@ -1443,6 +1443,7 @@ export class MapEngine {
     this.renderer.gl.getExtension("WEBGL_lose_context")?.loseContext()
     this.canvas.remove()
     this.overlay.canvas.remove()
+    this.overlay.destroy()
     this.listeners.clear()
   }
 }

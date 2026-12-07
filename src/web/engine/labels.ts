@@ -20,15 +20,17 @@ export type Label = {
 
 export type LabelStyle = "city" | "area" | "minor" | "place" | "result"
 
-const FONT = `system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`
+/** The app's faces (DESIGN.md), when the page has them; the system's otherwise (an embed without the fonts). */
+const FONT = `"Atlas Text", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`
+const DISPLAY = `"Atlas Display", "Arial Narrow", ${FONT}`
 
 /** Map type in sentence case, the way a good road atlas sets it: weight and size carry the hierarchy, not tracking. */
 const STYLES: Record<LabelStyle, { font: string; color: string; halo: string; haloWidth: number; upper: boolean; spacing: number; maxWidth: number }> = {
-  city: { font: `650 16px ${FONT}`, color: "#fff7ef", halo: "rgba(9,14,26,0.82)", haloWidth: 3.5, upper: false, spacing: 0.2, maxWidth: 220 },
-  area: { font: `550 12.5px ${FONT}`, color: "#d3d9e4", halo: "rgba(9,14,26,0.78)", haloWidth: 3, upper: false, spacing: 0.1, maxWidth: 150 },
-  minor: { font: `500 11px ${FONT}`, color: "#9aa6b8", halo: "rgba(9,14,26,0.72)", haloWidth: 2.6, upper: false, spacing: 0.1, maxWidth: 130 },
-  place: { font: `600 11.5px ${FONT}`, color: "#eef1f6", halo: "rgba(9,14,26,0.9)", haloWidth: 3, upper: false, spacing: 0, maxWidth: 150 },
-  result: { font: `650 12.5px ${FONT}`, color: "#ffffff", halo: "rgba(9,14,26,0.95)", haloWidth: 3.5, upper: false, spacing: 0, maxWidth: 170 }
+  city: { font: `800 19px ${DISPLAY}`, color: "#f1eadc", halo: "rgba(8,13,12,0.85)", haloWidth: 3.5, upper: false, spacing: 0.3, maxWidth: 220 },
+  area: { font: `600 12.5px ${FONT}`, color: "#d9d3c5", halo: "rgba(8,13,12,0.8)", haloWidth: 3, upper: false, spacing: 0.1, maxWidth: 150 },
+  minor: { font: `500 11px ${FONT}`, color: "#9ea89f", halo: "rgba(8,13,12,0.74)", haloWidth: 2.6, upper: false, spacing: 0.1, maxWidth: 130 },
+  place: { font: `600 11.5px ${FONT}`, color: "#ece5d7", halo: "rgba(8,13,12,0.9)", haloWidth: 3, upper: false, spacing: 0, maxWidth: 150 },
+  result: { font: `700 12.5px ${FONT}`, color: "#f1eadc", halo: "rgba(8,13,12,0.95)", haloWidth: 3.5, upper: false, spacing: 0, maxWidth: 170 }
 }
 
 /** Labels keep this far from the screen's edges; a name that would be cut off is not drawn. */
@@ -66,7 +68,7 @@ export class Overlay {
   private shelfY = 0
   private shelfH = 0
 
-  constructor(parent: HTMLElement) {
+  constructor(parent: HTMLElement, private readonly redraw: () => void = () => {}) {
     this.canvas = document.createElement("canvas")
     this.canvas.className = "atlas-overlay"
     parent.appendChild(this.canvas)
@@ -75,6 +77,26 @@ export class Overlay {
     this.atlas.width = ATLAS
     this.atlas.height = ATLAS
     this.atlasCtx = this.atlas.getContext("2d")!
+    // A face that arrives after the first labels: draw them again in it.
+    document.fonts?.addEventListener("loadingdone", this.fontsLoaded)
+  }
+
+  /** Forgets every rasterised label (they are drawn again as they are next shown). */
+  private flush() {
+    this.sprites.clear()
+    this.atlasCtx.clearRect(0, 0, ATLAS, ATLAS)
+    this.shelfX = 0
+    this.shelfY = 0
+    this.shelfH = 0
+  }
+
+  private readonly fontsLoaded = () => {
+    this.flush()
+    this.redraw()
+  }
+
+  destroy() {
+    document.fonts?.removeEventListener("loadingdone", this.fontsLoaded)
   }
 
   resize(width: number, height: number, dpr: number) {
@@ -124,13 +146,7 @@ export class Overlay {
       this.shelfY += this.shelfH
       this.shelfH = 0
     }
-    if (this.shelfY + ph > ATLAS) {
-      this.sprites.clear()
-      this.atlasCtx.clearRect(0, 0, ATLAS, ATLAS)
-      this.shelfX = 0
-      this.shelfY = 0
-      this.shelfH = 0
-    }
+    if (this.shelfY + ph > ATLAS) this.flush()
     const sx = this.shelfX
     const sy = this.shelfY
     this.shelfX += pw
