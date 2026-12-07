@@ -6,6 +6,7 @@ The code in this repository is MIT (see `LICENSE`). The data is not all under on
 |---|---|---|---|
 | `gtavimap` | [GTAVIMap](https://jeanropke.github.io/GTAVIMap/) by jeanropke | "You may reuse the data collected by GTAVIMap, subject to the rights of the game's owners." | Location data from GTAVIMap (jeanropke.github.io/GTAVIMap) |
 | `gtadb` | [GTA VI Landmarks Data](https://map.gtadb.org) | CC BY 4.0 | GTA VI Landmarks Data (CC BY 4.0), https://map.gtadb.org |
+| `open-gta6-map` | [Open GTA 6 Map](https://github.com/fbritoferreira/gta6) (building footprints) | CC BY 4.0 | Map data from Open GTA 6 Map (fbritoferreira), CC BY 4.0, https://github.com/fbritoferreira/gta6 |
 | `gta6help` | [GTA6Help Leonida data](https://gta6help.com/map/data/) | CC BY 4.0 | GTA6Help (https://gta6help.com/map/data/), CC BY 4.0 |
 | `atlasgta` | [GTA Atlas data feed](https://atlasgta.com/data/index.json) | CC BY-SA 4.0 | GTA Atlas (https://atlasgta.com), CC BY-SA 4.0 |
 | `durtyfree-vi` | [DurtyFree GTA VI data dumps](https://github.com/DurtyFree/gta-vi-data-dumps) | No licence stated. Used only for reference facts: model names, classes, flags. | Vehicle, weapon and wildlife metadata from DurtyFree/gta-vi-data-dumps |
@@ -18,7 +19,7 @@ The code in this repository is MIT (see `LICENSE`). The data is not all under on
 What that means in practice:
 
 - **Facts sourced from `atlasgta` are share-alike (CC BY-SA 4.0).** This includes mission order and chapters, garage prices and capacity, vehicle and weapon ratings, and characters. If you redistribute those facts, or a database built from them, release it under CC BY-SA 4.0 too. Each fact's `source` field and each `alternatives[].source` identify which claims have these terms.
-- **CC BY 4.0 sources** (`gtadb`, `gta6help`, `community`): attribution is required. Keep the credit line.
+- **CC BY 4.0 sources** (`gtadb`, `gta6help`, `open-gta6-map`, `community`): attribution is required. Keep the credit line.
 - **Reviewed gameplay facts** in `data/evidence/` contain Atlas-authored descriptions and individual reported facts with deep links to the underlying walkthroughs. `corroboratedBy` cites a second publication of the same value; shared upstream reporting is possible.
 - **GTABase page facts** come from plain parsing of the labelled fields on selected, cached pages: vehicle pages in the Super, Sports, Commercial, Industrial, Vans and Pickups classes, and the story mission pages GTA Atlas also lists. Each value's `note` is its page URL. Only numbers, names, yes/no flags and short reward labels are kept; descriptions and walkthroughs are not read. GTABase's 0-10 ratings are in-game ratings and stay separate from `topSpeed`; its trunk "Storage" value is recorded as `cargoCapacity` with a note that the unit is not stated.
 - **No Rockstar Games artwork, icons or map imagery is included.** The basemap is vector shapes traced from community map tiles. GTA VI, Leonida and the in-game names are trademarks of Take-Two Interactive. This is a fan project, not affiliated with Rockstar Games or Take-Two Interactive.

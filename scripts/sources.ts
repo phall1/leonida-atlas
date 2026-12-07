@@ -99,6 +99,15 @@ export const sources = {
     description: "Reviewed individual acquisition claims reported by GTA6Help.",
     retrievedAt: "2026-12-06"
   },
+  "open-gta6-map": {
+    id: "open-gta6-map",
+    name: "Open GTA 6 Map (fbritoferreira)",
+    url: "https://github.com/fbritoferreira/gta6",
+    license: "CC BY 4.0",
+    attribution: "Map data from Open GTA 6 Map (fbritoferreira), CC BY 4.0 — https://github.com/fbritoferreira/gta6",
+    description: "Building footprints traced from the in-game map tiles (data/surface.json, layer building). No heights.",
+    retrievedAt: "2026-12-07"
+  },
   community: {
     id: "community",
     name: "Leonida Atlas contributors",

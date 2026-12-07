@@ -36,7 +36,7 @@ import {
   tileOrigin,
   tileSize
 } from "../../src/world/format.ts"
-import { buildingFiles, centreOf, loadBuildings, toWorldBuilding } from "./buildings.ts"
+import { buildingFiles, centreOf, loadBuildings, roofEvidence, toWorldBuilding } from "./buildings.ts"
 import { type Grid, sample } from "./raster.ts"
 import { fields as distanceFields, type HeightSample, heightfield, type Line, type Polygon, rasterMasks } from "./terrain.ts"
 
@@ -338,9 +338,12 @@ for (const { level, classes, tolerance } of ROAD_LEVELS) {
 
 /** Recorded buildings: level 2 owns all; level 1 the tall or large; level 0 the towers. */
 const recorded = await loadBuildings({ sources: new Set(atlas.sources.map((s) => s.id)), places: new Set(atlas.places.map((p) => p.id)) })
-const buildings = recorded.flatMap((file) => file.buildings.map((b) => toWorldBuilding(b, groundAt)))
+const roofPlaces = atlas.places.flatMap((p) =>
+  p.position.z === undefined || NOT_GROUND.has(p.category) || p.category.startsWith("wildlife") ? [] : [{ x: p.position.x, y: p.position.y, z: p.position.z }]
+)
+const { buildings, raised: fromPlaces } = roofEvidence(recorded.flatMap((file) => file.buildings.map((b) => toWorldBuilding(b, groundAt))), roofPlaces)
 const knownHeights = buildings.filter((b) => b.known).length
-log(`${buildings.length} recorded buildings, ${knownHeights} with a known height`)
+log(`${buildings.length} recorded buildings, ${knownHeights} with a height (${fromPlaces} from places recorded on them)`)
 const BUILDING_LEVELS: ReadonlyArray<{ level: number; keep: (b: Building) => boolean }> = [
   { level: 0, keep: (b) => b.known && b.height >= 100 },
   { level: 1, keep: (b) => b.known && b.height >= 30 },

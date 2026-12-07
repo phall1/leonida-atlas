@@ -11,7 +11,7 @@ import { Schema } from "effect"
 import { type BuildingsFile, buildingProblems, BuildingsFile as BuildingsFileSchema, footprintProblems } from "../src/domain/Buildings.ts"
 import { METRES_PER_DEGREE } from "../src/world/format.ts"
 import { buildingGeometry, insideFootprint } from "../src/world/meshes.ts"
-import { buildingFiles, loadBuildings, toWorldBuilding } from "../scripts/world/buildings.ts"
+import { buildingFiles, loadBuildings, roofEvidence, toWorldBuilding } from "../scripts/world/buildings.ts"
 
 const root = new URL("../", import.meta.url).pathname
 const atlas = (await Bun.file(`${root}data/atlas.json`).json()) as { sources: Array<{ id: string }>; places: Array<{ id: string }> }
@@ -78,6 +78,21 @@ describe("world buildings", () => {
     expect(b.known).toBe(false)
     expect(b.z).toBe(3)
     expect(b.height).toBeLessThan(2)
+  })
+
+  test("a place recorded on an unknown-height building raises it to that place, never higher", () => {
+    const plate = toWorldBuilding({ id: "community:a", footprint: square(0, 0, 20), height: { status: "unknown" }, base: 2 }, () => 0)
+    const known = toWorldBuilding({ id: "community:b", footprint: square(100, 0, 20), height: { value: 10, status: "estimated" }, base: 0 }, () => 0)
+    const { buildings, raised } = roofEvidence([plate, known], [
+      { x: 10, y: 10, z: 42 },
+      { x: 30, y: 10, z: 90 }, // outside the footprint
+      { x: 110, y: 10, z: 80 } // a recorded height is kept
+    ])
+    expect(raised).toBe(1)
+    expect(buildings[0]).toMatchObject({ height: 40, known: true })
+    expect(buildings[1]).toMatchObject({ height: 10 })
+    const street = roofEvidence([plate], [{ x: 10, y: 10, z: 3 }])
+    expect(street.buildings[0]!.known).toBe(false)
   })
 
   test("extrusion makes a wall per edge and a triangulated roof", () => {

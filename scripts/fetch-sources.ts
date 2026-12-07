@@ -86,6 +86,7 @@ const staticTargets: ReadonlyArray<Target> = [
   { url: `${HASH_DATABASE}/game/vehicles.tsv`, file: hashDatabaseVehicleFile },
   { url: `${HASH_DATABASE}/save/gang_operations.tsv`, file: hashDatabaseGangFile },
   { url: `${GTADB_RAW}/map/data/6/landmarks.json`, file: "gtadb/landmarks.json" },
+  { url: "https://raw.githubusercontent.com/fbritoferreira/gta6/main/public/data/surface.json", file: "open-gta6-map/surface.json" },
   ...["vehicles", "weapons", "animalTunings", "pickups", "vehicleColors"].map((name) => ({
     url: `${DURTYFREE_VI}/${name}.json`,
     file: `durtyfree-vi/${name}.json`

@@ -46,8 +46,8 @@ export const BuildingsFile = Schema.Struct({
 })
 export type BuildingsFile = typeof BuildingsFile.Type
 
-/** Generous bounds around the known map, in game metres (the curated places use the same). */
-export const LEONIDA_BOUNDS = { minX: -8000, maxX: 8000, minY: -8000, maxY: 12000 } as const
+/** Generous bounds around the land (the basemap reaches x ≈ −9600), in game metres. */
+export const LEONIDA_BOUNDS = { minX: -10000, maxX: 8000, minY: -8500, maxY: 12000 } as const
 
 /** Tallest plausible building, metres. */
 export const MAX_HEIGHT = 600

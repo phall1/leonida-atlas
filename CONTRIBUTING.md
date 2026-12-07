@@ -48,7 +48,7 @@ The 3D world draws only buildings recorded in `data/buildings/`. Nothing is gene
 2. Convert and check: `bun run buildings:import traced.geojson --source community`. This writes `data/buildings/community.json`. Pass `--status` to give every height the same status. A height with no status is refused.
 3. `bun run world:build`, then look at `/3d/`. `bun run check` (`test/buildings.test.ts`) validates every file as CI does: schema, ids, sources, places, footprints inside Leonida, not self-crossing, and a height that agrees with its status.
 
-A footprint without a height is fine: it is drawn as a flat plate, and its height stays `unknown`. Trace footprints yourself or take them from a source that allows reuse. Do not use models or collision meshes taken from the game files.
+A footprint without a height is fine: its height stays `unknown`. The 3D world draws it up to the highest place recorded inside it (a lower bound), or as a flat plate when there is none. `data/buildings/open-gta6-map.json` is imported from [Open GTA 6 Map](https://github.com/fbritoferreira/gta6) (CC BY 4.0); refresh it with `bun run data:fetch`, then `bun run buildings:import .cache/sources/open-gta6-map/surface.json --source open-gta6-map --crs open-gta6-map --layer building --skip-invalid`. Trace footprints yourself or take them from a source that allows reuse. Do not use models or collision meshes taken from the game files.
 
 ## Rules for facts
 
