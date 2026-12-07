@@ -15,3 +15,5 @@
 **Measured:** 768 distinct collectible names in the local dataset. At 390 × 844, the first lock button ended at y=523 and the receiver was playable at 76 ms in one cold local Chrome run. Built HTML and its JavaScript total about 75 kB gzip before data requests; the coastline loads after the puzzle is playable. The lab makes no main-map shell or world-pack requests.
 
 **Remaining:** coordinator deployment and a live smoke test. Native sharing and audio on physical iOS hardware were not checked. Shared seeds pin the date or custom frequency; replay also depends on the current Atlas dataset.
+
+**Local preview:** Run `bun run db:local && PORT=8916 bun src/local.ts`, then `bunx vite preview --config src/lab/drift/vite.local.ts --port 8917 --strictPort` after building. Open `http://localhost:8917/lab/drift/`. If 8916 is busy, pick a free API port and pass it as `DRIFT_ATLAS_PORT` to Vite as well.
