@@ -2,7 +2,8 @@
  * Builds the 3D world's streaming tiles into `public/3d/` from our own data:
  * the traced basemap (land, landcover, roads with heights) and the places'
  * recorded heights. Nothing here comes from Rockstar's assets; terrain, coast,
- * city blocks and buildings are interpolated or generated procedurally.
+ * and roads are interpolated from it. There are no buildings: no source we
+ * may use records their footprints or heights, and we do not invent them.
  *
  *   bun scripts/world/build.ts            # build (skips when inputs are unchanged)
  *   bun scripts/world/build.ts --force    # rebuild
@@ -15,7 +16,6 @@
  */
 import { mkdir, rm } from "node:fs/promises"
 import {
-  type Building,
   encodeTile,
   FIELD,
   FIELDS,
@@ -35,8 +35,7 @@ import {
   tileOrigin,
   tileSize
 } from "../../src/world/format.ts"
-import { generateCity, rng } from "./city.ts"
-import { blurField, cellAt, type Grid, sample, worldGrid } from "./raster.ts"
+import { cellAt, type Grid, sample, worldGrid } from "./raster.ts"
 import { fields as distanceFields, type HeightSample, heightfield, type Line, type Polygon, rasterMasks, roadMask } from "./terrain.ts"
 
 const args = new Set(process.argv.slice(2))
@@ -67,7 +66,6 @@ const INPUTS = [
   "data/atlas.json",
   "scripts/world/build.ts",
   "scripts/world/terrain.ts",
-  "scripts/world/city.ts",
   "scripts/world/raster.ts",
   "src/world/format.ts"
 ]
@@ -242,79 +240,6 @@ for (const l of lines) {
 }
 log(`${worldRoads.filter((r) => r.elevated).length} elevated roads`)
 
-// 4. Density and rooftop evidence for the city.
-const densityGrid = worldGrid(32)
-const counts = new Float32Array(densityGrid.w * densityGrid.h)
-const EXCLUDE_DENSITY = (c: string) => c.startsWith("wildlife") || c.startsWith("spawn-boat") || c === "meteorites" || c === "doubloons"
-for (const p of atlas.places) {
-  if (EXCLUDE_DENSITY(p.category)) continue
-  const ix = Math.floor((p.position.x - ORIGIN.x) / 32)
-  const iy = Math.floor((p.position.y - ORIGIN.y) / 32)
-  if (ix >= 0 && iy >= 0 && ix < densityGrid.w && iy < densityGrid.h) counts[iy * densityGrid.w + ix]! += 1
-}
-const blurred = blurField(densityGrid, counts, 4, 3)
-const urbanValues: Array<number> = []
-for (let iy = 0; iy < densityGrid.h; iy++) for (let ix = 0; ix < densityGrid.w; ix++) {
-  const x = (ix + 0.5) * 32 + ORIGIN.x
-  const y = (iy + 0.5) * 32 + ORIGIN.y
-  if (cellAt(masks.grid, masks.urban, x, y) && blurred[iy * densityGrid.w + ix]! > 0) urbanValues.push(blurred[iy * densityGrid.w + ix]!)
-}
-urbanValues.sort((a, b) => a - b)
-const densityTop = urbanValues[Math.floor(urbanValues.length * 0.995)] ?? 1
-const densityAt = (x: number, y: number) => Math.min(1, Math.max(0, sample(densityGrid, blurred, x, y) / densityTop)) ** 0.8
-
-const roofs = new Map<string, Array<{ x: number; y: number; e: number }>>()
-const roofKey = (cx: number, cy: number) => `${cx},${cy}`
-let roofCount = 0
-for (const p of atlas.places) {
-  const z = p.position.z
-  if (z === undefined || NOT_GROUND.has(p.category) || p.category.startsWith("wildlife")) continue
-  if (!cellAt(masks.grid, masks.urban, p.position.x, p.position.y)) continue
-  const e = z - groundAt(p.position.x, p.position.y)
-  if (e < 9 || e > 260) continue
-  const k = roofKey(Math.floor(p.position.x / 40), Math.floor(p.position.y / 40))
-  const list = roofs.get(k) ?? []
-  list.push({ x: p.position.x, y: p.position.y, e })
-  roofs.set(k, list)
-  roofCount++
-}
-const rooftopAt = (x: number, y: number) => {
-  let best = 0
-  const cx = Math.floor(x / 40)
-  const cy = Math.floor(y / 40)
-  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
-    for (const r of roofs.get(roofKey(cx + i, cy + j)) ?? []) if (Math.hypot(r.x - x, r.y - y) < 28) best = Math.max(best, r.e)
-  }
-  return best
-}
-const roofList = [...roofs.values()].flat()
-/** The skyline envelope: each rooftop says buildings around it reach about its height, fading over ~350 m. */
-const skylineAt = (x: number, y: number) => {
-  let best = 0
-  for (const r of roofList) {
-    if (r.e < 20) continue
-    const d2 = (r.x - x) ** 2 + (r.y - y) ** 2
-    if (d2 > 900 * 900) continue
-    best = Math.max(best, r.e * Math.exp(-d2 / (350 * 350)))
-  }
-  return best
-}
-log(`${roofCount} places recorded above the ground in urban areas`)
-
-const buildings = generateCity({
-  grid: masks.grid,
-  urban: masks.urban,
-  land: masks.land,
-  roads: roadsMask,
-  lines,
-  ground: groundAt,
-  coast: coastAt,
-  sand: (x, y) => sample(masks.grid, sdf.sand, x, y),
-  density: densityAt,
-  rooftop: rooftopAt,
-  skyline: skylineAt
-})
-log(`${buildings.length} buildings, tallest ${Math.max(...buildings.map((b) => b.height)).toFixed(0)} m`)
 
 // 5. Which tiles exist: every root tile, and the children of any tile within 1.5 km of land.
 const refinable = (level: number, col: number, row: number) => {
@@ -337,7 +262,7 @@ for (let level = 1; level <= MAX_LEVEL; level++) {
 }
 log(`tiles per level: ${tiles.map((t) => t.length).join(", ")}`)
 
-// 6. Assign roads and buildings to tiles. Roads are cut into ≤ 240 m pieces, owned by the tile under their middle.
+// 6. Assign roads to tiles. Roads are cut into ≤ 240 m pieces, owned by the tile under their middle.
 const simplify = (pts: ReadonlyArray<[number, number, number]>, tolerance: number): Array<[number, number, number]> => {
   if (pts.length < 3) return [...pts]
   const keep = new Uint8Array(pts.length)
@@ -405,22 +330,6 @@ for (const { level, classes, tolerance } of ROAD_LEVELS) {
     }
   }
 }
-/** Buildings: level 2 owns all; level 1 the taller half of the skyline; level 0 the towers. */
-const BUILDING_LEVELS: ReadonlyArray<{ level: number; min: (b: Building) => boolean }> = [
-  { level: 0, min: (b) => b.height >= 40 || b.width * b.depth >= 3000 },
-  { level: 1, min: (b) => b.height >= 12 || b.width * b.depth >= 900 },
-  { level: 2, min: () => true }
-]
-const buildingsByTile = new Map<string, Array<Building>>()
-for (const { level, min } of BUILDING_LEVELS) {
-  for (const b of buildings) {
-    if (!min(b)) continue
-    const key = `${level}/${ownerOf(level, b.x, b.y)}`
-    const list = buildingsByTile.get(key) ?? []
-    list.push(b)
-    buildingsByTile.set(key, list)
-  }
-}
 
 // 7. Encode tiles.
 await rm(`${OUT}/t`, { recursive: true, force: true })
@@ -475,7 +384,7 @@ for (let level = 0; level <= MAX_LEVEL; level++) {
       maxHeight,
       fields,
       roads: roadsByTile.get(key) ?? [],
-      buildings: buildingsByTile.get(key) ?? []
+      buildings: []
     }
     const gz = Bun.gzipSync(encodeTile(tile), { level: 9 })
     bytes += gz.length
@@ -529,7 +438,7 @@ const manifest: Manifest = {
   bounds: { minX: -9600, minY: -7936, maxX: 2432, maxY: 9472 },
   regions: atlas.regions.map((r) => ({ name: r.name, kind: r.kind, x: Math.round(r.position.x), y: Math.round(r.position.y), importance: r.importance })),
   heights: { min: Math.round(worldMin * 10) / 10, max: Math.round(worldMax * 10) / 10 },
-  counts: { buildings: buildings.length, roads: worldRoads.length, pois: poiCount, tiles: tileKeys.flat().length, bytes }
+  counts: { buildings: 0, roads: worldRoads.length, pois: poiCount, tiles: tileKeys.flat().length, bytes }
 }
 await Bun.write(`${OUT}/world.json`, JSON.stringify(manifest))
 log(`wrote ${tileKeys.flat().length} tiles, ${(bytes / 1e6).toFixed(1)} MB gzipped`)
@@ -539,7 +448,6 @@ if (args.has("--preview")) {
   await mkdir(".cache/world", { recursive: true })
   const g: Grid = terrain.grid
   const rgb = new Uint8Array(g.w * g.h * 3)
-  const random = rng(1)
   for (let y = 0; y < g.h; y++) for (let x = 0; x < g.w; x++) {
     const i = (g.h - 1 - y) * g.w + x
     const h = terrain.heights[y * g.w + x]!
@@ -548,13 +456,6 @@ if (args.has("--preview")) {
     const shade = Math.max(0, Math.min(1, 0.6 + (hx - hy) * 0.15))
     const base = h < 0 ? [20, 60 + Math.max(0, 40 + h * 3), 110 + Math.max(0, 60 + h * 4)] : [80 + h * 0.8, 110 + h * 0.5, 70 + h * 0.6]
     for (let k = 0; k < 3; k++) rgb[i * 3 + k] = Math.max(0, Math.min(255, base[k]! * shade))
-  }
-  for (const b of buildings) {
-    const x = Math.floor((b.x - ORIGIN.x) / 16)
-    const y = g.h - 1 - Math.floor((b.y - ORIGIN.y) / 16)
-    if (x < 0 || y < 0 || x >= g.w || y >= g.h) continue
-    const v = Math.min(255, 120 + b.height * 2)
-    rgb.set([v, v * 0.9, v * 0.8 * random()], (y * g.w + x) * 3)
   }
   await Bun.write(".cache/world/heights.png", encodePng(rgb, g.w, g.h))
   log("preview at .cache/world/heights.png")

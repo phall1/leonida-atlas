@@ -316,8 +316,8 @@ export class World extends Group {
   private grow(node: Node) {
     const tile = node.tile!
     const parent = this.nodes.get(`2/${node.col >> 1}_${node.row >> 1}`)
-    const { blocked, nearRoad } = occupancy(tile, parent?.tile ? [parent.tile] : [])
-    const { palms, trees } = plants(tile, blocked, nearRoad)
+    const { blocked } = occupancy(tile, parent?.tile ? [parent.tile] : [])
+    const { palms, trees } = plants(tile, blocked)
     const group = new Group()
     group.name = `plants ${node.key}`
     group.matrixAutoUpdate = false

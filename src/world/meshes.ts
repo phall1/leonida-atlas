@@ -388,14 +388,12 @@ const hash = (a: number, b: number) => {
 export type Plant = { readonly x: number; readonly y: number; readonly z: number; readonly scale: number; readonly turn: number }
 
 /**
- * Where plants grow in a level-3 tile: forest, wetland, beaches, and palms
- * lining city streets. `blocked` says whether a point is on a road or under a
- * building; `nearRoad` whether it is at a kerb.
+ * Where plants grow in a level-3 tile: only inside the vegetation and wetland
+ * the basemap traces. `blocked` says whether a point is on a road.
  */
 export const plants = (
   tile: Tile,
-  blocked: (x: number, y: number) => boolean,
-  nearRoad: (x: number, y: number) => boolean
+  blocked: (x: number, y: number) => boolean
 ): { palms: Array<Plant>; trees: Array<Plant> } => {
   const palms: Array<Plant> = []
   const trees: Array<Plant> = []
@@ -418,23 +416,11 @@ export const plants = (
       const urban = fieldAt(tile, 3, x, y)
       const wet = fieldAt(tile, 4, x, y)
       const roll = hash(x * 0.37, y * 0.91)
+      // Only where the traced map shows vegetation: streets, beaches and open ground get nothing invented.
+      if (urban > 0 || sand > 0 || land < 50 || blocked(x, y)) continue
       let kind: "palm" | "tree" | undefined
-      if (urban > 0) {
-        if (blocked(x, y)) continue
-        if (nearRoad(x, y)) kind = roll < 0.75 ? "palm" : undefined
-        else kind = roll < 0.16 ? (roll < 0.11 ? "palm" : "tree") : undefined
-      } else if (sand > 0 || land < 50) {
-        if (blocked(x, y)) continue
-        kind = roll < 0.2 ? "palm" : undefined
-      } else if (forest > 0) {
-        if (blocked(x, y)) continue
-        kind = roll < 0.85 ? (roll < 0.1 ? "palm" : "tree") : undefined
-      } else if (wet > 0) {
-        kind = roll < 0.18 ? "tree" : undefined
-      } else {
-        if (blocked(x, y)) continue
-        kind = roll < 0.1 ? "tree" : roll < 0.13 ? "palm" : undefined
-      }
+      if (forest > 0) kind = roll < 0.85 ? (roll < 0.1 ? "palm" : "tree") : undefined
+      else if (wet > 0) kind = roll < 0.18 ? "tree" : undefined
       if (!kind) continue
       const z = heightAt(tile, x, y)
       const scale = kind === "palm" ? 0.8 + hash(x, 3.1) * 0.6 : 0.7 + hash(y, 5.7) * 0.7
@@ -463,27 +449,19 @@ export const plantMatrices = (list: ReadonlyArray<Plant>): Float32Array => {
   return out
 }
 
-/** A coarse occupancy grid of a tile's area: roads and buildings, for placing plants. */
+/** A coarse occupancy grid of a tile's area: its roads, for placing plants. */
 export const occupancy = (tile: Tile, roadsFrom: ReadonlyArray<Tile>) => {
   const size = tileSize(tile.level)
   const { x: ox, y: oy } = tileOrigin(tile.level, tile.col, tile.row)
   const res = 2
   const n = Math.ceil(size / res)
   const grid = new Uint8Array(n * n)
-  const mark = (x: number, y: number, v: number) => {
+  const mark = (x: number, y: number) => {
     const i = Math.floor((x - ox) / res)
     const j = Math.floor((y - oy) / res)
-    if (i >= 0 && j >= 0 && i < n && j < n && grid[j * n + i]! < v) grid[j * n + i] = v
+    if (i >= 0 && j >= 0 && i < n && j < n) grid[j * n + i] = 1
   }
   for (const t of roadsFrom) {
-    for (const b of t.buildings) {
-      if (Math.abs(b.x - (ox + size / 2)) > size || Math.abs(b.y - (oy + size / 2)) > size) continue
-      const c = Math.cos(b.angle)
-      const s = Math.sin(b.angle)
-      for (let u = -b.width / 2 - 1; u <= b.width / 2 + 1; u += res * 0.7) {
-        for (let v = -b.depth / 2 - 1; v <= b.depth / 2 + 1; v += res * 0.7) mark(b.x + c * u - s * v, b.y + s * u + c * v, 2)
-      }
-    }
     for (const r of t.roads) {
       const half = (HALF_WIDTH[r.cls] ?? 3) + 1
       const p = r.points
@@ -500,7 +478,7 @@ export const occupancy = (tile: Tile, roadsFrom: ReadonlyArray<Tile>) => {
           const y = ay + ((by - ay) * q) / steps
           const nx = -(by - ay) / (len || 1)
           const ny = (bx - ax) / (len || 1)
-          for (let w = -half - 4; w <= half + 4; w += res * 0.8) mark(x + nx * w, y + ny * w, Math.abs(w) <= half ? 2 : 1)
+          for (let w = -half; w <= half; w += res * 0.8) mark(x + nx * w, y + ny * w)
         }
       }
     }
@@ -510,5 +488,5 @@ export const occupancy = (tile: Tile, roadsFrom: ReadonlyArray<Tile>) => {
     const j = Math.floor((y - oy) / res)
     return i >= 0 && j >= 0 && i < n && j < n ? grid[j * n + i]! : 0
   }
-  return { blocked: (x: number, y: number) => at(x, y) === 2, nearRoad: (x: number, y: number) => at(x, y) === 1 }
+  return { blocked: (x: number, y: number) => at(x, y) === 1 }
 }
