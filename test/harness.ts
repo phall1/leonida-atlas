@@ -5,7 +5,8 @@ import { unlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { HttpRouter, HttpServer } from "effect/http"
-import { atlasToSql, STATEMENT_SEPARATOR } from "../scripts/build/sql.ts"
+import { atlasToSql } from "../scripts/build/sql.ts"
+import { loadSql } from "../scripts/build/sqlite.ts"
 import { Atlas, RoadGraph } from "../src/atlas/Atlas.ts"
 import type { AtlasData } from "../src/domain/Atlas.ts"
 import { Routes } from "../src/server/Http.ts"
@@ -21,9 +22,7 @@ const build = async () => {
   const db = new Database(dbFile)
   process.once("exit", () => unlinkSync(dbFile))
   try {
-    db.transaction(() => {
-      for (const statement of sql.split(STATEMENT_SEPARATOR)) if (statement.trim()) db.run(statement)
-    })()
+    loadSql(db, sql)
   } finally {
     db.close()
   }

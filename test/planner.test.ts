@@ -5,7 +5,8 @@ import { Effect, Schema } from "effect"
 import { mkdtempSync, unlinkSync, rmdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { atlasToSql, STATEMENT_SEPARATOR } from "../scripts/build/sql.ts"
+import { atlasToSql } from "../scripts/build/sql.ts"
+import { loadSql } from "../scripts/build/sqlite.ts"
 import { makePlanner } from "../src/atlas/Planner.ts"
 import type { AtlasData } from "../src/domain/Atlas.ts"
 import type { Entity } from "../src/domain/Knowledge.ts"
@@ -28,9 +29,7 @@ beforeAll(async () => {
   const schema = await Bun.file(new URL("../src/atlas/schema.sql", import.meta.url)).text()
   const sql = atlasToSql({ ...data, entities: [...data.entities, chain("a", "b"), chain("b", "c"), chain("c", "b"), chain("d", "a", "follows")] }, schema, "test")
   const db = new Database(filename)
-  db.transaction(() => {
-    for (const statement of sql.split(STATEMENT_SEPARATOR)) if (statement.trim()) db.run(statement)
-  })()
+  loadSql(db, sql)
   db.close()
 })
 afterAll(() => { unlinkSync(filename); rmdirSync(dir) })

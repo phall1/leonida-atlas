@@ -1,7 +1,8 @@
 /**
- * Writes the store import from `data/atlas.json`: `data/atlas.sql` (for the
- * local SQLite copy) and, for the deploy, `public/data/atlas.sql.gz` with
- * `public/data/atlas-version.json`. The Durable Object re-imports whenever
+ * Writes the store import from `data/atlas.json` for the deploy:
+ * `public/data/atlas.sql.gz` with `public/data/atlas-version.json`, plus the
+ * edge snapshots and intent bundles. (`bun run db:local` builds the local
+ * SQLite copy from `data/atlas.json` itself.) The Durable Object re-imports whenever
  * the version (a hash of the script) changes. Offline.
  */
 import { BunRuntime, BunServices } from "@effect/platform-bun"
@@ -15,7 +16,8 @@ import { INTENT_BUNDLE_DIR, renderIntentBundles } from "../src/web/IntentData.ts
 import { AtlasData } from "../src/domain/Atlas.ts"
 import { LocalAtlas } from "../src/local.ts"
 import { Routes } from "../src/server/Http.ts"
-import { atlasToSql, STATEMENT_SEPARATOR } from "./build/sql.ts"
+import { atlasToSql } from "./build/sql.ts"
+import { loadSql } from "./build/sqlite.ts"
 
 const root = new URL("../", import.meta.url).pathname
 
@@ -25,9 +27,7 @@ const writeSnapshots = async (sql: string, layers: ReadonlyArray<string>) => {
   try {
     const filename = `${staging}/atlas.db`
     using db = new Database(filename)
-    db.transaction(() => {
-      for (const statement of sql.split(STATEMENT_SEPARATOR)) if (statement.trim()) db.run(statement)
-    })()
+    loadSql(db, sql)
     const quiet = HttpRouter.middleware(HttpMiddleware.withLoggerDisabled, { global: true })
     const { handler, dispose } = HttpRouter.toWebHandler(
       Routes.pipe(Layer.provide(quiet), Layer.provide(LocalAtlas(filename)), Layer.provide(HttpServer.layerServices))
@@ -63,7 +63,6 @@ Effect.gen(function*() {
   const gz = gzipSync(sql, { level: 9 })
   yield* fs.makeDirectory(`${root}public/data`, { recursive: true })
   const snapshots = yield* Effect.promise(() => writeSnapshots(sql, atlas.layers.map((layer) => layer.id)))
-  yield* fs.writeFileString(`${root}data/atlas.sql`, sql)
   yield* fs.writeFile(`${root}public/data/atlas.sql.gz`, gz)
   yield* fs.writeFileString(`${root}public/data/atlas-version.json`, JSON.stringify({ version, builtAt: atlas.builtAt, places: atlas.places.length }))
   yield* Console.log(`atlas ${version}: ${(sql.length / 1e6).toFixed(1)} MB SQL, ${(gz.length / 1e6).toFixed(1)} MB gzipped, ${atlas.places.length} places, ${snapshots} edge snapshots`)

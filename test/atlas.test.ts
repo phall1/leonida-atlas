@@ -3,7 +3,8 @@ import { beforeAll, describe, expect, test } from "bun:test"
 import { Effect, Layer } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
 import { Database } from "bun:sqlite"
-import { atlasToSql, STATEMENT_SEPARATOR } from "../scripts/build/sql.ts"
+import { atlasToSql } from "../scripts/build/sql.ts"
+import { loadSql } from "../scripts/build/sqlite.ts"
 import { Atlas, RoadGraph } from "../src/atlas/Atlas.ts"
 import { matchesWhere, parseWhere } from "../src/atlas/Entities.ts"
 import type { AtlasData } from "../src/domain/Atlas.ts"
@@ -18,9 +19,7 @@ beforeAll(async () => {
   const sql = atlasToSql(atlas, await Bun.file(`${root}src/atlas/schema.sql`).text(), "test")
   await Bun.write(file, "")
   const db = new Database(file)
-  db.transaction(() => {
-    for (const statement of sql.split(STATEMENT_SEPARATOR)) if (statement.trim()) db.run(statement)
-  })()
+  loadSql(db, sql)
   db.close()
 })
 
