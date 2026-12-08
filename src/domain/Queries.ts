@@ -41,7 +41,8 @@ export type SearchParams = typeof SearchParams.Type
 
 export const SearchResult = Schema.Struct({
   query: Schema.String,
-  total: Schema.Finite,
+  /** Every matching place; `hits` is the first `limit` of them. */
+  total: Schema.Finite.annotate({ description: "How many places match in all; hits holds the first `limit` of them" }),
   hits: Schema.Array(PlaceHit),
   categories: Schema.Array(Category),
   regions: Schema.Array(Region)

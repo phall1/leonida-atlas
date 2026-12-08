@@ -310,35 +310,34 @@ export class Atlas extends Context.Service<Atlas, {
         const distancePenalty = near ? sql`- (${sql.literal(distanceSql(num(near.x), num(near.y), "p."))}) / 4.0e8` : sql``
         const rank = sql`${categorySql} ${areaBoost(locations)} ${distancePenalty}`
         const filters = sql`${params.layer ? sql`AND p.layer = ${params.layer}` : sql``} ${params.category ? sql`AND p.category = ${params.category}` : sql``}`
-        const runFts = (match: string) =>
+        type Candidates = { readonly rows: ReadonlyArray<{ readonly json: string; readonly score: number }>; readonly count: Effect.Effect<number, SqlError.SqlError> }
+        const ftsFrom = (match: string) => sql`FROM places_fts JOIN places p ON p.id = places_fts.id WHERE places_fts MATCH ${match} ${filters}`
+        const placesFrom = (where: Statement.Fragment) => sql`FROM places p WHERE ${where} ${filters}`
+        const countOf = (from: Statement.Fragment) => sql<{ n: number }>`SELECT COUNT(*) AS n ${from}`.pipe(Effect.map((r) => r[0]?.n ?? 0))
+        const run = (score: Statement.Fragment, from: Statement.Fragment) =>
           sql<{ json: string; score: number }>`
-            SELECT p.json AS json, (-bm25(places_fts, 0, 10, 4, 3, 1) ${rank}) AS score
-            FROM places_fts JOIN places p ON p.id = places_fts.id
-            WHERE places_fts MATCH ${match}
-            ${filters}
+            SELECT p.json AS json, (${score} ${rank}) AS score
+            ${from}
             ORDER BY score DESC, p.id
-            LIMIT ${limit}`
-        const runPlaces = (where: Statement.Fragment) =>
-          sql<{ json: string; score: number }>`
-            SELECT p.json AS json, (0 ${rank}) AS score
-            FROM places p
-            WHERE ${where}
-            ${filters}
-            ORDER BY score DESC, p.id
-            LIMIT ${limit}`
+            LIMIT ${limit}`.pipe(Effect.map((rows): Candidates => ({ rows, count: countOf(from) })))
+        const runFts = (match: string) => run(sql`-bm25(places_fts, 0, 10, 4, 3, 1)`, ftsFrom(match))
+        const runPlaces = (where: Statement.Fragment) => run(sql`0`, placesFrom(where))
+        const none: Candidates = { rows: [], count: Effect.succeed(0) }
         const candidates = Effect.gen(function*() {
-          if (!groups.length) return locations.length ? yield* runPlaces(sql.or(locations.map(inRegion))) : []
+          if (!groups.length) return locations.length ? yield* runPlaces(sql.or(locations.map(inRegion))) : none
           const exact = yield* runFts(ftsAnd(groups))
-          if (exact.length) return exact
+          if (exact.rows.length) return exact
           if (boosted.length) {
             const byCategory = yield* runPlaces(sql`p.category IN ${sql.in(boosted)}`)
-            if (byCategory.length) return byCategory
+            if (byCategory.rows.length) return byCategory
           }
-          return groups.length > 1 ? yield* runFts(ftsOr(groups)) : []
+          return groups.length > 1 ? yield* runFts(ftsOr(groups)) : none
         })
-        const rows = yield* candidates
+        const { rows, count } = yield* candidates
+        // `total` counts every match. A short page is all of them; only a full page needs counting.
+        const total = rows.length < limit ? rows.length : yield* count
         const hits = rows.map((r) => toHit(l, JSON.parse(r.json) as Place, params.near, r.score))
-        return { query: params.q, total: hits.length, hits, categories, regions }
+        return { query: params.q, total, hits, categories, regions }
       }, sqlUnavailable)
 
       const vehicleHit = (l: Lookup, vehicle: Vehicle, near: { readonly x: number; readonly y: number } | undefined, spawnLimit: number) =>

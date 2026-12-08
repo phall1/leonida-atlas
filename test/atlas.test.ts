@@ -38,6 +38,19 @@ describe("Atlas", () => {
     expect(result.hits.every((h) => h.place.category === "gun-stores")).toBe(true)
   })
 
+  test("search total counts every match, not just the page", async () => {
+    for (const q of ["bank", "gun store", "vice city", "flamingo"]) {
+      const page = await run(Atlas.use((a) => a.search({ q, limit: 5 })))
+      const all = await run(Atlas.use((a) => a.search({ q, limit: 200 })))
+      expect(page.hits.length, q).toBe(5)
+      expect(page.total, q).toBeGreaterThan(5)
+      expect(page.total, q).toBe(all.total)
+      if (all.total <= 200) expect(all.hits.length, q).toBe(all.total)
+    }
+    const none = await run(Atlas.use((a) => a.search({ q: "zzzzqx", limit: 5 })))
+    expect(none.total).toBe(0)
+  })
+
   test("suggest turns a goal into options and vehicles, nearest first", async () => {
     const result = await run(Atlas.use((a) => a.suggest({ goal: "I want a fast car", near: viceBeach, limit: 3 })))
     expect(result.options[0]?.category.layer).toBe("vehicles")
