@@ -59,8 +59,8 @@ export const INTENTS: ReadonlyArray<{ readonly id: IntentId; readonly tone: Tone
 /** The search field's placeholder, here and in the app. */
 export const SEARCH_PLACEHOLDER = "Search Leonida"
 
-/** Query parameters that open something straight away (a place, a search, an answer). */
-export const DEEP_PARAMS = ["place", "q", "intent", "map"] as const
+/** Query parameters that open something straight away (a place, a search, an answer, a camera from the 3D world). */
+export const DEEP_PARAMS = ["place", "q", "intent", "map", "at"] as const
 
 /** What the build hands the page: where the precomputed answers and the search index were emitted. */
 export type FirstPaintAssets = {

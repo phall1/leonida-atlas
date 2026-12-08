@@ -100,7 +100,7 @@ How a theme applies:
 - **iOS:** `bun run theme:gen` writes `Theme+Generated.swift` from the same
   files (run by `ios:web`; a test fails when it is stale). The picker is in
   the sheet; the map follows over the bridge (`setTheme`).
-- `/3d/` and the lab pages keep their own looks.
+- `/3d/` takes the default theme (night) as CSS custom properties, the same panels, buttons, type and focus ring as the map; its world is lit by its own time of day. The lab pages keep their own looks.
 
 To add a theme: copy `night.json` to `<id>.json`, set `id`, `name` and
 `scheme`, change the values, then run `bun run check` (schema, tones and

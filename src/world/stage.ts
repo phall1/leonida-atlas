@@ -14,6 +14,8 @@ export const stage: {
   world: World | undefined
   labels: Labels | undefined
   hours: number
+  /** Drone mode: the gestures look and fly instead of orbiting (the Model's `drone`, mirrored by the view). */
+  drone: boolean
   /** True once the first tiles are on screen. */
   ready: boolean
   /** The renderer factory for a canvas, set by the entry point. */
@@ -23,6 +25,7 @@ export const stage: {
   world: undefined,
   labels: undefined,
   hours: 18.5,
+  drone: false,
   ready: false,
   rendererFor: () => {
     throw new Error("the world renderer is not set up")

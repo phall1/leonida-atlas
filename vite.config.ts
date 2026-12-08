@@ -53,6 +53,11 @@ const firstPaint = (): Plugin => ({
         const theme = themeHead()
         return html.replace("</head>", `<style>${theme.css}</style>${theme.boot}${theme.data}</head>`)
       }
+      // The 3D world: the default theme's tokens (night: the world is drawn at its own time of day, not in the page's theme) and the mark.
+      if (ctx.path === "/3d/index.html" || ctx.path === "/3d/") {
+        const icon = `<link rel="icon" href="data:image/svg+xml,${encodeURIComponent(markSvg(64, { radius: 14, inset: 0.16, glow: false }))}" />`
+        return html.replace("</head>", `<style>${themeHead().css}</style>${icon}</head>`)
+      }
       // Only the map page: /3d/ and the lab pages have their own first paint.
       if (ctx.path !== "/index.html" && ctx.path !== "/") return html
       const bundle = ctx.bundle ?? {}

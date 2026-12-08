@@ -6,6 +6,7 @@ import { glyphAtlas } from "./icons.ts"
 import { mapStyle } from "./mapStyle.ts"
 import { whenIdle } from "./pwa.ts"
 import { DESKTOP_MIN_WIDTH, FIT_PADDING, FLY_HREF, iconMask, SHELL_BOUNDS } from "./shell.ts"
+import { parseAt, worldHref } from "../world/handoff.ts"
 import { currentThemeId, onThemeChange, themeById } from "./theme.ts"
 import world from "./world.json"
 
@@ -31,6 +32,26 @@ const narrowed = (layers: ReadonlyArray<{ readonly visible: boolean }>) => {
 }
 
 const isPhone = () =>globalThis.innerWidth < DESKTOP_MIN_WIDTH
+
+/**
+ * `?at=x,y,zoom,bearing,pitch`: the map opens on that camera (the 3D world's
+ * "2D map" button links here). Read once at load, before the app tidies the address bar.
+ */
+const OPEN_AT = (() => {
+  try {
+    return parseAt(new URL(globalThis.location.href).searchParams.get("at"))
+  } catch {
+    return undefined
+  }
+})()
+
+/** Straight to a `?at=` camera, over the first view. */
+const openAt = (engine: MapEngine, at: NonNullable<typeof OPEN_AT>, node: HTMLElement) => {
+  engine.camera.set({ ...at, x: at.x - world.origin.x, y: at.y - world.origin.y })
+  engine.camera.update()
+  engine.request()
+  revealMap(node)
+}
 
 /** Space beside the panel on desktop, above the sheet on phones; the same as the static shell's. */
 const padding = (): Padding => ({ ...(isPhone() ? FIT_PADDING.phone : FIT_PADDING.desktop) })
@@ -142,8 +163,18 @@ const controls = (node: HTMLElement, engine: MapEngine) => {
   const world = document.createElement("a")
   world.className = "hud-btn atlas-world"
   world.href = FLY_HREF
-  world.title = "Fly over Vice City"
-  world.setAttribute("aria-label", "Fly over Vice City in the 3D world")
+  world.title = "Open this view in the 3D world"
+  world.setAttribute("aria-label", "Open this view in the 3D world")
+  // The 3D world opens where the map looks; until the map has moved, over Vice City at golden hour.
+  let moved = Boolean(OPEN_AT)
+  const aim = () => {
+    if (moved) world.href = worldHref(engine.view, node.clientHeight || globalThis.innerHeight)
+  }
+  engine.on("moveEnd", () => {
+    moved = true
+    aim()
+  })
+  world.addEventListener("click", aim)
   const glyph = document.createElement("i")
   glyph.className = "ico"
   glyph.setAttribute("style", iconMask("fly"))
@@ -265,6 +296,7 @@ export const AttachMap = Mount.makeStream(
       tip = makeTip(node)
       sync = controls(node, engine).syncTilt
       engine.jumpToBounds(SHELL_BOUNDS, padding())
+      if (OPEN_AT) openAt(engine, OPEN_AT, node)
       const blockHud = () => engine.overlay.block(hudBoxes(node))
       blockHud()
       const hudWatch = new ResizeObserver(blockHud)
