@@ -758,7 +758,7 @@ export const WorldApp = Html.component({
       searchPanel(h, model),
       toolbar(h, model),
       timeBar(h, model),
-      h.p.class("disclaimer").children("Artistic reconstruction from open data · not game footage · heights © OpenStreetMap contributors"),
+      !model.hint && h.p.class("disclaimer").children("Artistic reconstruction from open data · not game footage · heights © OpenStreetMap contributors"),
       ...panels(h, model),
       ...status(h, model)
     )
