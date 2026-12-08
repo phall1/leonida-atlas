@@ -36,7 +36,7 @@ import {
   tileOrigin,
   tileSize
 } from "../../src/world/format.ts"
-import { buildingFiles, centreOf, loadBuildings, roofEvidence, toWorldBuilding } from "./buildings.ts"
+import { applyHeights, buildingFiles, centreOf, dedupe, heightFiles, loadBuildings, loadHeights, roofEvidence, toWorldBuilding } from "./buildings.ts"
 import { type Grid, sample } from "./raster.ts"
 import { fields as distanceFields, type HeightSample, heightfield, type Line, type Polygon, rasterMasks } from "./terrain.ts"
 
@@ -73,7 +73,8 @@ const INPUTS = [
   "src/world/format.ts",
   "scripts/world/buildings.ts",
   "src/domain/Buildings.ts",
-  ...buildingFiles()
+  ...buildingFiles(),
+  ...heightFiles()
 ]
 
 /** A hash of every input, so an unchanged world is not rebuilt. */
@@ -337,13 +338,21 @@ for (const { level, classes, tolerance } of ROAD_LEVELS) {
 }
 
 /** Recorded buildings: level 2 owns all; level 1 the tall or large; level 0 the towers. */
-const recorded = await loadBuildings({ sources: new Set(atlas.sources.map((s) => s.id)), places: new Set(atlas.places.map((p) => p.id)) })
+const context = { sources: new Set(atlas.sources.map((s) => s.id)), places: new Set(atlas.places.map((p) => p.id)) }
+const recorded = await loadBuildings(context)
+const evidence = (await loadHeights(context)).flatMap((file) =>
+  file.heights.map((h) => ({ x: h.at[0], y: h.at[1], status: h.status, ...(h.height !== undefined ? { height: h.height } : {}), ...(h.top !== undefined ? { top: h.top } : {}), ...(h.area !== undefined ? { area: h.area } : {}) }))
+)
 const roofPlaces = atlas.places.flatMap((p) =>
   p.position.z === undefined || NOT_GROUND.has(p.category) || p.category.startsWith("wildlife") ? [] : [{ x: p.position.x, y: p.position.y, z: p.position.z }]
 )
-const { buildings, raised: fromPlaces } = roofEvidence(recorded.flatMap((file) => file.buildings.map((b) => toWorldBuilding(b, groundAt))), roofPlaces)
+// Sources trace the same building more than once: keep one footprint each, then
+// give it the best recorded height, then the lower bound the places on it imply.
+const { buildings: distinct, dropped } = dedupe(recorded.flatMap((file) => file.buildings.map((b) => toWorldBuilding(b, groundAt))))
+const { buildings: measured, raised: fromEvidence, podiums } = applyHeights(distinct, evidence)
+const { buildings, raised: fromPlaces } = roofEvidence(measured, roofPlaces, podiums)
 const knownHeights = buildings.filter((b) => b.known).length
-log(`${buildings.length} recorded buildings, ${knownHeights} with a height (${fromPlaces} from places recorded on them)`)
+log(`${distinct.length} recorded buildings (${dropped} duplicates dropped) drawn as ${buildings.length}, ${knownHeights} with a height: ${fromEvidence} from height evidence (towers on podiums count once), ${fromPlaces} from places recorded on them`)
 const BUILDING_LEVELS: ReadonlyArray<{ level: number; keep: (b: Building) => boolean }> = [
   { level: 0, keep: (b) => b.known && b.height >= 100 },
   { level: 1, keep: (b) => b.known && b.height >= 30 },

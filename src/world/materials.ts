@@ -187,25 +187,66 @@ export const skyMaterial = () => {
 }
 
 /**
- * Recorded buildings, drawn as a plain massing model: no invented facades.
- * `building` is (metres along the wall, metres above the base, height, known).
- * A footprint whose height no source records is a darker low plate.
+ * Recorded buildings. Footprints and heights are data; the facade is only a
+ * rendering of what any building has: floors of windows (about 3.6 m a floor),
+ * walls in a few neutral tones, glass that reflects the sky on towers, and
+ * windows lit at night. Nothing here says what a particular building looks like.
+ * `building` is (metres along the wall, metres above the base, height, known);
+ * `tint` a stable number per building. A footprint of unknown height stands
+ * one storey, its lower bound, and is drawn a little flatter.
  */
 export const buildingMaterial = () => {
   const material = new MeshBasicNodeMaterial({ side: DoubleSide })
   const b = attribute("building", "vec4")
+  const seed = attribute("tint", "float")
   material.colorNode = Fn(() => {
+    const along = b.x
     const up = b.y
+    const height = b.z
     const known = b.w
     const n = normalize(normalWorld)
     const roof = step(0.5, n.y)
-    const wall = rgb(0.74, 0.72, 0.68)
-    const top = rgb(0.8, 0.79, 0.76)
-    const plate = rgb(0.36, 0.35, 0.33)
-    const albedo = mix(plate, mix(wall, top, roof), known)
+    const v = viewDir()
+    // Neutral stucco and concrete tones.
+    const warm = rgb(0.8, 0.77, 0.71)
+    const cool = rgb(0.74, 0.76, 0.78)
+    const sand = rgb(0.76, 0.7, 0.6)
+    const grey = rgb(0.6, 0.61, 0.62)
+    const wallTone = mix(mix(warm, cool, step(0.38, seed)), mix(sand, grey, step(0.82, seed)), step(0.66, seed))
+    const wall = mix(wallTone.mul(0.86), wallTone, known)
+    // Floors and window bays; towers are mostly glass.
+    const tall = smoothstep(30, 90, height).mul(known)
+    const floorH = float(3.6)
+    const bay = mix(float(3.2), float(2.2), tall)
+    const fy = up.div(floorH)
+    const fx = along.div(bay)
+    const inFloor = fract(fy)
+    const inBay = fract(fx)
+    const sill = mix(float(0.3), float(0.12), tall)
+    const jamb = mix(float(0.2), float(0.06), tall)
+    const pane = step(sill, inFloor).mul(step(inFloor, 0.88)).mul(step(jamb, inBay)).mul(step(inBay, float(1).sub(jamb)))
+    // No windows below the first floor's sill or in the parapet.
+    const facade = step(1.2, up).mul(step(up, height.sub(0.9))).mul(float(1).sub(roof))
+    // Far away a pixel spans several floors: blend to the facade's average.
+    const px = fwidth(fy).add(fwidth(fx))
+    const detail = smoothstep(0.9, 0.3, px)
+    const coverage = mix(float(0.45), float(0.75), tall)
+    const glassShare = mix(coverage, pane, detail).mul(facade)
+    const reflection = skyColor(reflect(v.negate(), n))
+    const f = fresnel(n, v, float(0.05))
+    const interior = rgb(0.05, 0.065, 0.08).mul(Sky.ambient.add(Sky.light.mul(0.25)))
+    const glass = mix(interior, reflection.mul(rgb(0.78, 0.84, 0.9)), clamp(f.add(mix(float(0.1), float(0.26), tall)), 0, 1))
     // Contact shadow at the foot of the walls.
-    const ao = mix(float(0.6), float(1), smoothstep(0, 6, up).max(roof))
-    return haze(lit(albedo, n, float(1)).mul(ao), positionWorld)
+    const ao = mix(float(0.62), float(1), smoothstep(0, 6, up).max(roof))
+    const roofTone = mix(rgb(0.42, 0.42, 0.41), rgb(0.56, 0.55, 0.53), seed)
+    const opaque = lit(mix(wall, roofTone, roof), n, float(1)).mul(ao)
+    const surface = mix(opaque, glass, glassShare)
+    // Night: about a third of the windows lit, warm, steady per window.
+    const window = floor(fx).add(seed.mul(131)).add(floor(fy).mul(17.13))
+    const on = step(0.64, hash2(vec2(window, seed.mul(53))))
+    const lit3 = mix(float(0.12).mul(coverage), on.mul(pane), detail).mul(facade)
+    const lights = rgb(1, 0.76, 0.46).mul(lit3).mul(Sky.night).mul(1.5)
+    return haze(surface.add(lights), positionWorld)
   })()
   return material
 }

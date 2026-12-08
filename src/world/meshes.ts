@@ -234,23 +234,29 @@ export const insideFootprint = (ring: Float32Array, x: number, y: number) => {
 /**
  * A tile's recorded buildings as one mesh: each footprint extruded from its
  * base to its roof, walls and a flat roof. `building` is (metres along the
- * wall, metres above the base, height, 1 when a source records the height).
+ * wall, metres above the base, height, 1 when a source records the height);
+ * `tint` is a stable number in [0, 1) per building for its facade.
  */
 export const buildingGeometry = (buildings: ReadonlyArray<Building>): BufferGeometry => {
   const position: Array<number> = []
   const normal: Array<number> = []
   const data: Array<number> = []
+  const tint: Array<number> = []
   const index: Array<number> = []
+  let seed = 0
   const vertex = (x: number, y: number, z: number, n: readonly [number, number, number], u: number, up: number, b: Building) => {
     position.push(...toScene(x, y, z))
     normal.push(...n)
     data.push(u, up, b.height, b.known ? 1 : 0)
+    tint.push(seed)
     return position.length / 3 - 1
   }
   for (const b of buildings) {
     const ring = b.footprint
     const count = ring.length / 2
     if (count < 3) continue
+    // A stable per-building number for the facade's tone and lit windows.
+    seed = Math.abs(Math.sin(ring[0]! * 12.9898 + ring[1]! * 78.233) * 43758.5453) % 1
     const bottom = b.z - SINK
     const top = b.z + b.height
     // Walls: one quad per edge, normals outward (the ring is counter-clockwise).
@@ -278,6 +284,7 @@ export const buildingGeometry = (buildings: ReadonlyArray<Building>): BufferGeom
   g.setAttribute("position", new Float32BufferAttribute(position, 3))
   g.setAttribute("normal", new Float32BufferAttribute(normal, 3))
   g.setAttribute("building", new Float32BufferAttribute(data, 4))
+  g.setAttribute("tint", new Float32BufferAttribute(tint, 1))
   g.setIndex(index)
   g.computeBoundingSphere()
   return g

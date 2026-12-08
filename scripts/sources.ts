@@ -1,6 +1,8 @@
 import type { Source } from "../src/domain/Atlas.ts"
 
 export const cacheDir = new URL("../.cache/sources/", import.meta.url).pathname
+/** gtamaplib's measured landmark points, pinned so a refresh is deliberate. */
+export const gtamaplibRevision = "73b847330b6741b0214515178829d0335249df07"
 export const hashDatabaseRevision = "c6c5820a7d9e777734b8c57936fe49b9bf1fde1d"
 export const hashDatabaseVehicleFile = `nothgm/${hashDatabaseRevision}/vehicles.tsv`
 export const hashDatabaseGangFile = `nothgm/${hashDatabaseRevision}/gang_operations.tsv`
@@ -98,6 +100,25 @@ export const sources = {
     attribution: "Selected gameplay facts cited to GTA6Help guides",
     description: "Reviewed individual acquisition claims reported by GTA6Help.",
     retrievedAt: "2026-12-06"
+  },
+  gtamaplib: {
+    id: "gtamaplib",
+    name: "gtamaplib by Robert Luxemburg",
+    url: `https://github.com/rolux/gtamaplib/tree/${gtamaplibRevision}`,
+    license: "Unlicense (public domain)",
+    attribution: "Landmark heights triangulated by gtamaplib (Robert Luxemburg, public domain) — https://github.com/rolux/gtamaplib",
+    description: "In-game 3D points of landmarks, rooftops and masts, triangulated from pairs of camera views; used as measured roof heights.",
+    retrievedAt: "2026-12-08"
+  },
+  osm: {
+    id: "osm",
+    name: "OpenStreetMap",
+    url: "https://www.openstreetmap.org/copyright",
+    license: "ODbL 1.0",
+    attribution: "Building heights of real-world counterparts © OpenStreetMap contributors, ODbL — https://www.openstreetmap.org/copyright",
+    description:
+      "Heights and floor counts of the real Florida buildings that gtadb pairs with game buildings; used as estimated heights for their game counterparts.",
+    retrievedAt: "2026-12-08"
   },
   "open-gta6-map": {
     id: "open-gta6-map",

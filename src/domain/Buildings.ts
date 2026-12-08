@@ -124,3 +124,56 @@ export const footprintProblems = (ring: ReadonlyArray<Vertex>): Array<string> =>
   if (selfIntersects(ring)) problems.push("footprint crosses itself")
   return problems
 }
+
+/**
+ * Height evidence: `data/buildings/heights/<source>.json`. A measured or
+ * derived height at a point, kept apart from footprints because it comes from
+ * other sources. The world build gives a footprint of unknown height the best
+ * evidence that lies on it (by status, then the tallest), so a height is never
+ * guessed and always carries where it came from.
+ */
+export const HeightEvidence = Schema.Struct({
+  /** `<source>:<slug>`, unique across all files. */
+  id: Schema.String,
+  /** A point on the building, game metres. */
+  at: Vertex,
+  /** Metres from the ground to the roof. */
+  height: Schema.optionalKey(Schema.Finite),
+  /** Metres above sea level of a measured point on the roof. */
+  top: Schema.optionalKey(Schema.Finite),
+  /** Plan area of the part this height belongs to, m², when known: a tower on a wider podium. */
+  area: Schema.optionalKey(Schema.Finite),
+  status: Verification,
+  /** How it is known: the method, and what it was measured on. */
+  note: Schema.String,
+  name: Schema.optionalKey(Schema.String)
+})
+export type HeightEvidence = typeof HeightEvidence.Type
+
+export const HeightsFile = Schema.Struct({
+  $schema: Schema.optionalKey(Schema.String),
+  source: Schema.String,
+  heights: Schema.Array(HeightEvidence)
+})
+export type HeightsFile = typeof HeightsFile.Type
+
+/** Every problem with a heights file, as readable lines; empty when it is sound. */
+export const heightProblems = (file: HeightsFile, context: BuildingContext, seen: Map<string, string> = new Map()): Array<string> => {
+  const problems: Array<string> = []
+  if (!context.sources.has(file.source)) problems.push(`unknown source "${file.source}" (register it in scripts/sources.ts)`)
+  for (const h of file.heights) {
+    const say = (message: string) => problems.push(`${h.id}: ${message}`)
+    if (!h.id.startsWith(`${file.source}:`) || !/^[a-z0-9-]+:[a-z0-9][a-z0-9-]*$/.test(h.id)) say(`ids look like "${file.source}:<slug>"`)
+    if (seen.has(h.id)) say("duplicate id")
+    seen.set(h.id, file.source)
+    if ((h.height === undefined) === (h.top === undefined)) say("give exactly one of height (above the ground) or top (above sea level)")
+    if (h.height !== undefined && (h.height <= 0 || h.height > MAX_HEIGHT)) say(`height ${h.height} m outside 0 … ${MAX_HEIGHT}`)
+    if (h.top !== undefined && (h.top <= 0 || h.top > MAX_HEIGHT + 100)) say(`top ${h.top} m outside 0 … ${MAX_HEIGHT + 100}`)
+    if (h.status === "unknown") say("evidence of unknown status is not evidence: leave it out")
+    if (h.note.trim().length < 8) say("say how the height is known in note")
+    if (h.area !== undefined && h.area < 4) say(`area ${h.area} m² is too small for a building`)
+    const [x, y] = h.at
+    if (x < LEONIDA_BOUNDS.minX || x > LEONIDA_BOUNDS.maxX || y < LEONIDA_BOUNDS.minY || y > LEONIDA_BOUNDS.maxY) say("point outside Leonida")
+  }
+  return problems
+}

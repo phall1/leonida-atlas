@@ -61,4 +61,4 @@ Add a theme by adding a file; pick one with `?theme=` or the Theme row. See [DES
 
 Code: MIT. Data: per source, see [DATA-LICENSE.md](DATA-LICENSE.md). No Rockstar imagery. Not affiliated with Rockstar Games or Take-Two.
 
-Data from GTAVIMap, gtadb.org, gta6help, GTA Atlas, GTABase, PowerPyx, DurtyFree and Open GTA 6 Map (building footprints, CC BY 4.0).
+Data from GTAVIMap, gtadb.org, gta6help, GTA Atlas, GTABase, PowerPyx, DurtyFree, Open GTA 6 Map (building footprints, CC BY 4.0), gtamaplib (measured landmark heights, public domain) and OpenStreetMap (heights of real-world counterparts, © OpenStreetMap contributors, ODbL).

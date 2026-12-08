@@ -10,7 +10,7 @@
 import { BunRuntime, BunServices } from "@effect/platform-bun"
 import { Array as Arr, Console, Effect, FileSystem, Layer, Path, Schedule } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http"
-import { cacheDir, gtabaseManifestFile, hashDatabaseGangFile, hashDatabaseRevision, hashDatabaseVehicleFile } from "./sources.ts"
+import { cacheDir, gtabaseManifestFile, gtamaplibRevision, hashDatabaseGangFile, hashDatabaseRevision, hashDatabaseVehicleFile } from "./sources.ts"
 import { PipelineError } from "./build/errors.ts"
 import { GTABASE, GTABASE_VEHICLE_CLASSES, missionLinks, nameKeyOf, type PageRef, vehicleLinks } from "./build/gtabase-pages.ts"
 
@@ -87,6 +87,7 @@ const staticTargets: ReadonlyArray<Target> = [
   { url: `${HASH_DATABASE}/save/gang_operations.tsv`, file: hashDatabaseGangFile },
   { url: `${GTADB_RAW}/map/data/6/landmarks.json`, file: "gtadb/landmarks.json" },
   { url: "https://raw.githubusercontent.com/fbritoferreira/gta6/main/public/data/surface.json", file: "open-gta6-map/surface.json" },
+  { url: `https://raw.githubusercontent.com/rolux/gtamaplib/${gtamaplibRevision}/gtamapdata.py`, file: "gtamaplib/gtamapdata.py" },
   ...["vehicles", "weapons", "animalTunings", "pickups", "vehicleColors"].map((name) => ({
     url: `${DURTYFREE_VI}/${name}.json`,
     file: `durtyfree-vi/${name}.json`

@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Leonida Atlas building height evidence",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "source": {
+      "type": "string"
+    },
+    "heights": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "at": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2
+          },
+          "height": {
+            "type": "number"
+          },
+          "top": {
+            "type": "number"
+          },
+          "area": {
+            "type": "number"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "confirmed",
+              "community-reported",
+              "estimated",
+              "speculative",
+              "unknown"
+            ]
+          },
+          "note": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "status",
+          "note"
+        ],
+        "additionalProperties": true
+      }
+    }
+  },
+  "required": [
+    "source",
+    "heights"
+  ],
+  "additionalProperties": true
+}

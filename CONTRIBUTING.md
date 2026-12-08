@@ -48,7 +48,17 @@ The 3D world draws only buildings recorded in `data/buildings/`. Nothing is gene
 2. Convert and check: `bun run buildings:import traced.geojson --source community`. This writes `data/buildings/community.json`. Pass `--status` to give every height the same status. A height with no status is refused.
 3. `bun run world:build`, then look at `/3d/`. `bun run check` (`test/buildings.test.ts`) validates every file as CI does: schema, ids, sources, places, footprints inside Leonida, not self-crossing, and a height that agrees with its status.
 
-A footprint without a height is fine: its height stays `unknown`. The 3D world draws it up to the highest place recorded inside it (a lower bound), or as a flat plate when there is none. `data/buildings/open-gta6-map.json` is imported from [Open GTA 6 Map](https://github.com/fbritoferreira/gta6) (CC BY 4.0); refresh it with `bun run data:fetch`, then `bun run buildings:import .cache/sources/open-gta6-map/surface.json --source open-gta6-map --crs open-gta6-map --layer building --skip-invalid`. Trace footprints yourself or take them from a source that allows reuse. Do not use models or collision meshes taken from the game files.
+A footprint without a height is fine: its height stays `unknown`, and the 3D world draws it one storey tall, the least any building is.
+
+### Where the footprints and heights come from
+
+- `data/buildings/gtadb.json`: every building the game map draws, traced from the gtadb.org day-map tiles at 0.5 m a pixel (`bun run buildings:trace`; the tiles are a colour reference, cached and never shipped). The map draws few houses, so suburbs stay open.
+- `data/buildings/open-gta6-map.json`: imported from [Open GTA 6 Map](https://github.com/fbritoferreira/gta6) (CC BY 4.0). Refresh with `bun run data:fetch`, then `bun run buildings:import .cache/sources/open-gta6-map/surface.json --source open-gta6-map --crs open-gta6-map --layer building --skip-invalid`. Where two files trace the same building, the world build keeps one: a recorded height first, then the larger.
+- `data/buildings/heights/`: height evidence, points with a height and how it is known (`bun run buildings:heights`, after `bun run data:fetch`):
+  - `gtamaplib.json`: rooftop points triangulated from two in-game views by [gtamaplib](https://github.com/rolux/gtamaplib) (public domain), kept when the rays met within 5 m (`community-reported`).
+  - `osm.json`: gtadb pairs a game building with the real Florida building it is modelled on; OpenStreetMap gives that building's height (`estimated`, ODbL). Where both sources measure a building, the game's is a median 1.15 × the real one.
+
+The world build gives each footprint of unknown height the best evidence on it (status first, then the tallest). When the evidence knows its part's plan area and the footprint is more than 2.2 times larger, the map has drawn a podium and its tower as one shape: the tower stands on its point and the podium stays one storey. Below that, the highest place recorded inside a footprint raises it (a lower bound). To add a height you measured, add a heights file with your own source (`community`): a point on the building, `height` above the ground or `top` above sea level, a `status` and a `note` saying how you measured it. Trace footprints yourself or take them from a source that allows reuse. Do not use models or collision meshes taken from the game files.
 
 ## Rules for facts
 

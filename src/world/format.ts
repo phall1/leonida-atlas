@@ -56,7 +56,7 @@ export type Road = {
 export type Building = {
   /** Ground height under the building, metres. */
   readonly z: number
-  /** Metres from base to roof. A building of unknown height is drawn as a low plate. */
+  /** Metres from base to roof. A building of unknown height stands one storey, its lower bound. */
   readonly height: number
   /** Whether a source records the height. */
   readonly known: boolean
@@ -64,8 +64,8 @@ export type Building = {
   readonly footprint: Float32Array
 }
 
-/** The plate height drawn for a footprint whose height no source records. */
-export const UNKNOWN_HEIGHT = 1.2
+/** The height drawn for a footprint whose height no source records: one storey, the least any building is. */
+export const UNKNOWN_HEIGHT = 4
 
 export type Tile = {
   readonly level: number
