@@ -142,7 +142,7 @@ export const EntityQuery = Schema.Struct({
   })),
   status: Schema.optionalKey(Verification.annotate({ description: "Only records with at least one fact of this status" })),
   has: Schema.optionalKey(Schema.String.annotate({ description: "Only records where this fact key is known, e.g. 'payoutMax'" })),
-  where: Schema.optionalKey(Schema.String.annotate({ description: "Exact fact filter, key=value, e.g. 'mapGroup=Hyper' or 'securityLevel=high'" })),
+  where: Schema.optionalKey(Schema.String.annotate({ description: "Fact filter: key=value or key!=value (case-insensitive, any list element), or a numeric range key>n, key>=n, key<n, key<=n. E.g. 'mapGroups=Hyper', 'securityLevel=high', 'payoutMax>=100000', 'price<50000'. Unknown values never match." })),
   sort: Schema.optionalKey(Schema.String.annotate({ description: "Fact key to sort by, e.g. 'payoutMax', 'swankness', 'topSpeed'. Unknown values sort last." })),
   order: Schema.optionalKey(Schema.Literals(["asc", "desc"])),
   limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),

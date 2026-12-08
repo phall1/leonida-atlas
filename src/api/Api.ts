@@ -149,7 +149,7 @@ export class AtlasGroup extends HttpApiGroup.make("atlas")
         completedMission: Schema.optional(Schema.String.annotate({ description: "A mission id or name just completed, e.g. mission:credit-check; sets chapter to that mission's chapter (reported in coverage)" })),
         status: Schema.optional(Verification.annotate({ description: "Only records with at least one fact of this status" })),
         has: Schema.optional(Schema.String.annotate({ description: "Only records where this fact key is known, e.g. payoutMax" })),
-        where: Schema.optional(Schema.String.annotate({ description: "Exact fact filter key=value, e.g. mapGroups=Hyper, securityLevel=high, chapter=3" })),
+        where: Schema.optional(Schema.String.annotate({ description: "Fact filter: key=value or key!=value (case-insensitive), or a numeric range key>n, key>=n, key<n, key<=n. E.g. mapGroups=Hyper, securityLevel=high, chapter=3, payoutMax>=100000, price<50000. Unknown values never match." })),
         sort: Schema.optional(Schema.String.annotate({ description: "Fact key to sort by, e.g. payoutMax, vehicleCapacity, order. Unknown values sort last, never as zero." })),
         order: Schema.optional(Schema.Literals(["asc", "desc"]).annotate({ description: "Sort direction (default desc)" })),
         limit: Schema.optional(Schema.NumberFromString.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 100 })).pipe(Schema.annotateEncoded({ description: "Page size, 1-100 (default 20); follow nextOffset for more" }))),

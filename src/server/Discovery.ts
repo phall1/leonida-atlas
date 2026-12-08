@@ -201,7 +201,7 @@ Public, read-only GTA VI data at ${SITE}. No key, no cookies, CORS open.
 
 ## How to use
 1. \`GET ${SITE}/api/types\`: entity types, their fact keys, and how many records know each fact.
-2. \`GET ${SITE}/api/entities?type=<type>&q=&chapter=&where=key=value&sort=<fact>&order=desc\`: filter and rank. Read \`coverage\`: if \`known\` is 0, the data does not exist; say it is unknown.
+2. \`GET ${SITE}/api/entities?type=<type>&q=&chapter=&where=key=value&sort=<fact>&order=desc\`: filter and rank (\`where\` also takes \`!=\` and numeric \`>\`, \`>=\`, \`<\`, \`<=\`, e.g. \`payoutMax>=100000\`). Read \`coverage\`: if \`known\` is 0, the data does not exist; say it is unknown.
 3. \`GET ${SITE}/api/entities/<id>\`: one record with every fact, resolved relations, reverse relations and citations.
 4. Places: \`/api/search?q=\`, \`/api/nearby?x=&y=\`, \`/api/places/<id>\`; routes: \`/api/route?fromX=&fromY=&toX=&toY=\`.
 5. MCP (Streamable HTTP, no auth): ${SITE}/mcp with tools \`list_entity_types\`, \`find_entities\`, \`get_entity\`, \`search_places\`, \`plan_route\` and more.

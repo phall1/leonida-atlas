@@ -31,6 +31,57 @@ const compare = (a: Fact["value"], b: Fact["value"]) =>
 
 const isKnown = (f: Fact | undefined) => f !== undefined && f.status !== "unknown" && f.value !== null
 
+export type WhereOp = "=" | "!=" | ">" | ">=" | "<" | "<="
+export interface Where {
+  readonly key: string
+  readonly op: WhereOp
+  readonly value: string
+}
+
+const WHERE = /^\s*([A-Za-z][\w.]*)\s*(>=|<=|!=|=|>|<)\s*(.+?)\s*$/
+const RANGE_OPS: ReadonlySet<WhereOp> = new Set([">", ">=", "<", "<="])
+
+/** A number as people write one: `1000000`, `1,000,000`, `$50000`, `8.5`. */
+const toNumber = (v: string): number | undefined => {
+  const cleaned = v.replace(/[$,_\s]/g, "")
+  if (cleaned === "") return undefined
+  const n = Number(cleaned)
+  return Number.isFinite(n) ? n : undefined
+}
+
+/**
+ * `key=value`, `key!=value` (case-insensitive, any element of a list), or a
+ * numeric range `key>n`, `key>=n`, `key<n`, `key<=n`. Undefined when the
+ * filter cannot be read, so the caller can say so instead of ignoring it.
+ */
+export const parseWhere = (raw: string): Where | undefined => {
+  const m = WHERE.exec(raw)
+  if (!m) return undefined
+  const op = m[2] as WhereOp
+  if (RANGE_OPS.has(op) && toNumber(m[3]!) === undefined) return undefined
+  return { key: m[1]!, op, value: m[3]!.toLowerCase() }
+}
+
+/** Whether a known fact value passes the filter. Range filters match numeric values only. */
+export const matchesWhere = (value: NonNullable<Fact["value"]>, where: Where): boolean => {
+  const values = Array.isArray(value) ? value : [value]
+  const equals = (v: string | number | boolean) =>
+    typeof v === "number" ? v === toNumber(where.value) : String(v).toLowerCase() === where.value
+  if (where.op === "=") return values.some(equals)
+  if (where.op === "!=") return !values.some(equals)
+  const bound = toNumber(where.value)!
+  return values.some((v) => {
+    const n = typeof v === "number" ? v : typeof v === "string" ? toNumber(v) : undefined
+    if (n === undefined) return false
+    switch (where.op) {
+      case ">": return n > bound
+      case ">=": return n >= bound
+      case "<": return n < bound
+      default: return n <= bound
+    }
+  })
+}
+
 export const summarise = (e: Entity): RelatedEntity => ({
   id: e.id,
   type: e.type,
@@ -204,8 +255,10 @@ export const makeEntityOps = Effect.fn("makeEntityOps")(function*(lookup: Effect
       }
     }
 
-    const where = params.where?.includes("=") ? { key: params.where.slice(0, params.where.indexOf("=")).trim(), value: params.where.slice(params.where.indexOf("=") + 1).trim().toLowerCase() } : undefined
-    let list = matched
+    const whereText = params.where?.trim() || undefined
+    const where = whereText ? parseWhere(whereText) : undefined
+    const badWhere = whereText !== undefined && where === undefined
+    let list = badWhere ? [] : matched
     if (params.status) {
       list = list.filter((item) => item.entity.facts.some((f) => f.status === params.status) || item.entity.relations.some((r) => r.status === params.status))
     }
@@ -216,9 +269,7 @@ export const makeEntityOps = Effect.fn("makeEntityOps")(function*(lookup: Effect
     if (where) {
       list = list.filter((item) => {
         const fact = item.factMap.get(where.key)
-        if (!isKnown(fact)) return false
-        const val = fact!.value
-        return Array.isArray(val) ? val.some((v) => v.toLowerCase() === where.value) : String(val).toLowerCase() === where.value
+        return isKnown(fact) && matchesWhere(fact!.value!, where)
       })
     }
     if (tokens.length > 0 && !params.sort) {
@@ -242,6 +293,14 @@ export const makeEntityOps = Effect.fn("makeEntityOps")(function*(lookup: Effect
             : `Every matching record has "${key}".`
       }
     })
+    if (badWhere) {
+      coverage.push({
+        key: "where",
+        known: 0,
+        unknown: 0,
+        note: `Could not read where="${whereText}", so nothing matched. Write key=value, key!=value, or a numeric range key>n, key>=n, key<n, key<=n (e.g. payoutMax>=100000). Fact keys are listed in /api/types.`
+      })
+    }
     if (params.completedMission) {
       coverage.push({
         key: "completedMission",

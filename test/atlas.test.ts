@@ -5,6 +5,7 @@ import { HttpRouter, HttpServer } from "effect/http"
 import { Database } from "bun:sqlite"
 import { atlasToSql, STATEMENT_SEPARATOR } from "../scripts/build/sql.ts"
 import { Atlas, RoadGraph } from "../src/atlas/Atlas.ts"
+import { matchesWhere, parseWhere } from "../src/atlas/Entities.ts"
 import type { AtlasData } from "../src/domain/Atlas.ts"
 import type { PlannerResult } from "../src/domain/Planner.ts"
 import { Routes } from "../src/server/Http.ts"
@@ -202,6 +203,41 @@ describe("Knowledge layer", () => {
     expect(page.items.every((e) => e.chapter !== null && e.chapter <= 2)).toBe(true)
     const after = await run(Atlas.use((a) => a.entities({ completedMission: "mission:credit-check", type: "vehicle", where: "mapGroups=Hyper" })))
     expect(after.items.every((e) => e.chapter === null || e.chapter <= 3)).toBe(true)
+  })
+
+  test("where reads equality, inequality and numeric ranges", () => {
+    expect(parseWhere("mapGroups=Hyper")).toEqual({ key: "mapGroups", op: "=", value: "hyper" })
+    expect(parseWhere(" payoutMax >= 1,000,000 ")).toEqual({ key: "payoutMax", op: ">=", value: "1,000,000" })
+    expect(parseWhere("securityLevel!=high")?.op).toBe("!=")
+    expect(parseWhere("price<$50000")?.op).toBe("<")
+    for (const bad of ["foo", "price>abc", "=3", ">5", "price>"]) expect(parseWhere(bad)).toBeUndefined()
+    const where = (raw: string) => parseWhere(raw)!
+    expect(matchesWhere(["Hyper", "Randy Vehicle"], where("mapGroups=hyper"))).toBe(true)
+    expect(matchesWhere(["Hyper", "Randy Vehicle"], where("mapGroups!=hyper"))).toBe(false)
+    expect(matchesWhere(50000, where("price=50,000"))).toBe(true)
+    expect(matchesWhere(50000, where("price<=50000"))).toBe(true)
+    expect(matchesWhere(50000, where("price<50000"))).toBe(false)
+    expect(matchesWhere("high", where("securityLevel>1"))).toBe(false)
+    expect(matchesWhere(true, where("storyDependent=true"))).toBe(true)
+  })
+
+  test("a numeric where filters entities and an unreadable one matches nothing, with a note", async () => {
+    const cheap = await run(Atlas.use((a) => a.entities({ type: "property", where: "price<=500000", sort: "price", order: "asc", limit: 100 })))
+    expect(cheap.total).toBeGreaterThan(0)
+    const prices = cheap.items.map((e) => e.facts.find((f) => f.key === "price")!.value as number)
+    expect(prices.every((p) => typeof p === "number" && p <= 500000)).toBe(true)
+    expect([...prices].sort((a, b) => a - b)).toEqual(prices)
+    const all = await run(Atlas.use((a) => a.entities({ type: "property", has: "price", limit: 100 })))
+    const rest = await run(Atlas.use((a) => a.entities({ type: "property", where: "price>500000", limit: 100 })))
+    expect(cheap.total + rest.total).toBe(all.total)
+    for (const bad of ["price>abc", "foo"]) {
+      const page = await run(Atlas.use((a) => a.entities({ type: "property", where: bad })))
+      expect(page.total).toBe(0)
+      expect(page.coverage.find((c) => c.key === "where")?.note).toContain(`Could not read where="${bad}"`)
+    }
+    const blank = await run(Atlas.use((a) => a.entities({ type: "property", where: " " })))
+    const unfiltered = await run(Atlas.use((a) => a.entities({ type: "property" })))
+    expect(blank.total).toBe(unfiltered.total)
   })
 
   test("sorting puts known values first, largest first", async () => {
