@@ -8,6 +8,7 @@ import { Effect, Layer } from "effect"
 import { BrowserHost } from "effect/ui/html"
 import { PerspectiveCamera } from "three"
 import { lend, WorldApp } from "./App.ts"
+import { DRONE_CLEARANCE } from "./camera.ts"
 import { Labels } from "./labels.ts"
 import { glow, info, worldRendererFactory } from "./renderer.ts"
 import { applySun } from "./shading.ts"
@@ -35,7 +36,11 @@ const boot = async () => {
   world.onFirstDraw = () => {
     stage.ready = true
     ;(window as unknown as { __world: { firstDrawMs?: number } }).__world.firstDrawMs = performance.now() - started
-    document.querySelector(".boot")?.remove()
+    const boot = document.querySelector<HTMLElement>(".boot")
+    if (boot) {
+      boot.style.opacity = "0"
+      setTimeout(() => boot.remove(), 600)
+    }
   }
   let sunHours = Number.NaN
   let sun = sunState(stage.hours)
@@ -45,7 +50,7 @@ const boot = async () => {
       stage.camera = camera
       // Never below the ground, and depth planes that fit the altitude.
       const ground = world.groundAt(camera.position.x, camera.position.z)
-      if (camera.position.y < ground + 3) camera.position.y = ground + 3
+      if (camera.position.y < ground + DRONE_CLEARANCE) camera.position.y = ground + DRONE_CLEARANCE
       const altitude = Math.max(1, camera.position.y - Math.max(0, ground))
       camera.near = Math.min(400, Math.max(0.5, altitude * 0.06))
       camera.far = Math.min(320000, 40000 + altitude * 9)
