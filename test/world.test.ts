@@ -20,7 +20,7 @@ const sampleTile = (): Tile => {
     maxHeight: 23.5,
     fields,
     roads: [{ cls: 1, elevated: true, points: new Float32Array([x + 10, y + 20, 4.5, x + 300, y + 40, 12.2]) }],
-    buildings: [{ z: 1.5, height: 87, known: true, footprint: new Float32Array([x + 200, y + 220, x + 224, y + 220, x + 224, y + 236, x + 210, y + 240]) }]
+    buildings: [{ z: 1.5, height: 87, known: true, kind: 3, name: "Torre Ñandú", footprint: new Float32Array([x + 200, y + 220, x + 224, y + 220, x + 224, y + 236, x + 210, y + 240]) }]
   }
 }
 
@@ -40,6 +40,8 @@ describe("world tile format", () => {
     for (let i = 0; i < 8; i++) expect(Math.abs(b.footprint[i]! - tile.buildings[0]!.footprint[i]!)).toBeLessThan(0.05)
     expect(Math.abs(b.height - 87)).toBeLessThan(0.1)
     expect(b.known).toBe(true)
+    expect(b.kind).toBe(3)
+    expect(b.name).toBe("Torre Ñandú")
   })
 
   test("heightAt interpolates with the one-sample border", () => {

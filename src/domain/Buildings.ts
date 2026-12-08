@@ -146,6 +146,7 @@ export const HeightEvidence = Schema.Struct({
   status: Verification,
   /** How it is known: the method, and what it was measured on. */
   note: Schema.String,
+  /** The building's name in the game, when the source gives one. */
   name: Schema.optionalKey(Schema.String)
 })
 export type HeightEvidence = typeof HeightEvidence.Type

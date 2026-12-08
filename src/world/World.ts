@@ -14,11 +14,13 @@ import {
   InstancedMesh,
   Matrix4,
   Mesh,
+  type Object3D,
   type PerspectiveCamera,
+  type Raycaster,
   SphereGeometry,
   Vector3
 } from "three"
-import { heightAt as heightAtTile, type Manifest, MAX_LEVEL, type Tile, tileOrigin, tileSize, tileUrl } from "./format.ts"
+import { type Building, heightAt as heightAtTile, type Manifest, MAX_LEVEL, type Tile, tileOrigin, tileSize, tileUrl } from "./format.ts"
 import {
   buildingMaterial,
   oceanMaterial,
@@ -208,6 +210,21 @@ export class World extends Group {
     return 0
   }
 
+  /** The nearest building on screen along a ray, with where the ray met it (scene metres). */
+  pickBuilding(raycaster: Raycaster): { building: Building; point: Vector3 } | undefined {
+    const meshes: Array<Object3D> = []
+    for (const group of this.tiles.children) {
+      if (!group.visible) continue
+      for (const child of group.children) if (child.name === "buildings") meshes.push(child)
+    }
+    const hit = raycaster.intersectObjects(meshes, false)[0]
+    if (!hit?.face) return undefined
+    const which = (hit.object as Mesh).geometry.getAttribute("which")
+    const buildings = (hit.object.userData as { buildings?: ReadonlyArray<Building> }).buildings
+    const building = buildings?.[Math.round(which.getX(hit.face.a))]
+    return building ? { building, point: hit.point } : undefined
+  }
+
   /** Per frame: frustum, selection, building, eviction, and the sky and ocean following the camera. */
   update(camera: Camera, budgetMs = 5) {
     this.frame++
@@ -301,6 +318,8 @@ export class World extends Group {
       if (tile.buildings.length > 0) {
         const mesh = new Mesh(buildingGeometry(tile.buildings), this.materials.building)
         mesh.matrixAutoUpdate = false
+        mesh.name = "buildings"
+        mesh.userData = { buildings: tile.buildings }
         features.add(mesh)
       }
       node.features = features

@@ -23,6 +23,7 @@ export type Intent =
   | { readonly _tag: "Fling"; readonly vx: number; readonly vz: number }
   | { readonly _tag: "FlyIn"; readonly anchor: readonly [number, number, number] }
   | { readonly _tag: "Tap"; readonly id: string | null }
+  | { readonly _tag: "TapBuilding"; readonly name: string; readonly height: number; readonly kind: number; readonly at: readonly [number, number, number] }
   | { readonly _tag: "Fly"; readonly forward: number; readonly right: number; readonly up: number; readonly turn: number; readonly dt: number }
   | { readonly _tag: "Look"; readonly heading: number; readonly pitch: number }
   | { readonly _tag: "Drone"; readonly forward: number; readonly right: number; readonly up: number; readonly boost: boolean; readonly dt: number }
@@ -92,6 +93,16 @@ const raycaster = new Raycaster()
 const ndc = new Vector2()
 const plane = new Plane(new Vector3(0, 1, 0), 0)
 const hit = new Vector3()
+
+/** The building under client point (x, y), if one is drawn there. */
+const buildingUnder = (node: HTMLElement, x: number, y: number) => {
+  const camera = stage.camera
+  if (!camera || !stage.world) return undefined
+  const box = node.getBoundingClientRect()
+  ndc.set(((x - box.left) / box.width) * 2 - 1, -((y - box.top) / box.height) * 2 + 1)
+  raycaster.setFromCamera(ndc, camera)
+  return stage.world.pickBuilding(raycaster)
+}
 
 /** Where the ray under client point (x, y) meets the horizontal plane at `height`. */
 const groundPoint = (node: HTMLElement, x: number, y: number, height: number): [number, number, number] | undefined => {
@@ -349,6 +360,12 @@ export const WorldControls = Mount.makeStream("WorldControls", {}, (node: HTMLEl
           if (double) {
             const anchor = pickGround(node, e.clientX, e.clientY)
             if (anchor) send({ _tag: "FlyIn", anchor })
+            return
+          }
+          const building = id ? undefined : buildingUnder(node, e.clientX, e.clientY)
+          if (building) {
+            const { name, height, kind } = building.building
+            send({ _tag: "TapBuilding", name, height, kind, at: [building.point.x, building.point.y, building.point.z] })
             return
           }
           send({ _tag: "Tap", id })

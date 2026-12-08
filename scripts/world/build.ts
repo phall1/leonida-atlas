@@ -341,7 +341,7 @@ for (const { level, classes, tolerance } of ROAD_LEVELS) {
 const context = { sources: new Set(atlas.sources.map((s) => s.id)), places: new Set(atlas.places.map((p) => p.id)) }
 const recorded = await loadBuildings(context)
 const evidence = (await loadHeights(context)).flatMap((file) =>
-  file.heights.map((h) => ({ x: h.at[0], y: h.at[1], status: h.status, ...(h.height !== undefined ? { height: h.height } : {}), ...(h.top !== undefined ? { top: h.top } : {}), ...(h.area !== undefined ? { area: h.area } : {}) }))
+  file.heights.map((h) => ({ x: h.at[0], y: h.at[1], status: h.status, ...(h.height !== undefined ? { height: h.height } : {}), ...(h.top !== undefined ? { top: h.top } : {}), ...(h.area !== undefined ? { area: h.area } : {}), ...(h.name !== undefined ? { name: h.name } : {}) }))
 )
 const roofPlaces = atlas.places.flatMap((p) =>
   p.position.z === undefined || NOT_GROUND.has(p.category) || p.category.startsWith("wildlife") ? [] : [{ x: p.position.x, y: p.position.y, z: p.position.z }]

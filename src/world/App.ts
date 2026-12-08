@@ -14,6 +14,7 @@ import { WorldControls, type Intent } from "./controls.ts"
 import { mapHref } from "./handoff.ts"
 import { LABEL_GROUPS, layerColor } from "./labels.ts"
 import { info } from "./renderer.ts"
+import { heightStatus, heightText } from "./buildingText.ts"
 import { toGame, toScene } from "./scene.ts"
 import { stage } from "./stage.ts"
 import { goldenHour, sunState } from "./sun.ts"
@@ -76,6 +77,7 @@ const Message = UiSchema.TaggedEnum({
   Flung: { vx: Schema.Finite, vz: Schema.Finite },
   FlewIn: { x: Schema.Finite, y: Schema.Finite, z: Schema.Finite },
   Tapped: { id: Schema.NullOr(Schema.String) },
+  TappedBuilding: { name: Schema.String, height: Schema.Finite, kind: Schema.Finite, x: Schema.Finite, y: Schema.Finite, z: Schema.Finite },
   Flew: { forward: Schema.Finite, right: Schema.Finite, up: Schema.Finite, turn: Schema.Finite, dt: Schema.Finite },
   Looked: { heading: Schema.Finite, pitch: Schema.Finite },
   Droned: { forward: Schema.Finite, right: Schema.Finite, up: Schema.Finite, boost: Schema.Boolean, dt: Schema.Finite },
@@ -120,6 +122,8 @@ const fromIntent = (intent: Intent): Message => {
       return Message.FlewIn({ x: intent.anchor[0], y: intent.anchor[1], z: intent.anchor[2] })
     case "Tap":
       return Message.Tapped({ id: intent.id })
+    case "TapBuilding":
+      return Message.TappedBuilding({ name: intent.name, height: intent.height, kind: intent.kind, x: intent.at[0], y: intent.at[1], z: intent.at[2] })
     case "Fly":
       return Message.Flew({ forward: intent.forward, right: intent.right, up: intent.up, turn: intent.turn, dt: intent.dt })
     case "Look":
@@ -499,6 +503,25 @@ const hintPanel = (h: H) =>
     )
   )
 
+/** A card for a building tapped in the world: its footprint traced from the game map, its height and how it is known. */
+const buildingCard = (tap: { name: string; height: number; kind: number; x: number; y: number; z: number }): Card => {
+  const [x, y] = toGame(tap.x, tap.z)
+  return {
+    id: "",
+    name: tap.name || "Building",
+    category: "Building",
+    color: "var(--text-2)",
+    area: [],
+    description: heightText(tap.height, tap.kind),
+    hint: "Footprint traced from the game map.",
+    x,
+    y,
+    z: null,
+    confidence: heightStatus(tap.kind),
+    sources: []
+  }
+}
+
 const cardMeta = (card: Card) => {
   const z = card.z !== null ? `, ${card.z.toFixed(0)} m` : ""
   const sources = card.sources.length > 0 ? ` · ${card.sources.join(", ")}` : ""
@@ -515,7 +538,10 @@ const cardPanel = (h: H, card: Card) =>
     card.description && h.p.class("desc").children(card.description),
     card.hint && h.p.class("hint-text").children(card.hint),
     h.p.class("meta").children(cardMeta(card)),
-    h.a.class("btn primary").attr("href", `/?place=${encodeURIComponent(card.id)}`).children("Open on the map")
+    h.a
+      .class("btn primary")
+      .attr("href", card.id ? `/?place=${encodeURIComponent(card.id)}` : `/?at=${Math.round(card.x)},${Math.round(card.y)},16.00,0.000,0.000`)
+      .children("Open on the map")
   )
 
 /** The controls help: touch first on touch screens. */
@@ -533,7 +559,9 @@ const helpPanel = (h: H) =>
         )
       )
     ),
-    h.p.class("disclaimer-inline").children("An artistic reconstruction from the Leonida Atlas open data, not game footage. Buildings are drawn only where a footprint is recorded.")
+    h.p.class("disclaimer-inline").children(
+      "An artistic reconstruction from the Leonida Atlas open data, not game footage. Buildings are drawn only where the game map draws one. Heights come from rooftops measured in game (gtamaplib) or the real building each is modelled on (gtadb; © OpenStreetMap contributors, ODbL); a building of unknown height stands one storey. Windows are drawn, not recorded."
+    )
   )
 
 const statsText = () =>
@@ -621,6 +649,10 @@ export const WorldApp = Html.component({
       // Empty ground closes the card and the filter.
       if (!id) return $.model.card || $.model.filters ? $.evolve({ card: () => null, filters: () => false }) : $.model
       return $.evolve({ cardLoading: () => true }).run(LoadCard.make({ id }))
+    },
+    TappedBuilding: ($, tap) => {
+      if (stage.labels) stage.labels.selected = null
+      return $.evolve({ card: () => buildingCard(tap), filters: () => false })
     },
     WorldReady: ($) => {
       if ($.model.ready) return $.model
@@ -726,7 +758,7 @@ export const WorldApp = Html.component({
       searchPanel(h, model),
       toolbar(h, model),
       timeBar(h, model),
-      h.p.class("disclaimer").children("Artistic reconstruction from open data · not game footage"),
+      h.p.class("disclaimer").children("Artistic reconstruction from open data · not game footage · heights © OpenStreetMap contributors"),
       ...panels(h, model),
       ...status(h, model)
     )

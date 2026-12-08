@@ -9,7 +9,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Schema } from "effect"
 import { type BuildingsFile, buildingProblems, BuildingsFile as BuildingsFileSchema, footprintProblems, heightProblems } from "../src/domain/Buildings.ts"
-import { METRES_PER_DEGREE, UNKNOWN_HEIGHT } from "../src/world/format.ts"
+import { HeightKind, METRES_PER_DEGREE, UNKNOWN_HEIGHT } from "../src/world/format.ts"
+import { heightStatus, heightText } from "../src/world/buildingText.ts"
 import { buildingGeometry, insideFootprint } from "../src/world/meshes.ts"
 import { applyHeights, buildingFiles, dedupe, heightFiles, loadBuildings, loadHeights, PODIUM_RATIO, roofEvidence, toWorldBuilding } from "../scripts/world/buildings.ts"
 import { parseGtamaplib } from "../scripts/buildings-heights.ts"
@@ -127,6 +128,32 @@ describe("world buildings", () => {
     expect(raised).toBe(2)
     expect(buildings[0]).toMatchObject({ height: 50, known: true })
     expect(buildings[1]).toMatchObject({ height: 20, known: true })
+  })
+
+  test("each height carries how it is known and the game's name, which the card words", () => {
+    const named = toWorldBuilding({ id: "community:n", footprint: square(0, 0, 30), height: { status: "unknown" }, name: "Heath Tower" }, () => 0)
+    expect(named).toMatchObject({ kind: HeightKind.unknown, name: "Heath Tower" })
+    const { buildings } = applyHeights([plain(0, 0, 30), plain(100, 0, 30)], [
+      { x: 15, y: 15, height: 60, status: "estimated", name: "Piker Financial Center" },
+      { x: 115, y: 15, top: 40, status: "community-reported" }
+    ])
+    expect(buildings[0]).toMatchObject({ kind: HeightKind.counterpart, name: "Piker Financial Center" })
+    expect(buildings[1]).toMatchObject({ kind: HeightKind.measured, name: "" })
+    expect(roofEvidence([plain(0, 0, 30)], [{ x: 10, y: 10, z: 30 }]).buildings[0]!.kind).toBe(HeightKind.places)
+    expect(heightText(191.4, HeightKind.counterpart)).toContain("About 191 m")
+    expect(heightText(4, HeightKind.unknown)).toContain("unknown")
+    expect(heightStatus(HeightKind.places)).toBe("lower bound")
+  })
+
+  test("a place on a podium or a complex does not raise it", () => {
+    const podium = plain(0, 0, 100)
+    const { buildings, podiums } = applyHeights([podium], [{ x: 70, y: 70, height: 150, area: 900, status: "estimated" }])
+    expect(roofEvidence(buildings, [{ x: 10, y: 10, z: 80 }], podiums).raised).toBe(0)
+    // Over MAX_BLOCK with no plan area: neither the point nor places raise it.
+    const complex = plain(0, 0, 100)
+    const point = applyHeights([complex], [{ x: 50, y: 50, top: 90, status: "community-reported" }])
+    expect(point.raised).toBe(0)
+    expect(roofEvidence(point.buildings, [{ x: 10, y: 10, z: 80 }], point.podiums).raised).toBe(0)
   })
 
   test("street-level evidence is ignored and a recorded height is kept", () => {

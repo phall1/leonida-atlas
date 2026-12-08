@@ -7,7 +7,7 @@ import { readdirSync } from "node:fs"
 import { Schema } from "effect"
 import { type BuildingContext, buildingProblems, BuildingsFile, heightProblems, HeightsFile, ringArea } from "../../src/domain/Buildings.ts"
 import type { Verification } from "../../src/domain/Knowledge.ts"
-import { type Building, UNKNOWN_HEIGHT } from "../../src/world/format.ts"
+import { type Building, HeightKind, UNKNOWN_HEIGHT } from "../../src/world/format.ts"
 
 export const BUILDINGS_DIR = "data/buildings"
 export const HEIGHTS_DIR = "data/buildings/heights"
@@ -71,7 +71,14 @@ export const toWorldBuilding = (
   const ring = ringArea(b.footprint) < 0 ? [...b.footprint].reverse() : b.footprint
   const base = b.base ?? Math.min(...ring.map(([x, y]) => ground(x, y)))
   const known = b.height.value !== undefined
-  return { z: base, height: b.height.value ?? UNKNOWN_HEIGHT, known, footprint: Float32Array.from(ring.flat()) }
+  return {
+    z: base,
+    height: b.height.value ?? UNKNOWN_HEIGHT,
+    known,
+    kind: known ? HeightKind.recorded : HeightKind.unknown,
+    name: b.name ?? "",
+    footprint: Float32Array.from(ring.flat())
+  }
 }
 
 /** A footprint's centroid (vertex mean is enough to pick a tile). */
@@ -118,7 +125,7 @@ export const roofEvidence = (
     const height = top.get(i) ?? 0
     if (height < MIN_ROOF_EVIDENCE) return b
     raised++
-    return { ...b, height, known: true }
+    return { ...b, height, known: true, kind: HeightKind.places }
   })
   return { buildings: out, raised }
 }
@@ -229,6 +236,8 @@ export type HeightAt = {
   /** Plan area of the part this height belongs to, m², when known. */
   readonly area?: number
   readonly status: Verification
+  /** The building's name in the game, when the evidence gives one. */
+  readonly name?: string
 }
 
 /** Within this of a footprint's edge, a point no footprint contains counts as on it: triangulated roof corners sit on the edge. */
@@ -306,6 +315,8 @@ export const applyHeights = (
 ): { buildings: Array<Building>; raised: number; podiums: Set<Building> } => {
   const index = indexOf(buildings)
   const on = new Map<number, Array<HeightAt & { height: number; rank: number }>>()
+  const kindOf = (e: { rank: number }) => (e.rank >= RANK["community-reported"] ? HeightKind.measured : HeightKind.counterpart)
+  const nameOf = (b: Building, found: ReadonlyArray<HeightAt>) => b.name || found.find((e) => e.name)?.name || ""
   for (const e of evidence) {
     const near = index.near(e.x, e.y)
     const containing = near.filter((i) => insideRing(buildings[i]!.footprint, e.x, e.y)).sort((a, b) => footprintArea(buildings[a]!) - footprintArea(buildings[b]!))
@@ -343,7 +354,8 @@ export const applyHeights = (
         return
       }
       raised++
-      out.push({ ...b, height: [...found].sort(better)[0]!.height, known: true })
+      const top = [...found].sort(better)[0]!
+      out.push({ ...b, height: top.height, known: true, kind: kindOf(top), name: nameOf(b, found) })
       return
     }
     raised++
@@ -351,8 +363,8 @@ export const applyHeights = (
     podiums.add(b)
     for (const t of towers) {
       const reach = Math.sqrt(t.area)
-      const height = found.filter((e) => Math.hypot(e.x - t.x, e.y - t.y) <= reach).sort(better)[0]!.height
-      out.push({ z: b.z, height, known: true, footprint: towerPart(b, t.x, t.y, t.area) })
+      const near = found.filter((e) => Math.hypot(e.x - t.x, e.y - t.y) <= reach).sort(better)
+      out.push({ z: b.z, height: near[0]!.height, known: true, kind: kindOf(near[0]!), name: nameOf(b, near), footprint: towerPart(b, t.x, t.y, t.area) })
     }
   })
   return { buildings: out, raised, podiums }

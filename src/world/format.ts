@@ -60,9 +60,28 @@ export type Building = {
   readonly height: number
   /** Whether a source records the height. */
   readonly known: boolean
+  /** How the height is known (`HeightKind`). */
+  readonly kind: HeightKind
+  /** The building's name when a source gives one, else "". */
+  readonly name: string
   /** The outer ring, x, y per vertex, game metres, counter-clockwise. */
   readonly footprint: Float32Array
 }
+
+/** How a building's height is known, from least to most direct. */
+export const HeightKind = {
+  /** No source: drawn one storey, its lower bound. */
+  unknown: 0,
+  /** A place is recorded that high inside it: a lower bound. */
+  places: 1,
+  /** The height of the real building it is modelled on. */
+  counterpart: 2,
+  /** A rooftop measured in game. */
+  measured: 3,
+  /** Recorded with the footprint itself. */
+  recorded: 4
+} as const
+export type HeightKind = (typeof HeightKind)[keyof typeof HeightKind]
 
 /** The height drawn for a footprint whose height no source records: one storey, the least any building is. */
 export const UNKNOWN_HEIGHT = 4
@@ -82,7 +101,7 @@ export type Tile = {
 }
 
 const MAGIC = 0x4c574c44 // "LWLD"
-const VERSION = 2
+const VERSION = 3
 
 /** Little-endian byte writer that grows as needed. */
 class Writer {
@@ -163,7 +182,10 @@ export const encodeTile = (tile: Tile): Uint8Array<ArrayBuffer> => {
     const n = b.footprint.length / 2
     w.i16(clampInt(b.z * 10, -32768, 32767))
     w.u16(clampInt(b.height * 10, 1, 65535))
-    w.u8(b.known ? 1 : 0)
+    w.u8(b.kind)
+    const name = new TextEncoder().encode(b.name).subarray(0, 255)
+    w.u8(name.length)
+    for (const byte of name) w.u8(byte)
     w.u16(n)
     for (let i = 0; i < n; i++) {
       w.u16(px(b.footprint[i * 2]!))
@@ -209,14 +231,18 @@ export const decodeTile = (bytes: Uint8Array): Tile => {
   for (let k = 0; k < buildingCount; k++) {
     const z = r.i16() / 10
     const height = r.u16() / 10
-    const known = r.u8() === 1
+    const kind = r.u8() as HeightKind
+    const nameBytes = new Uint8Array(r.u8())
+    for (let i = 0; i < nameBytes.length; i++) nameBytes[i] = r.u8()
+    const name = new TextDecoder().decode(nameBytes)
+    const known = kind !== HeightKind.unknown
     const n = r.u16()
     const footprint = new Float32Array(n * 2)
     for (let i = 0; i < n; i++) {
       footprint[i * 2] = ux(r.u16())
       footprint[i * 2 + 1] = uy(r.u16())
     }
-    buildings.push({ z, height, known, footprint })
+    buildings.push({ z, height, known, kind, name, footprint })
   }
   return { level, col, row, heights, minHeight, maxHeight, fields, roads, buildings }
 }

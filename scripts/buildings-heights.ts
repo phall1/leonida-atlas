@@ -63,8 +63,8 @@ const gtamaplib = async (): Promise<HeightsFile> => {
       at: [p.x, p.y] as const,
       top: Math.round(p.z * 10) / 10,
       status: "community-reported" as const,
-      note: `Triangulated from two in-game views (${p.via}); the rays met within ${p.miss.toFixed(1)} m.`,
-      name: p.name
+      // gtamaplib names its points after the real buildings, so the label goes in the note, not `name`.
+      note: `Point "${p.name}" triangulated from two in-game views (${p.via}); the rays met within ${p.miss.toFixed(1)} m.`
     }))
   return { $schema: "../schema-heights.json", source: "gtamaplib", heights }
 }
@@ -138,6 +138,12 @@ const planArea = (ring: ReadonlyArray<readonly [number, number]>, lat: number) =
   return (Math.abs(a / 2) * 111_320 * 111_320) * Math.cos((lat * Math.PI) / 180)
 }
 
+/** gtadb's game name ("Heath Tower, Downtown, Vice City") without the area; none for unnamed ("?, …"). */
+const gameName = (label: string) => {
+  const first = label.split(",")[0]!.trim()
+  return first === "" || first.startsWith("?") ? undefined : first
+}
+
 const osm = async (): Promise<HeightsFile> => {
   const points = await landmarks()
   const buildings = await counterparts(points)
@@ -158,7 +164,7 @@ const osm = async (): Promise<HeightsFile> => {
       area: Math.round(area),
       status: "estimated",
       note: `Modelled on ${p.real} (gtadb ${p.id}); that building is ${how} in OpenStreetMap (${real.id}). The game's copy is taken to stand as tall.`,
-      name: p.name
+      ...(gameName(p.name) ? { name: gameName(p.name)! } : {})
     })
   }
   return { $schema: "../schema-heights.json", source: "osm", heights }
