@@ -28,7 +28,7 @@ fn vs_tree(v: TreeIn) -> TreeOut {
 }
 
 @fragment
-fn fs_tree(in: TreeOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+fn fs_tree(in: TreeOut, @builtin(front_facing) front: bool) -> Frag {
     let p = in.world;
     let v = view_dir(p);
     var n = normalize(in.normal);
@@ -62,5 +62,5 @@ fn fs_tree(in: TreeOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     let l = g.light_dir.xyz;
     let through = pow(max(dot(-v, l), 0.0), 4.0) * 0.6 + max(dot(-n, l), 0.0) * 0.25;
     lit.direct += sun_light() * sh * albedo * through * leaf / PI;
-    return finish(lit, vec3<f32>(0.0), p);
+    return frag(finish(lit, vec3<f32>(0.0), p), in.position);
 }

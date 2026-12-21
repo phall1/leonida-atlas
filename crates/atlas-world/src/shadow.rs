@@ -4,7 +4,7 @@
 //! still as the camera moves.
 
 use crate::camera::{self, MapView, Vec3};
-use crate::gpu::{CASCADES, SHADOW_SIZE};
+use crate::gpu::CASCADES;
 use crate::math::{Aabb, Mat4};
 
 /// How far toward the light (metres) beyond a cascade's sphere casters still reach it: the
@@ -72,8 +72,8 @@ pub fn shadow_reach(view: &MapView) -> f64 {
 
 impl Cascades {
     /// The cascades for `view` at `aspect`, lit from unit vector `light` (toward the light),
-    /// with `strength` (0 turns shadows off).
-    pub fn new(view: &MapView, aspect: f64, light: [f32; 3], strength: f32) -> Cascades {
+    /// with `strength` (0 turns shadows off), in maps `size` texels on a side.
+    pub fn new(view: &MapView, aspect: f64, light: [f32; 3], strength: f32, size: u32) -> Cascades {
         let (eye, forward, _, _) = camera::basis(view);
         let light = normalize(light.map(f64::from));
         let (right, up, l) = light_basis(light);
@@ -101,7 +101,7 @@ impl Cascades {
             let radius = ((b - centre_depth).powi(2) + b * b * k2).sqrt();
             // Quantised so it only changes in steps as the camera zooms.
             let radius = 2f64.powf((radius.log2() * 8.0).ceil() / 8.0);
-            let texel = radius * 2.0 / f64::from(SHADOW_SIZE);
+            let texel = radius * 2.0 / f64::from(size);
             let centre = [
                 eye[0] + forward[0] * centre_depth,
                 eye[1] + forward[1] * centre_depth,
@@ -139,7 +139,7 @@ impl Cascades {
             out.radii[c] = radius;
         }
         out.splits[3] = strength;
-        out.texel[3] = SHADOW_SIZE as f32;
+        out.texel[3] = size as f32;
         out
     }
 
@@ -180,7 +180,7 @@ mod tests {
     #[test]
     fn the_orbit_target_falls_inside_a_cascade_with_its_depth_in_range() {
         let view = crate::camera::DOWNTOWN;
-        let c = Cascades::new(&view, 1.6, [0.3, 0.6, -0.5], 1.0);
+        let c = Cascades::new(&view, 1.6, [0.3, 0.6, -0.5], 1.0, 2048);
         let target = camera::target(&view);
         let (eye, forward, _, _) = camera::basis(&view);
         let depth = dot(
@@ -206,9 +206,9 @@ mod tests {
     #[test]
     fn turning_the_camera_keeps_the_cascades_size() {
         let mut view = crate::camera::DOWNTOWN;
-        let a = Cascades::new(&view, 1.6, [0.3, 0.6, -0.5], 1.0);
+        let a = Cascades::new(&view, 1.6, [0.3, 0.6, -0.5], 1.0, 2048);
         view.heading += 1.0;
-        let b = Cascades::new(&view, 1.6, [0.3, 0.6, -0.5], 1.0);
+        let b = Cascades::new(&view, 1.6, [0.3, 0.6, -0.5], 1.0, 2048);
         assert_eq!(a.texel, b.texel);
     }
 }

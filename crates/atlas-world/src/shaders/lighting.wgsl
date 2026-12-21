@@ -179,6 +179,25 @@ fn balance(c: vec3<f32>) -> vec3<f32> {
     return c / mix(vec3<f32>(1.0), clamp(white, vec3<f32>(0.25), vec3<f32>(4.0)), strength);
 }
 
+// What a surface writes: its colour, and its distance along the view as two halves that sum to
+// it, the first rounded to what a half float holds exactly, so the pair keeps about 21 bits
+// through the 16-bit target ambient occlusion reads (and its multisample resolve).
+struct Frag {
+    @location(0) color: vec4<f32>,
+    @location(1) depth: vec4<f32>,
+}
+
+fn frag(color: vec4<f32>, position: vec4<f32>) -> Frag {
+    // Reversed-Z with an infinite far plane: depth = near / distance (near 0.5 m).
+    let z = min(0.5 / max(position.z, 1e-12), 60000.0);
+    let unit = exp2(floor(log2(z)) - 10.0);
+    let hi = round(z / unit) * unit;
+    var out: Frag;
+    out.color = color;
+    out.depth = vec4<f32>(hi, z - hi, 0.0, 0.0);
+    return out;
+}
+
 // The colour a surface ends up with, and the share of it that ambient occlusion may darken.
 fn finish(lit: Lit, emit: vec3<f32>, p: vec3<f32>) -> vec4<f32> {
     let seen = aerial(lit.direct + lit.ambient + emit, p);

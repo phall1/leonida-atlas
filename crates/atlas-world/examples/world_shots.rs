@@ -13,6 +13,7 @@ use std::io::Read;
 use std::path::Path;
 use std::time::Instant;
 
+use atlas_world::renderer::Quality;
 use atlas_world::{MapView, WorldCompositor, WorldConfig, WorldControls, WorldHost, camera};
 use rune::compose::{Compositor, Frame};
 use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
@@ -79,23 +80,44 @@ fn main() {
         .filter_map(parse)
         .collect();
     let base = std::env::var("ATLAS_WORLD").unwrap_or_else(|_| "data/world/3d".into());
-    let gpu =
-        Gpu::try_with_features(Gpu::instance(), None, rune_gpu::Features::empty()).expect("a GPU");
+    let gpu = Gpu::try_with_features(Gpu::instance(), None, rune_gpu::Features::TIMESTAMP_QUERY)
+        .or_else(|_| Gpu::try_with_features(Gpu::instance(), None, rune_gpu::Features::empty()))
+        .expect("a GPU");
     let config = WorldConfig {
         base,
         mark: MARK,
+        profile: true,
         ..WorldConfig::default()
     };
+    // Overrides for trying settings (and WORLD_ORBIT below): WORLD_SAMPLES, WORLD_QUALITY (high, low), WORLD_BUDGET (ms
+    // per frame for dynamic resolution; off by default, so timings are at a fixed scale) and
+    // WORLD_DPR (device pixels to the CSS pixel; 3 and a phone's size choose the phone setup).
+    fn env<T: std::str::FromStr>(name: &str) -> Option<T> {
+        std::env::var(name).ok().and_then(|v| v.parse().ok())
+    }
+    let config = WorldConfig {
+        samples: env("WORLD_SAMPLES").unwrap_or(config.samples),
+        quality: match std::env::var("WORLD_QUALITY").as_deref() {
+            Ok("high") => Quality::High,
+            Ok("low") => Quality::Low,
+            _ => Quality::Auto,
+        },
+        frame_budget_ms: env("WORLD_BUDGET").unwrap_or(0.0),
+        ..config
+    };
+    let dpr: f32 = env("WORLD_DPR").unwrap_or(1.0);
+    // WORLD_ORBIT: radians the camera turns each timed frame (0, still, by default).
+    let orbit: f64 = env("WORLD_ORBIT").unwrap_or(0.0);
     let mut world = WorldCompositor::new(config, Default::default());
     let first = shots.first().expect("at least one view");
     let controls = WorldControls::new(first.view, first.hours, world.renderer.ground());
     let mut rt = Runtime::new(
         State { world: controls },
         view,
-        (width as f32, height as f32),
+        (width as f32 / dpr, height as f32 / dpr),
         Env {
             system_dark: true,
-            scale: 1.0,
+            scale: dpr,
         },
     );
     let mut ui = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
@@ -157,20 +179,61 @@ fn main() {
             }
         }
         let mut times = Vec::new();
-        for _ in 0..30 {
+        let mut passes: Vec<(&'static str, Vec<f64>)> = Vec::new();
+        // Warm the GPU's clocks up first.
+        for _ in 0..20 {
+            frame(&mut world, &mut rt, false);
+        }
+        for i in 0..40 {
+            if orbit != 0.0 {
+                // Turning, as when someone drags: nothing held from the last frame stays valid.
+                let w = rt.state.world();
+                let mut v = shot.view;
+                v.heading += orbit * f64::from(i + 1);
+                w.rendered = v;
+                w.wanted = v;
+            }
             let (_, cpu, gpu_ms) = frame(&mut world, &mut rt, false);
             times.push((cpu, gpu_ms));
+            for (label, ms) in world.renderer.pass_times(&gpu.device) {
+                match passes.iter_mut().find(|(l, _)| *l == label) {
+                    Some(e) => e.1.push(ms),
+                    None => passes.push((label, vec![ms])),
+                }
+            }
         }
         times.sort_by(|a, b| a.1.total_cmp(&b.1));
-        let (cpu, gpu_ms) = times[times.len() / 2];
+        let (cpu, gpu_ms) = times[times.len() / 4];
+        // The fastest quarter's mean: what the passes cost when nothing else holds the GPU.
+        let median = |v: &mut Vec<f64>| {
+            v.sort_by(f64::total_cmp);
+            let k = v.len().div_ceil(4);
+            v[..k].iter().sum::<f64>() / k as f64
+        };
+        let breakdown: Vec<String> = passes
+            .iter_mut()
+            .map(|(l, v)| format!("{l} {:.2}", median(v)))
+            .collect();
         let (px, _, _) = frame(&mut world, &mut rt, true);
         if let Some(e) = world.renderer.error() {
             eprintln!("{}: error {e}", shot.name);
         }
         let s = world.renderer.stats();
         println!(
-            "{:<14} {}x{}  gpu {:6.2} ms  cpu {:5.2} ms  tiles {:3}  tris {:8}",
-            shot.name, width, height, gpu_ms, cpu, s.drawn, s.triangles
+            "{:<14} {}x{}  gpu {:6.2} ms  cpu {:5.2} ms  tiles {:3}  tris {:8}  [{}]  {:?} {}x {}x{} s{}",
+            shot.name,
+            width,
+            height,
+            gpu_ms,
+            cpu,
+            s.drawn,
+            s.triangles,
+            breakdown.join(", "),
+            s.quality,
+            s.render_scale,
+            s.render_size[0],
+            s.render_size[1],
+            s.samples,
         );
         write_png(&out.join(format!("{}.png", shot.name)), width, height, &px);
     }

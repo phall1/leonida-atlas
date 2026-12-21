@@ -54,7 +54,7 @@ fn lamps(along: f32, metres: f32, half: f32, side: f32, spacing: f32, phase: f32
 }
 
 @fragment
-fn fs_road(in: RoadOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+fn fs_road(in: RoadOut, @builtin(front_facing) front: bool) -> Frag {
     let p = in.world;
     var n = normalize(in.normal);
     let v = view_dir(p);
@@ -104,5 +104,5 @@ fn fs_road(in: RoadOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     let pools = mix((a.y + b.y) * 0.022, 0.0025, far);
     let heads = (a.x + b.x) * 10.0;
     let sodium = pal(29) * (pools * albedo * 25.0 + heads) * night * road_only;
-    return finish(lit, sodium, p);
+    return frag(finish(lit, sodium, p), in.position);
 }

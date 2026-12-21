@@ -12,8 +12,11 @@ use bytemuck::{Pod, Zeroable};
 use rune::compose::DeviceKey;
 use rune_gpu as g;
 
+use crate::format::TileKey;
+use crate::math::{Aabb, Mat4};
 use crate::mesh::{self, BuildingVertex, RoadVertex, TerrainVertex};
 use crate::palette::PALETTE_SLOTS;
+use crate::shadow::Cascades;
 use crate::trees::{self, Forest, Shapes, TreeInstance, TreeVertex};
 
 /// The offscreen frame's colour format: HDR, tone mapped when painted. Alpha carries the share
@@ -22,7 +25,11 @@ pub const COLOR_FORMAT: g::TextureFormat = g::TextureFormat::Rgba16Float;
 pub const DEPTH_FORMAT: g::TextureFormat = g::TextureFormat::Depth32Float;
 const LUT_FORMAT: g::TextureFormat = g::TextureFormat::Rgba16Float;
 const AO_FORMAT: g::TextureFormat = g::TextureFormat::Rg16Float;
-/// Texels on a side of each shadow cascade.
+/// The view depth for ambient occlusion, split in two halves that sum to it (`frag` in
+/// `lighting.wgsl`): resolvable where a depth buffer is not, so the multisampled depth need not
+/// be stored.
+const VIEW_DEPTH_FORMAT: g::TextureFormat = g::TextureFormat::Rg16Float;
+/// Texels on a side of each shadow cascade, by default.
 pub const SHADOW_SIZE: u32 = 2048;
 pub const CASCADES: usize = 3;
 /// Bloom's downsample chain: half resolution and four more halvings.
@@ -70,6 +77,132 @@ pub struct Place {
 pub const PLACE_STRIDE: u64 = 256;
 pub const PLACES: u64 = 8;
 
+/// Passes a frame may time.
+const SPANS: u32 = 32;
+
+/// GPU timestamps round each pass of a frame (native profiling; off unless asked for and the
+/// device has `TIMESTAMP_QUERY`).
+pub struct Profiler {
+    set: g::QuerySet,
+    resolve: g::Buffer,
+    read: g::Buffer,
+    labels: std::cell::RefCell<Vec<&'static str>>,
+    period: f32,
+}
+
+impl Profiler {
+    fn new(device: &g::Device, queue: &g::Queue) -> Option<Profiler> {
+        if !device.features().contains(g::Features::TIMESTAMP_QUERY) {
+            return None;
+        }
+        let bytes = u64::from(SPANS) * 16;
+        let make = |usage| {
+            device.create_buffer(&g::BufferDescriptor {
+                label: Some("world profile"),
+                size: bytes,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
+        Some(Profiler {
+            set: device.create_query_set(&g::QuerySetDescriptor {
+                label: Some("world profile"),
+                ty: g::QueryType::Timestamp,
+                count: SPANS * 2,
+            }),
+            resolve: make(g::BufferUsages::QUERY_RESOLVE | g::BufferUsages::COPY_SRC),
+            read: make(g::BufferUsages::MAP_READ | g::BufferUsages::COPY_DST),
+            labels: Default::default(),
+            period: queue.get_timestamp_period(),
+        })
+    }
+
+    /// Timestamps for the next pass, named `label`.
+    fn span(&self, label: &'static str) -> Option<g::RenderPassTimestampWrites<'_>> {
+        let mut labels = self.labels.borrow_mut();
+        let i = labels.len() as u32;
+        if i >= SPANS {
+            return None;
+        }
+        labels.push(label);
+        Some(g::RenderPassTimestampWrites {
+            query_set: &self.set,
+            beginning_of_pass_write_index: Some(i * 2),
+            end_of_pass_write_index: Some(i * 2 + 1),
+        })
+    }
+}
+
+/// A tile drawn this frame.
+#[derive(Clone, Copy, Debug)]
+pub struct Drawn {
+    pub key: TileKey,
+    /// From the eye to the tile's box, metres.
+    pub distance: f64,
+    /// The shadow cascades it casts into, a bit each.
+    pub cascades: u8,
+    /// Its trees draw whole (and cast shadows); beyond, crowns only.
+    pub near: bool,
+}
+
+/// The frame's tiles, nearest first (so near surfaces hide what is behind them before it is
+/// shaded), kept from frame to frame so drawing allocates nothing.
+#[derive(Default)]
+pub struct DrawLists {
+    /// Tiles whose terrain (and trees) draw.
+    pub ground: Vec<Drawn>,
+    /// Tiles whose roads and buildings draw.
+    pub features: Vec<Drawn>,
+}
+
+impl DrawLists {
+    /// Fills the lists from a selection: `bounds` gives a tile's box, `casts` the cascades a box
+    /// casts into.
+    pub fn fill(
+        &mut self,
+        draw: &[TileKey],
+        features: &[TileKey],
+        eye: [f64; 3],
+        bounds: &dyn Fn(TileKey) -> Option<Aabb>,
+        casts: &dyn Fn(&Aabb) -> u8,
+    ) {
+        let drawn = |&key: &TileKey| {
+            let b = bounds(key);
+            let distance = b.map_or(0.0, |b| b.distance(eye));
+            Drawn {
+                key,
+                distance,
+                cascades: b.as_ref().map_or(u8::MAX, casts),
+                near: key.level >= 3 && b.is_some() && distance < trees::NEAR,
+            }
+        };
+        for (list, keys) in [(&mut self.ground, draw), (&mut self.features, features)] {
+            list.clear();
+            list.extend(keys.iter().map(drawn));
+            list.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+        }
+    }
+}
+
+/// What a shadow cascade's map was drawn with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ShadowMap {
+    /// The matrix and the casters (a hash).
+    signature: u64,
+    matrix: Mat4,
+    texel: f32,
+}
+
+/// What each shadow cascade's map holds. A map whose matrix and casters have not changed is not
+/// drawn again, and while the view moves the two far cascades take turns, each drawn every
+/// other frame. A map drawn a frame ago is still a right shadow map (the world holds still),
+/// only of a box placed for the last frame's view: lookups use the matrix it was drawn with.
+#[derive(Default)]
+pub struct ShadowCache {
+    maps: [Option<ShadowMap>; CASCADES],
+    frame: u64,
+}
+
 /// One tile's buffers.
 pub struct TileBuffers {
     pub terrain: g::Buffer,
@@ -95,6 +228,9 @@ pub struct Target {
     /// The single-sample colour the post passes read (the multisampled colour resolves into it).
     pub resolve: Option<g::TextureView>,
     pub depth: g::TextureView,
+    /// The view depth ambient occlusion reads, and where it resolves (multisampled).
+    pub view_depth: g::TextureView,
+    pub view_depth_resolve: Option<g::TextureView>,
     /// Ambient occlusion, raw and blurred (half resolution).
     ao: [g::TextureView; 2],
     ao_groups: [g::BindGroup; 2],
@@ -112,8 +248,10 @@ struct Luts {
     views: [g::TextureView; 4],
     groups: [g::BindGroup; 4],
     pipelines: [g::RenderPipeline; 4],
-    /// The hour the first two (which depend only on the air) were made for.
+    /// The hour and aerosol the first two (which depend only on the air) were made for.
     made_for: Option<[f32; 2]>,
+    /// The hour, aerosol and eye height the other two were made for.
+    seen_for: Option<[f32; 3]>,
 }
 
 struct Shadows {
@@ -126,9 +264,21 @@ struct Shadows {
     tree: g::RenderPipeline,
 }
 
+/// What a [`Gpu`] is made with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Setup {
+    /// Multisampling of the frame: 1 or 4.
+    pub samples: u32,
+    /// Texels on a side of each shadow cascade.
+    pub shadow_size: u32,
+    /// Time each pass (see [`Profiler`]).
+    pub profile: bool,
+}
+
 pub struct Gpu {
     pub key: DeviceKey,
     pub samples: u32,
+    pub shadow_size: u32,
     pub globals: g::Buffer,
     pub globals_group: g::BindGroup,
     luts: Luts,
@@ -157,6 +307,12 @@ pub struct Gpu {
     sampler: g::Sampler,
     paint: HashMap<g::TextureFormat, g::RenderPipeline>,
     pub target: Option<Target>,
+    profiler: Option<Profiler>,
+    /// The frame's tiles, nearest first.
+    pub lists: DrawLists,
+    /// Dynamic resolution.
+    pub scaler: Scaler,
+    shadow_cache: ShadowCache,
 }
 
 fn buffer(device: &g::Device, queue: &g::Queue, usage: g::BufferUsages, data: &[u8]) -> g::Buffer {
@@ -187,7 +343,6 @@ enum Slot {
     Texture,
     Unfilterable,
     DepthArray,
-    Depth { multisampled: bool },
     Sampler,
     Comparison,
 }
@@ -223,11 +378,6 @@ fn layout(device: &g::Device, label: &str, slots: &[(u32, Slot)]) -> g::BindGrou
                     sample_type: g::TextureSampleType::Depth,
                     view_dimension: g::TextureViewDimension::D2Array,
                     multisampled: false,
-                },
-                Slot::Depth { multisampled } => g::BindingType::Texture {
-                    sample_type: g::TextureSampleType::Depth,
-                    view_dimension: g::TextureViewDimension::D2,
-                    multisampled,
                 },
                 Slot::Sampler => g::BindingType::Sampler(g::SamplerBindingType::Filtering),
                 Slot::Comparison => g::BindingType::Sampler(g::SamplerBindingType::Comparison),
@@ -310,7 +460,7 @@ struct Pipe<'a> {
     depth: Option<g::DepthStencilState>,
     topology: g::PrimitiveTopology,
     samples: u32,
-    target: Option<g::ColorTargetState>,
+    targets: &'a [Option<g::ColorTargetState>],
 }
 
 impl Pipes<'_> {
@@ -327,7 +477,6 @@ impl Pipes<'_> {
     }
 
     fn make(&self, p: Pipe<'_>) -> g::RenderPipeline {
-        let targets = [p.target];
         self.device
             .create_render_pipeline(&g::RenderPipelineDescriptor {
                 label: Some(p.label),
@@ -352,7 +501,7 @@ impl Pipes<'_> {
                     module: p.module,
                     entry_point: Some(entry),
                     compilation_options: Default::default(),
-                    targets: &targets,
+                    targets: p.targets,
                 }),
                 multiview_mask: None,
                 cache: None,
@@ -382,7 +531,7 @@ impl Pipes<'_> {
             depth: None,
             topology: g::PrimitiveTopology::TriangleList,
             samples: 1,
-            target: Some(target),
+            targets: &[Some(target)],
         })
     }
 }
@@ -417,7 +566,12 @@ fn sampler(device: &g::Device, compare: Option<g::CompareFunction>) -> g::Sample
 }
 
 impl Gpu {
-    pub fn new(device: &g::Device, queue: &g::Queue, key: DeviceKey, samples: u32) -> Gpu {
+    pub fn new(device: &g::Device, queue: &g::Queue, key: DeviceKey, setup: Setup) -> Gpu {
+        let Setup {
+            samples,
+            shadow_size,
+            profile,
+        } = setup;
         rune::gpu::register_wgsl_compiler();
         use g::TextureUsages as U;
         let globals = buffer(
@@ -506,13 +660,14 @@ impl Gpu {
                 .try_into()
                 .unwrap_or_else(|_| unreachable!("four")),
             made_for: None,
+            seen_for: None,
         };
 
         // The shadow cascades.
         let (shadow_texture, shadow_view) = texture(
             device,
             "world shadow",
-            [SHADOW_SIZE, SHADOW_SIZE],
+            [shadow_size, shadow_size],
             CASCADES as u32,
             DEPTH_FORMAT,
             1,
@@ -578,7 +733,7 @@ impl Gpu {
                 depth: Some(shadow_depth.clone()),
                 topology: g::PrimitiveTopology::TriangleList,
                 samples: 1,
-                target: None,
+                targets: &[],
             })
         };
         let tree_shadow_module = module(
@@ -596,7 +751,7 @@ impl Gpu {
             depth: Some(shadow_depth.clone()),
             topology: g::PrimitiveTopology::TriangleList,
             samples: 1,
-            target: None,
+            targets: &[],
         });
         let shadows = Shadows {
             tree: tree_shadow,
@@ -653,7 +808,7 @@ impl Gpu {
             ],
         );
         let pipes = Pipes::new(device, "world", &[&world_layout]);
-        use g::CompareFunction::{Always, GreaterEqual};
+        use g::CompareFunction::GreaterEqual;
         let list = g::PrimitiveTopology::TriangleList;
         let terrain_attrs =
             g::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32x2];
@@ -667,6 +822,8 @@ impl Gpu {
                 attributes,
             })
         };
+        // The colour, and the view depth ambient occlusion reads (see `Target::view_depth`).
+        let scene_targets = [Some(COLOR_FORMAT.into()), Some(VIEW_DEPTH_FORMAT.into())];
         let scene_pipe =
             |label, module, entry: (&'static str, &'static str), buffers, depth, topology| {
                 pipes.make(Pipe {
@@ -677,7 +834,7 @@ impl Gpu {
                     depth: Some(depth),
                     topology,
                     samples,
-                    target: Some(COLOR_FORMAT.into()),
+                    targets: &scene_targets,
                 })
             };
         let sky = scene_pipe(
@@ -685,17 +842,28 @@ impl Gpu {
             &sky_module,
             ("vs_sky", "fs_sky"),
             &[],
-            depth(false, Always),
+            // Drawn after the ground: only where nothing else is (depth still cleared to 0).
+            depth(false, GreaterEqual),
             list,
         );
-        let ocean = scene_pipe(
-            "world ocean",
-            &sky_module,
-            ("vs_ocean", "fs_ocean"),
-            &[],
-            depth(false, GreaterEqual),
-            g::PrimitiveTopology::TriangleStrip,
-        );
+        // The ocean leaves the view depth to what lies under it, as it leaves the depth.
+        let ocean = pipes.make(Pipe {
+            label: "world ocean",
+            module: &sky_module,
+            entry: ("vs_ocean", Some("fs_ocean")),
+            buffers: &[],
+            depth: Some(depth(false, GreaterEqual)),
+            topology: g::PrimitiveTopology::TriangleStrip,
+            samples,
+            targets: &[
+                Some(COLOR_FORMAT.into()),
+                Some(g::ColorTargetState {
+                    format: VIEW_DEPTH_FORMAT,
+                    blend: None,
+                    write_mask: g::ColorWrites::empty(),
+                }),
+            ],
+        });
         let terrain_buffers = [vb(size_of::<TerrainVertex>(), &terrain_attrs[..])];
         let terrain = scene_pipe(
             "world terrain",
@@ -747,24 +915,9 @@ impl Gpu {
         );
 
         // Ambient occlusion and bloom.
-        let depth_type = if samples > 1 {
-            "texture_depth_multisampled_2d"
-        } else {
-            "texture_depth_2d"
-        };
-        let ao_source = include_str!("shaders/ao.wgsl").replace("DEPTH_TEXTURE", depth_type);
-        let ao_module = module(device, "world ao", &[&ao_source]);
+        let ao_module = module(device, "world ao", &[include_str!("shaders/ao.wgsl")]);
         let ao_layouts = [
-            layout(
-                device,
-                "world ao",
-                &[(
-                    1,
-                    Slot::Depth {
-                        multisampled: samples > 1,
-                    },
-                )],
-            ),
+            layout(device, "world ao", &[(1, Slot::Unfilterable)]),
             layout(device, "world ao blur", &[(2, Slot::Unfilterable)]),
         ];
         let ao = Pipes::new(device, "world ao", &[&ao_layouts[0]]).post(
@@ -833,6 +986,7 @@ impl Gpu {
         Gpu {
             key,
             samples,
+            shadow_size,
             globals,
             globals_group,
             luts,
@@ -861,7 +1015,74 @@ impl Gpu {
             sampler: linear,
             paint: HashMap::new(),
             target: None,
+            profiler: if profile {
+                Profiler::new(device, queue)
+            } else {
+                None
+            },
+            lists: DrawLists::default(),
+            scaler: Scaler::new(1.0, 1.0, 1.0),
+            shadow_cache: ShadowCache::default(),
         }
+    }
+
+    /// Starts a frame's timestamps.
+    pub fn begin_profile(&self) {
+        if let Some(p) = &self.profiler {
+            p.labels.borrow_mut().clear();
+        }
+    }
+
+    /// Timestamps for the next pass, when profiling.
+    pub fn span(&self, label: &'static str) -> Option<g::RenderPassTimestampWrites<'_>> {
+        self.profiler.as_ref()?.span(label)
+    }
+
+    /// Resolves the frame's timestamps for [`Self::read_profile`].
+    pub fn end_profile(&self, encoder: &mut g::CommandEncoder) {
+        let Some(p) = &self.profiler else { return };
+        let n = p.labels.borrow().len() as u32;
+        if n == 0 {
+            return;
+        }
+        encoder.resolve_query_set(&p.set, 0..n * 2, &p.resolve, 0);
+        encoder.copy_buffer_to_buffer(&p.resolve, 0, &p.read, 0, u64::from(n) * 16);
+    }
+
+    /// Milliseconds per pass label of the last submitted frame (blocks; native only).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn read_profile(&self, device: &g::Device) -> Vec<(&'static str, f64)> {
+        let Some(p) = &self.profiler else {
+            return Vec::new();
+        };
+        p.read.slice(..).map_async(g::MapMode::Read, |_| {});
+        if g::health::poll(device, g::PollType::wait_indefinitely()).is_err() {
+            return Vec::new();
+        }
+        let mut out: Vec<(&'static str, f64)> = Vec::new();
+        {
+            let Ok(data) = p.read.slice(..).get_mapped_range() else {
+                return out;
+            };
+            let stamps: &[u64] = bytemuck::cast_slice(&data[..]);
+            // Tile-based GPUs overlap a pass's vertex work with the previous pass's fragments,
+            // so a pass costs the time from the previous pass's end to its own.
+            for (i, label) in p.labels.borrow().iter().enumerate() {
+                let from = if i == 0 { stamps[0] } else { stamps[i * 2 - 1] };
+                let ns = stamps[i * 2 + 1].saturating_sub(from) as f64 * f64::from(p.period);
+                match out.iter_mut().find(|(l, _)| l == label) {
+                    Some(e) => e.1 += ns / 1e6,
+                    None => out.push((label, ns / 1e6)),
+                }
+            }
+            let n = p.labels.borrow().len();
+            if n > 0 {
+                let ns = stamps[n * 2 - 1].saturating_sub(stamps[0]) as f64 * f64::from(p.period);
+                out.push(("total", ns / 1e6));
+            }
+        }
+        p.read.unmap();
+        out
     }
 
     /// The offscreen target at `size` pixels, made again when the size changes.
@@ -907,8 +1128,28 @@ impl Gpu {
             1,
             DEPTH_FORMAT,
             self.samples,
-            U::RENDER_ATTACHMENT | U::TEXTURE_BINDING,
+            U::RENDER_ATTACHMENT,
         );
+        // The view depth: drawn multisampled and resolved like the colour, or drawn single.
+        let made = |samples| {
+            texture(
+                device,
+                "world view depth",
+                size,
+                1,
+                VIEW_DEPTH_FORMAT,
+                samples,
+                if samples > 1 {
+                    U::RENDER_ATTACHMENT
+                } else {
+                    U::RENDER_ATTACHMENT | U::TEXTURE_BINDING
+                },
+            )
+            .1
+        };
+        let view_depth = made(self.samples);
+        let view_depth_resolve = (self.samples > 1).then(|| made(1));
+        let depth_read = view_depth_resolve.as_ref().unwrap_or(&view_depth);
         let half = [size[0].div_ceil(2), size[1].div_ceil(2)];
         let ao = [0, 1].map(|_| {
             texture(
@@ -927,7 +1168,7 @@ impl Gpu {
                 device,
                 "world ao",
                 &self.ao_layouts[0],
-                &[(1, g::BindingResource::TextureView(&depth))],
+                &[(1, g::BindingResource::TextureView(depth_read))],
             ),
             group(
                 device,
@@ -988,6 +1229,8 @@ impl Gpu {
             color,
             resolve,
             depth,
+            view_depth,
+            view_depth_resolve,
             ao,
             ao_groups,
             bloom,
@@ -998,12 +1241,25 @@ impl Gpu {
     }
 
     /// Draws the atmosphere's tables: the air's own (transmittance, multiple scattering) when the
-    /// hour changes, and the sky from the eye and the ground's light every frame.
-    pub fn record_luts(&mut self, encoder: &mut g::CommandEncoder, hours: f32, aerosol: f32) {
+    /// hour changes, and the sky from the eye and the ground's light when the hour or the eye's
+    /// height (`eye_y`, metres) does.
+    pub fn record_luts(
+        &mut self,
+        encoder: &mut g::CommandEncoder,
+        hours: f32,
+        aerosol: f32,
+        eye_y: f32,
+    ) {
         let fresh = self.luts.made_for != Some([hours, aerosol]);
+        let seen = !fresh && self.luts.seen_for == Some([hours, aerosol, eye_y]);
         self.luts.made_for = Some([hours, aerosol]);
-        let first = if fresh { 0 } else { 2 };
-        for i in first..4 {
+        self.luts.seen_for = Some([hours, aerosol, eye_y]);
+        let range = match (fresh, seen) {
+            (true, _) => 0..4,
+            (false, false) => 2..4,
+            (false, true) => 4..4,
+        };
+        for i in range {
             let mut pass = encoder.begin_render_pass(&g::RenderPassDescriptor {
                 label: Some("world lut"),
                 color_attachments: &[Some(g::RenderPassColorAttachment {
@@ -1015,6 +1271,7 @@ impl Gpu {
                         store: g::StoreOp::Store,
                     },
                 })],
+                timestamp_writes: self.span("luts"),
                 ..Default::default()
             });
             pass.set_pipeline(&self.luts.pipelines[i]);
@@ -1030,15 +1287,64 @@ impl Gpu {
         }
     }
 
-    /// Draws each cascade's casters: `draws(cascade)` lists the tiles' (roads, buildings).
-    /// `forests(cascade)` lists the tiles whose trees cast into it, each with whether it is near.
+    /// Chooses the cascades to draw this frame (a bit each), after [`Self::lists`] are filled,
+    /// and points `cascades` at what the other maps hold (see [`ShadowCache`]).
+    pub fn plan_shadows(&mut self, cascades: &mut Cascades, ready: &dyn Fn(TileKey) -> bool) -> u8 {
+        use std::hash::{Hash, Hasher};
+        let cache = &mut self.shadow_cache;
+        cache.frame += 1;
+        let mut draw = 0u8;
+        for c in 0..CASCADES {
+            let bit = 1u8 << c;
+            let mut h = std::hash::DefaultHasher::new();
+            for v in cascades.matrices[c].as_flattened() {
+                v.to_bits().hash(&mut h);
+            }
+            for d in self.lists.features.iter().filter(|d| d.cascades & bit != 0) {
+                (d.key, ready(d.key)).hash(&mut h);
+            }
+            if c < 2 {
+                for d in self
+                    .lists
+                    .ground
+                    .iter()
+                    .filter(|d| d.near && d.cascades & bit != 0)
+                {
+                    (d.key, ready(d.key)).hash(&mut h);
+                }
+            }
+            let signature = h.finish();
+            let held = cache.maps[c].filter(|m| {
+                // The far two take turns while the view moves.
+                m.signature == signature || (c > 0 && cache.frame % 2 != (c as u64 - 1))
+            });
+            match held {
+                Some(m) => {
+                    cascades.matrices[c] = m.matrix;
+                    cascades.texel[c] = m.texel;
+                }
+                None => {
+                    draw |= bit;
+                    cache.maps[c] = Some(ShadowMap {
+                        signature,
+                        matrix: cascades.matrices[c],
+                        texel: cascades.texel[c],
+                    });
+                }
+            }
+        }
+        draw
+    }
+
+    /// Draws the casters of the cascades in `draw` (a bit each) from [`Self::lists`]: roads and
+    /// buildings of the tiles reaching each, and the trees of near tiles into the two nearest.
     pub fn record_shadows<'a>(
         &self,
         encoder: &mut g::CommandEncoder,
-        draws: &dyn Fn(usize) -> Vec<&'a TileBuffers>,
-        forests: &dyn Fn(usize) -> Vec<(&'a TileBuffers, bool)>,
+        buffers: &dyn Fn(TileKey) -> Option<&'a TileBuffers>,
+        draw: u8,
     ) {
-        for c in 0..CASCADES {
+        for c in (0..CASCADES).filter(|c| draw & (1 << c) != 0) {
             let mut pass = encoder.begin_render_pass(&g::RenderPassDescriptor {
                 label: Some("world shadow"),
                 color_attachments: &[],
@@ -1050,54 +1356,59 @@ impl Gpu {
                     }),
                     stencil_ops: None,
                 }),
+                timestamp_writes: self.span(["shadow 0", "shadow 1", "shadow 2"][c]),
                 ..Default::default()
             });
             pass.set_bind_group(0, &self.shadows.groups[c], &[]);
-            let tiles = draws(c);
-            for (pipeline, buildings) in
-                [(&self.shadows.building, true), (&self.shadows.road, false)]
-            {
-                pass.set_pipeline(pipeline);
-                for b in &tiles {
-                    let Some((vertices, indices, count)) = (if buildings {
-                        b.buildings.as_ref()
-                    } else {
-                        b.roads.as_ref()
-                    }) else {
-                        continue;
-                    };
-                    pass.set_vertex_buffer(0, vertices.slice(..));
-                    pass.set_index_buffer(indices.slice(..), g::IndexFormat::Uint32);
-                    pass.draw_indexed(0..*count, 0, 0..1);
+            let bit = 1u8 << c;
+            let casts = |d: &&Drawn| d.cascades & bit != 0;
+            let features = || self.lists.features.iter().filter(casts);
+            pass.set_pipeline(&self.shadows.building);
+            for b in features().filter_map(|d| buffers(d.key)) {
+                draw_indexed(&mut pass, b.buildings.as_ref());
+            }
+            pass.set_pipeline(&self.shadows.road);
+            for b in features().filter_map(|d| buffers(d.key)) {
+                draw_indexed(&mut pass, b.roads.as_ref());
+            }
+            if c < 2 {
+                pass.set_pipeline(&self.shadows.tree);
+                self.bind_trees(&mut pass);
+                let near = self.lists.ground.iter().filter(casts).filter(|d| d.near);
+                for b in near.filter_map(|d| buffers(d.key)) {
+                    self.draw_trees(&mut pass, b, true);
                 }
             }
-            pass.set_pipeline(&self.shadows.tree);
-            self.draw_trees(&mut pass, &forests(c));
         }
     }
 
-    /// Draws the trees of `tiles` with the bound pipeline: the full shapes on near tiles, crowns
-    /// only on the others.
-    pub fn draw_trees(&self, pass: &mut g::RenderPass<'_>, tiles: &[(&TileBuffers, bool)]) {
+    /// Binds the tree shapes for [`Self::draw_trees`].
+    pub fn bind_trees(&self, pass: &mut g::RenderPass<'_>) {
         pass.set_vertex_buffer(0, self.tree_vertices.slice(..));
         pass.set_index_buffer(self.tree_indices.slice(..), g::IndexFormat::Uint32);
-        for (t, near) in tiles
-            .iter()
-            .filter_map(|(b, near)| Some((b.trees.as_ref()?, *near)))
-        {
-            pass.set_vertex_buffer(1, t.instances.slice(..));
-            let lod = if near { 0 } else { trees::KINDS };
-            let mut start = 0;
-            for (kind, &end) in t.ends.iter().enumerate() {
-                let range = start..end;
-                start = end;
-                if range.is_empty() {
-                    continue;
-                }
-                let (first, count) = self.tree_shapes.ranges[lod + kind];
-                pass.draw_indexed(first..first + count, 0, range);
+    }
+
+    /// Draws a tile's trees with the bound pipeline: the full shapes when `near`, crowns only
+    /// otherwise. Returns the triangles drawn.
+    pub fn draw_trees(&self, pass: &mut g::RenderPass<'_>, tile: &TileBuffers, near: bool) -> u64 {
+        let Some(t) = tile.trees.as_ref() else {
+            return 0;
+        };
+        pass.set_vertex_buffer(1, t.instances.slice(..));
+        let lod = if near { 0 } else { trees::KINDS };
+        let mut start = 0;
+        let mut triangles = 0;
+        for (kind, &end) in t.ends.iter().enumerate() {
+            let range = start..end;
+            start = end;
+            if range.is_empty() {
+                continue;
             }
+            let (first, count) = self.tree_shapes.ranges[lod + kind];
+            triangles += u64::from(count / 3) * u64::from(range.len() as u32);
+            pass.draw_indexed(first..first + count, 0, range);
         }
+        triangles
     }
 
     /// Ambient occlusion and bloom from the frame just drawn.
@@ -1107,7 +1418,8 @@ impl Gpu {
                     view: &g::TextureView,
                     load: bool,
                     pipeline: &g::RenderPipeline,
-                    group: &g::BindGroup| {
+                    group: &g::BindGroup,
+                    label: &'static str| {
             let mut pass = encoder.begin_render_pass(&g::RenderPassDescriptor {
                 label: Some("world post"),
                 color_attachments: &[Some(g::RenderPassColorAttachment {
@@ -1123,6 +1435,7 @@ impl Gpu {
                         store: g::StoreOp::Store,
                     },
                 })],
+                timestamp_writes: self.span(label),
                 ..Default::default()
             });
             pass.set_pipeline(pipeline);
@@ -1135,6 +1448,7 @@ impl Gpu {
             false,
             &self.ao,
             &target.ao_groups[0],
+            "ao",
         );
         full(
             encoder,
@@ -1142,6 +1456,7 @@ impl Gpu {
             false,
             &self.ao_blur,
             &target.ao_groups[1],
+            "ao blur",
         );
         full(
             encoder,
@@ -1149,6 +1464,7 @@ impl Gpu {
             false,
             &self.bloom_down_first,
             &target.frame_read,
+            "bloom",
         );
         for k in 1..BLOOM_LEVELS {
             full(
@@ -1157,6 +1473,7 @@ impl Gpu {
                 false,
                 &self.bloom_down,
                 &target.bloom_read[k - 1],
+                "bloom",
             );
         }
         for k in (0..BLOOM_LEVELS - 1).rev() {
@@ -1166,6 +1483,7 @@ impl Gpu {
                 true,
                 &self.bloom_up,
                 &target.bloom_read[k + 1],
+                "bloom",
             );
         }
     }
@@ -1257,6 +1575,20 @@ impl Gpu {
     }
 }
 
+/// Draws an indexed mesh, if there is one. Returns the triangles drawn.
+pub fn draw_indexed(
+    pass: &mut g::RenderPass<'_>,
+    mesh: Option<&(g::Buffer, g::Buffer, u32)>,
+) -> u64 {
+    let Some((vertices, indices, count)) = mesh else {
+        return 0;
+    };
+    pass.set_vertex_buffer(0, vertices.slice(..));
+    pass.set_index_buffer(indices.slice(..), g::IndexFormat::Uint32);
+    pass.draw_indexed(0..*count, 0, 0..1);
+    u64::from(*count / 3)
+}
+
 type TreeAttributes = ([g::VertexAttribute; 3], [g::VertexAttribute; 2]);
 
 fn tree_attributes() -> TreeAttributes {
@@ -1280,4 +1612,181 @@ fn tree_layouts(attrs: &TreeAttributes) -> [Option<g::VertexBufferLayout<'_>>; 2
             attributes: &attrs.1,
         }),
     ]
+}
+
+/// Dynamic resolution: the share of the slot's pixels (on each side) the frame renders, lowered
+/// while frames come slower than the budget and raised again once they keep up for a while.
+///
+/// It watches the interval between frames, so it sees whatever holds a frame up. A step down
+/// that does not speed frames up (they are held by the CPU or a capped display rate, not by the
+/// GPU) is taken back and not tried again for a while.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Scaler {
+    pub scale: f32,
+    min: f32,
+    max: f32,
+    /// When the last frame came (ms), and the smoothed interval since (ms; 0 unmeasured).
+    last: Option<f64>,
+    interval: f64,
+    /// Milliseconds since the scale changed, and spent keeping up since.
+    settled: f64,
+    calm: f64,
+    /// How long frames must keep up before the scale rises (doubles after each fall).
+    patience: f64,
+    /// A step down being judged: the scale before it and the interval then.
+    trial: Option<(f32, f64)>,
+    /// Until when no step down is tried (ms).
+    cooldown: f64,
+}
+
+/// Scale steps: about 15% fewer pixels a side each.
+const SCALE_STEP: f32 = 0.85;
+/// After a change, frames are left to settle (and the new target to be made) before judging.
+const SETTLE_MS: f64 = 600.0;
+/// Frames further apart than this are pauses (nothing moved), not slow frames.
+const PAUSE_MS: f64 = 250.0;
+
+impl Scaler {
+    /// Starting at `scale`, within `min` … `max`.
+    pub fn new(scale: f32, min: f32, max: f32) -> Scaler {
+        Scaler {
+            scale: scale.clamp(min, max),
+            min,
+            max,
+            last: None,
+            interval: 0.0,
+            settled: 0.0,
+            calm: 0.0,
+            patience: 2000.0,
+            trial: None,
+            cooldown: 0.0,
+        }
+    }
+
+    /// A frame at `now` (ms) against `budget` (ms; 0 keeps the scale). Returns whether the scale
+    /// changed.
+    pub fn frame(&mut self, now: f64, budget: f64) -> bool {
+        let last = self.last.replace(now);
+        let Some(dt) = last
+            .map(|l| now - l)
+            .filter(|dt| (0.0..PAUSE_MS).contains(dt))
+        else {
+            return false;
+        };
+        if budget <= 0.0 {
+            return false;
+        }
+        self.interval = if self.interval == 0.0 {
+            dt
+        } else {
+            self.interval * 0.9 + dt * 0.1
+        };
+        self.settled += dt;
+        if self.settled < SETTLE_MS {
+            return false;
+        }
+        if let Some((before, then)) = self.trial.take() {
+            // The step down did not pay: put it back and leave it be for a while.
+            if self.interval > then * 0.92 {
+                self.cooldown = now + 20_000.0;
+                return self.set(before);
+            }
+        }
+        if self.interval > budget * 1.2 {
+            self.calm = 0.0;
+            if self.scale <= self.min || now < self.cooldown {
+                return false;
+            }
+            self.trial = Some((self.scale, self.interval));
+            self.patience = (self.patience * 2.0).min(30_000.0);
+            return self.set(self.scale * SCALE_STEP);
+        }
+        if self.interval < budget * 1.08 && self.scale < self.max {
+            self.calm += dt;
+            if self.calm > self.patience {
+                return self.set(self.scale / SCALE_STEP);
+            }
+        } else {
+            self.calm = 0.0;
+        }
+        false
+    }
+
+    /// Skips judging until the next frame (one that is slow for reasons of its own).
+    pub fn rest(&mut self) {
+        self.last = None;
+    }
+
+    fn set(&mut self, scale: f32) -> bool {
+        // In twentieths, so sizes repeat and targets are not remade for nothing.
+        let scale = ((scale * 20.0).round() / 20.0).clamp(self.min, self.max);
+        self.settled = 0.0;
+        self.calm = 0.0;
+        self.interval = 0.0;
+        let changed = scale != self.scale;
+        self.scale = scale;
+        changed
+    }
+
+    /// The frame's size for a slot of `size` pixels.
+    pub fn size(&self, size: [u32; 2]) -> [u32; 2] {
+        size.map(|v| ((v as f32 * self.scale).round() as u32).max(1))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Runs `frames` frames `dt` ms apart through `s` from `t`; returns the time after.
+    fn run(s: &mut Scaler, t: f64, dt: f64, frames: usize) -> f64 {
+        let mut t = t;
+        for _ in 0..frames {
+            t += dt;
+            s.frame(t, 16.7);
+        }
+        t
+    }
+
+    #[test]
+    fn slow_frames_lower_the_scale_and_quick_ones_raise_it_again() {
+        let mut s = Scaler::new(1.0, 0.5, 1.0);
+        let mut t = 0.0;
+        while s.scale == 1.0 && t < 5000.0 {
+            t = run(&mut s, t, 30.0, 1);
+        }
+        assert!(s.scale < 1.0, "{}", s.scale);
+        // Faster at the lower scale: the step is kept, then a long run at the budget raises it.
+        let low = s.scale;
+        let t = run(&mut s, t, 16.7, 60);
+        assert_eq!(s.scale, low);
+        run(&mut s, t, 16.7, 2000);
+        assert_eq!(s.scale, 1.0);
+    }
+
+    #[test]
+    fn a_step_that_does_not_help_is_taken_back() {
+        let mut s = Scaler::new(1.0, 0.5, 1.0);
+        // Held at 33 ms whatever the scale (a capped display, or the CPU).
+        let t = run(&mut s, 0.0, 33.0, 40);
+        let t = run(&mut s, t, 33.0, 40);
+        assert_eq!(s.scale, 1.0);
+        run(&mut s, t, 33.0, 200);
+        assert_eq!(s.scale, 1.0, "not tried again so soon");
+    }
+
+    #[test]
+    fn pauses_and_a_zero_budget_change_nothing() {
+        let mut s = Scaler::new(1.0, 0.5, 1.0);
+        run(&mut s, 0.0, 400.0, 100);
+        assert_eq!(s.scale, 1.0);
+        let mut t = 0.0;
+        for _ in 0..200 {
+            t += 40.0;
+            s.frame(t, 0.0);
+        }
+        assert_eq!(s.scale, 1.0);
+        assert_eq!(s.size([1000, 500]), [1000, 500]);
+        assert_eq!(Scaler::new(0.5, 0.5, 1.0).size([1001, 3]), [501, 2]);
+    }
 }

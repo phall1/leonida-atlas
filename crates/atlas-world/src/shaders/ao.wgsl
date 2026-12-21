@@ -1,20 +1,25 @@
-// Ambient occlusion at half resolution from the frame's depth (scalable ambient obscurance in
+// Ambient occlusion at half resolution from the frame's view depth (`frag` in lighting.wgsl) (scalable ambient obscurance in
 // the manner of McGuire et al.): samples on a spiral round each pixel within a radius that grows
 // with distance, so it shades the foot of a wall up close and the canyons between towers from
 // afar. Then a depth-aware blur.
 
-@group(0) @binding(1) var depth_map: DEPTH_TEXTURE;
+@group(0) @binding(1) var depth_map: texture_2d<f32>;
 @group(0) @binding(2) var ao_in: texture_2d<f32>;
 
 // 1 / tan(half the field of view): the projection's focal length.
 const FOCAL: f32 = 2.1445069;
-const NEAR_PLANE: f32 = 0.5;
 const SAMPLES: i32 = 12;
 
 @vertex
 fn vs_post(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
     let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
     return vec4<f32>(p, 0.0, 1.0);
+}
+
+// The view depth at full-resolution pixel `px` (0 where nothing was drawn).
+fn view_z(px: vec2<i32>) -> f32 {
+    let t = textureLoad(depth_map, px, 0);
+    return t.x + t.y;
 }
 
 fn full_size() -> vec2<i32> {
@@ -25,8 +30,9 @@ fn full_size() -> vec2<i32> {
 fn view_pos(px: vec2<i32>) -> vec3<f32> {
     let size = full_size();
     let c = clamp(px, vec2<i32>(0), size - 1);
-    let d = max(textureLoad(depth_map, c, 0), 1e-9);
-    let z = NEAR_PLANE / d;
+    // Where nothing was drawn reads as infinitely far.
+    let raw = view_z(c);
+    let z = select(raw, 5e8, raw <= 0.0);
     let uv = (vec2<f32>(c) + 0.5) / vec2<f32>(size);
     let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
     let aspect = f32(size.x) / f32(size.y);
@@ -36,8 +42,7 @@ fn view_pos(px: vec2<i32>) -> vec3<f32> {
 @fragment
 fn fs_ao(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let px = vec2<i32>(frag.xy) * 2;
-    let d = textureLoad(depth_map, clamp(px, vec2<i32>(0), full_size() - 1), 0);
-    if (d <= 0.0) {
+    if (view_z(clamp(px, vec2<i32>(0), full_size() - 1)) <= 0.0) {
         return vec4<f32>(1.0);
     }
     let p = view_pos(px);

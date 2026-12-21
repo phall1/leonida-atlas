@@ -14,9 +14,12 @@ use rune_gpu as g;
 use crate::camera::{self, MapView, Vec3};
 use crate::fetch::{Fetcher, Job, Priority};
 use crate::format::{Building, Manifest, Pack, Tile, TileKey, decode_pack, decode_tile, pack_of};
-use crate::gpu::{Globals, Gpu, PLACE_STRIDE, PLACES, Place, TileBuffers};
+use crate::gpu::{
+    CASCADES, Globals, Gpu, PLACE_STRIDE, PLACES, Place, SHADOW_SIZE, Scaler, Setup, TileBuffers,
+    draw_indexed,
+};
 use crate::ground::Ground;
-use crate::math::{self, Frustum};
+use crate::math::{self, Aabb, Frustum};
 use crate::mesh;
 use crate::palette::WorldPalette;
 use crate::shadow::Cascades;
@@ -32,8 +35,15 @@ pub struct WorldConfig {
     /// The `El::effect` mark of the slot the world paints into.
     pub mark: u32,
     pub palette: WorldPalette,
-    /// Multisampling of the offscreen frame: 1 or 4.
+    /// Multisampling of the offscreen frame at [`Quality::High`]: 1 or 4.
     pub samples: u32,
+    /// How the frame trades looks for speed.
+    pub quality: Quality,
+    /// The frame interval (ms) dynamic resolution keeps to: it renders fewer pixels while frames
+    /// come slower than this, and more again once they keep up. 0 keeps the scale fixed.
+    pub frame_budget_ms: f64,
+    /// The least share of the slot's pixels (on each side) dynamic resolution goes down to.
+    pub min_scale: f32,
     /// How eagerly tiles refine (split below `detail` tile sizes of distance).
     pub detail: f64,
     /// Milliseconds a frame may spend building and uploading tile meshes (one step of one tile
@@ -41,6 +51,9 @@ pub struct WorldConfig {
     pub budget_ms: f64,
     /// Tiles kept before the least recently drawn go.
     pub max_tiles: usize,
+    /// Time each pass on the GPU (native, devices with `TIMESTAMP_QUERY`): see
+    /// [`WorldRenderer::pass_times`].
+    pub profile: bool,
 }
 
 impl Default for WorldConfig {
@@ -50,11 +63,56 @@ impl Default for WorldConfig {
             mark: 0x3D,
             palette: WorldPalette::default(),
             samples: 4,
+            quality: Quality::Auto,
+            frame_budget_ms: 1000.0 / 60.0,
+            min_scale: 0.5,
             detail: 1.7,
             budget_ms: 4.0,
             max_tiles: 320,
+            profile: false,
         }
     }
+}
+
+/// How the frame trades looks for speed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Quality {
+    /// [`Quality::Low`] on phones (a small screen at two or more device pixels to the CSS
+    /// pixel), [`Quality::High`] elsewhere.
+    #[default]
+    Auto,
+    /// [`WorldConfig::samples`] multisampling, 2048-texel shadow cascades, every device pixel.
+    High,
+    /// No multisampling, 1024-texel shadow cascades, and at most two device pixels to the CSS
+    /// pixel (a phone's three would cost more than twice the work for little to see).
+    Low,
+}
+
+/// The device pixels to the CSS pixel [`Quality::Low`] renders at most.
+const LOW_PIXEL_RATIO: f32 = 2.0;
+
+/// What a renderer sets up on a device at `config.quality`, for a slot of `size` device pixels
+/// at `pixel_ratio`: the quality it settled on, the GPU's setup, and the dynamic resolution.
+fn choose(config: &WorldConfig, pixel_ratio: f32, size: [u32; 2]) -> (Quality, Setup, Scaler) {
+    let ratio = if pixel_ratio > 0.0 { pixel_ratio } else { 1.0 };
+    let css = size.map(|v| v as f32 / ratio);
+    let phone = ratio >= 2.0 && css[0].min(css[1]) <= 600.0;
+    let quality = match config.quality {
+        Quality::Auto if phone => Quality::Low,
+        Quality::Auto => Quality::High,
+        q => q,
+    };
+    let (samples, shadow_size, max) = match quality {
+        Quality::Low => (1, 1024, (LOW_PIXEL_RATIO / ratio).min(1.0)),
+        _ => (config.samples, SHADOW_SIZE, 1.0),
+    };
+    let min = config.min_scale.min(max);
+    let setup = Setup {
+        samples,
+        shadow_size,
+        profile: config.profile,
+    };
+    (quality, setup, Scaler::new(max, min, max))
 }
 
 /// What the renderer did lately, for overlays and logs.
@@ -77,6 +135,15 @@ pub struct WorldStats {
     pub prepare_ms: f64,
     /// The longest `prepare` so far, milliseconds.
     pub worst_prepare_ms: f64,
+    /// The slot's device pixels to the CSS pixel (from `prepare`; 0 unknown, taken as 1).
+    pub pixel_ratio: f32,
+    /// The quality chosen, its multisampling and shadow cascades' size.
+    pub quality: Quality,
+    pub samples: u32,
+    pub shadow_size: u32,
+    /// The share of the slot's pixels (on each side) the frame renders, and its size.
+    pub render_scale: f32,
+    pub render_size: [u32; 2],
 }
 
 /// A building under the pointer.
@@ -486,69 +553,70 @@ impl WorldRenderer {
     ) {
         if self.gpu.as_ref().is_none_or(|gpu| gpu.key != key) {
             self.release_gpu();
-            self.gpu = Some(Gpu::new(device, queue, key, self.config.samples));
+            let (quality, setup, scaler) = choose(&self.config, self.stats.pixel_ratio, size);
+            let mut gpu = Gpu::new(device, queue, key, setup);
+            gpu.scaler = scaler;
+            self.gpu = Some(gpu);
+            self.stats.quality = quality;
+            self.stats.samples = setup.samples;
+            self.stats.shadow_size = setup.shadow_size;
         }
         self.build_meshes(device, queue);
         let aspect = f64::from(size[0].max(1)) / f64::from(size[1].max(1));
+        // Dynamic resolution: the frame renders at a share of the slot's pixels, painted up.
+        // Frames that stream tiles in are slow for the CPU's sake: they are not judged.
+        let streaming = self.stats.queued > 0 || self.stats.pending > 0 || self.building.is_some();
+        let size = {
+            let gpu = self.gpu.as_mut().expect("made above");
+            if streaming {
+                gpu.scaler.rest();
+            } else {
+                gpu.scaler.frame(now_ms(), self.config.frame_budget_ms);
+            }
+            self.stats.render_scale = gpu.scaler.scale;
+            gpu.scaler.size(size)
+        };
+        self.stats.render_size = size;
         let Some(sky) = self.sky_at(hours) else {
             return;
         };
         let strength = shadow_strength(view, &sky);
-        let cascades = Cascades::new(view, aspect, sky.light_dir, strength);
+        let shadow_size = self.gpu.as_ref().map_or(SHADOW_SIZE, |g| g.shadow_size);
+        let mut cascades = Cascades::new(view, aspect, sky.light_dir, strength, shadow_size);
+        let eye = camera::eye(view);
+        let tree = self.tree.as_ref();
+        let tiles = &self.tiles;
+        let buffers = |k: TileKey| tiles.get(&k)?.buffers.as_ref();
+        let gpu = self.gpu.as_mut().expect("made above");
+        let reach = |b: &Aabb| {
+            (0..CASCADES).fold(0u8, |bits, c| {
+                bits | (u8::from(cascades.reaches(c, b)) << c)
+            })
+        };
+        gpu.lists.fill(
+            &self.selection.draw,
+            &self.selection.features,
+            eye,
+            &|k| tree.map(|t| t.bounds(k)),
+            &reach,
+        );
+        let shadows = if strength > 0.0 {
+            gpu.plan_shadows(&mut cascades, &|k| buffers(k).is_some())
+        } else {
+            0
+        };
         let globals = self.globals(view, aspect, &sky, &cascades, size);
         let gpu = self.gpu.as_mut().expect("made above");
         queue.write_buffer(&gpu.globals, 0, bytemuck::bytes_of(&globals));
         gpu.write_cascades(queue, &cascades.matrices);
         gpu.target(device, size);
-        gpu.record_luts(encoder, sky.hours, sky.aerosol);
+        gpu.begin_profile();
+        gpu.record_luts(encoder, sky.hours, sky.aerosol, globals.eye[1]);
         let gpu = self.gpu.as_ref().expect("made above");
-        // Full trees on the finest tiles near the eye, crowns only beyond.
-        let eye = camera::eye(view);
-        let near_trees: Vec<(TileKey, bool)> = self
-            .selection
-            .draw
-            .iter()
-            .map(|k| {
-                let near = k.level >= 3
-                    && self
-                        .tree
-                        .as_ref()
-                        .is_some_and(|t| t.bounds(*k).distance(eye) < trees::NEAR);
-                (*k, near)
-            })
-            .collect();
-        if strength > 0.0 {
-            let tree = self.tree.as_ref();
-            let tiles = &self.tiles;
-            let features = &self.selection.features;
-            let reaches =
-                |c: usize, k: TileKey| tree.is_none_or(|t| cascades.reaches(c, &t.bounds(k)));
-            let draws = |c: usize| -> Vec<&TileBuffers> {
-                features
-                    .iter()
-                    .filter(|k| reaches(c, **k))
-                    .filter_map(|k| tiles.get(k)?.buffers.as_ref())
-                    .collect()
-            };
-            // Trees cast only into the two nearest cascades, and only from near tiles.
-            let forests = |c: usize| -> Vec<(&TileBuffers, bool)> {
-                if c >= 2 {
-                    return Vec::new();
-                }
-                near_trees
-                    .iter()
-                    .filter(|(k, near)| *near && reaches(c, *k))
-                    .filter_map(|(k, _)| Some((tiles.get(k)?.buffers.as_ref()?, true)))
-                    .collect()
-            };
-            gpu.record_shadows(encoder, &draws, &forests);
-        }
-        let forest: Vec<(&TileBuffers, bool)> = near_trees
-            .iter()
-            .filter_map(|(k, near)| Some((self.tiles.get(k)?.buffers.as_ref()?, *near)))
-            .collect();
-        let (drawn, triangles) = record(gpu, encoder, &self.tiles, &self.selection, &forest);
+        gpu.record_shadows(encoder, &buffers, shadows);
+        let (drawn, triangles) = record(gpu, encoder, &buffers);
         gpu.record_post(encoder);
+        gpu.end_profile(encoder);
         self.stats.drawn = drawn;
         self.stats.triangles = triangles;
         self.stats.resident = self.tiles.values().filter(|r| r.buffers.is_some()).count();
@@ -694,6 +762,7 @@ impl WorldRenderer {
             slot.rect[3].round().max(1.0) as u32,
         ];
         let aspect = f64::from(size[0]) / f64::from(size[1]);
+        self.stats.pixel_ratio = slot.scale;
         self.update(view, aspect, f.dt);
         let key = f.device_key();
         self.encode(f.device, f.queue, key, f.encoder, view, hours, size);
@@ -740,6 +809,15 @@ impl WorldRenderer {
         pass.set_pipeline(gpu.paint_for(device, site.format));
         pass.set_bind_group(0, &group, &[offset as u32]);
         pass.draw(0..4, 0..1);
+    }
+
+    /// GPU milliseconds per pass of the last submitted frame, when [`WorldConfig::profile`] is on
+    /// (blocks until the GPU is done; native only).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn pass_times(&self, device: &g::Device) -> Vec<(&'static str, f64)> {
+        self.gpu
+            .as_ref()
+            .map_or_else(Vec::new, |gpu| gpu.read_profile(device))
     }
 
     /// The nearest recorded building along the pointer ray at `(nx, ny)` (−1 … 1, y up).
@@ -795,78 +873,90 @@ pub fn view_projection(view: &MapView, aspect: f64) -> math::Mat4 {
     )
 }
 
-/// Records the world pass: sky, terrain, ocean, roads, buildings.
-fn record(
+/// A cleared colour attachment, kept single-sampled or resolved into `resolve`.
+fn attachment<'a>(
+    view: &'a g::TextureView,
+    resolve: Option<&'a g::TextureView>,
+) -> g::RenderPassColorAttachment<'a> {
+    g::RenderPassColorAttachment {
+        view,
+        depth_slice: None,
+        resolve_target: resolve,
+        ops: g::Operations {
+            load: g::LoadOp::Clear(g::Color::BLACK),
+            store: if resolve.is_some() {
+                g::StoreOp::Discard
+            } else {
+                g::StoreOp::Store
+            },
+        },
+    }
+}
+
+/// Records the world pass, nearest first within each kind and the largest occluders first:
+/// buildings, trees, roads, terrain, then the sky and the ocean where nothing else is.
+fn record<'a>(
     gpu: &Gpu,
     encoder: &mut g::CommandEncoder,
-    tiles: &HashMap<TileKey, Resident>,
-    selection: &Selection,
-    forest: &[(&TileBuffers, bool)],
+    buffers: &dyn Fn(TileKey) -> Option<&'a TileBuffers>,
 ) -> (usize, u64) {
     let target = gpu.target.as_ref().expect("sized before recording");
     let mut pass = encoder.begin_render_pass(&g::RenderPassDescriptor {
         label: Some("world"),
-        color_attachments: &[Some(g::RenderPassColorAttachment {
-            view: &target.color,
-            depth_slice: None,
-            resolve_target: target.resolve.as_ref(),
-            ops: g::Operations {
-                load: g::LoadOp::Clear(g::Color::BLACK),
-                store: if target.resolve.is_some() {
-                    g::StoreOp::Discard
-                } else {
-                    g::StoreOp::Store
-                },
-            },
-        })],
+        color_attachments: &[
+            Some(attachment(&target.color, target.resolve.as_ref())),
+            Some(attachment(
+                &target.view_depth,
+                target.view_depth_resolve.as_ref(),
+            )),
+        ],
         depth_stencil_attachment: Some(g::RenderPassDepthStencilAttachment {
             view: &target.depth,
             depth_ops: Some(g::Operations {
                 load: g::LoadOp::Clear(0.0),
-                // Ambient occlusion reads it next.
-                store: g::StoreOp::Store,
+                // Ambient occlusion reads the view depth instead: storing a multisampled depth
+                // buffer costs more than the rest of the pass on a tiled GPU.
+                store: g::StoreOp::Discard,
             }),
             stencil_ops: None,
         }),
+        timestamp_writes: gpu.span("world"),
         ..Default::default()
     });
     pass.set_bind_group(0, &gpu.globals_group, &[]);
-    pass.set_pipeline(&gpu.sky);
-    pass.draw(0..3, 0..1);
-    let buffers = |keys: &[TileKey]| {
-        keys.iter()
-            .filter_map(|k| tiles.get(k)?.buffers.as_ref())
-            .collect::<Vec<_>>()
+    let ground = || {
+        gpu.lists
+            .ground
+            .iter()
+            .filter_map(|d| Some((buffers(d.key)?, d)))
     };
-    let ground = buffers(&selection.draw);
-    let features = buffers(&selection.features);
+    let features = || gpu.lists.features.iter().filter_map(|d| buffers(d.key));
     let mut triangles = 0u64;
+    pass.set_pipeline(&gpu.building);
+    for b in features() {
+        triangles += draw_indexed(&mut pass, b.buildings.as_ref());
+    }
+    pass.set_pipeline(&gpu.tree);
+    gpu.bind_trees(&mut pass);
+    for (b, d) in ground() {
+        triangles += gpu.draw_trees(&mut pass, b, d.near);
+    }
+    pass.set_pipeline(&gpu.road);
+    for b in features() {
+        triangles += draw_indexed(&mut pass, b.roads.as_ref());
+    }
     pass.set_pipeline(&gpu.terrain);
     pass.set_index_buffer(gpu.terrain_index.slice(..), g::IndexFormat::Uint32);
-    for b in &ground {
+    let mut drawn = 0;
+    for (b, _) in ground() {
         pass.set_vertex_buffer(0, b.terrain.slice(..));
         pass.draw_indexed(0..gpu.terrain_index_count, 0, 0..1);
         triangles += u64::from(gpu.terrain_index_count / 3);
+        drawn += 1;
     }
+    pass.set_pipeline(&gpu.sky);
+    pass.draw(0..3, 0..1);
     pass.set_pipeline(&gpu.ocean);
     pass.draw(0..4, 0..1);
-    for (pipeline, pick) in [(&gpu.road, 0), (&gpu.building, 1)] {
-        pass.set_pipeline(pipeline);
-        for b in &features {
-            let Some((vertices, indices, count)) = (if pick == 0 {
-                b.roads.as_ref()
-            } else {
-                b.buildings.as_ref()
-            }) else {
-                continue;
-            };
-            pass.set_vertex_buffer(0, vertices.slice(..));
-            pass.set_index_buffer(indices.slice(..), g::IndexFormat::Uint32);
-            pass.draw_indexed(0..*count, 0, 0..1);
-            triangles += u64::from(*count / 3);
-        }
-    }
-    pass.set_pipeline(&gpu.tree);
-    gpu.draw_trees(&mut pass, forest);
-    (ground.len(), triangles)
+    (drawn, triangles)
 }
