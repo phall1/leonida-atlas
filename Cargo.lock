@@ -41,6 +41,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "atlas-map"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "earcutr",
+ "js-sys",
+ "rune",
+ "rune-gpu",
+ "serde_json",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "atlas-site"
+version = "0.1.0"
+dependencies = [
+ "atlas-core",
+ "regex-lite",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "atlas-theme"
 version = "0.1.0"
 dependencies = [
@@ -195,6 +220,22 @@ dependencies = [
  "quote",
  "syn 3.0.10",
 ]
+
+[[package]]
+name = "earcutr"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "79127ed59a85d7687c409e9978547cffb7dc79675355ed22da6b66fd5f6ead01"
+dependencies = [
+ "itertools",
+ "num-traits",
+]
+
+[[package]]
+name = "either"
+version = "1.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "embedded-io"
@@ -467,6 +508,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "itertools"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b1c173a5686ce8bfa551b3563d0c2170bf24ca44da99c7ca4bfdab5418c3fe57"
+dependencies = [
+ "either",
+]
+
+[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -636,6 +686,7 @@ dependencies = [
  "libc",
  "procwatch",
  "raw-window-handle",
+ "rune-codecs",
  "rune-core",
  "rune-devtools",
  "rune-edit",
@@ -675,6 +726,14 @@ version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=07413d80d420eb4005d8f75caa33b8aee96d1d9e#07413d80d420eb4005d8f75caa33b8aee96d1d9e"
 
 [[package]]
+name = "rune-codecs"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=07413d80d420eb4005d8f75caa33b8aee96d1d9e#07413d80d420eb4005d8f75caa33b8aee96d1d9e"
+dependencies = [
+ "rune-deflate",
+]
+
+[[package]]
 name = "rune-core"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=07413d80d420eb4005d8f75caa33b8aee96d1d9e#07413d80d420eb4005d8f75caa33b8aee96d1d9e"
@@ -712,6 +771,7 @@ dependencies = [
  "bytemuck",
  "libc",
  "procwatch",
+ "rune-codecs",
  "rune-core",
  "rune-el",
  "rune-gpu",
@@ -800,6 +860,7 @@ dependencies = [
  "libc",
  "procwatch",
  "raw-window-handle",
+ "rune-codecs",
  "rune-core",
  "rune-el",
  "rune-gpu",
@@ -831,6 +892,7 @@ source = "git+https://github.com/anomalyco/rune?rev=07413d80d420eb4005d8f75caa33
 dependencies = [
  "js-sys",
  "procwatch",
+ "rune-codecs",
  "rune-core",
  "rune-deflate",
  "rune-objc",
@@ -1158,6 +1220,7 @@ source = "git+https://github.com/anomalyco/rune?rev=07413d80d420eb4005d8f75caa33
 dependencies = [
  "js-sys",
  "libc",
+ "rune-codecs",
  "rune-core",
  "rune-image",
  "rune-json",

@@ -1,0 +1,284 @@
+//! The scene on the GPU: the basemap's meshes and line segments and the places, uploaded when
+//! they change (by `Arc` identity: the uploaded `Arc`s are held, so an address is never reused), plus the small per-frame buffers (place state, marks).
+
+use std::sync::Arc;
+
+use bytemuck::{Pod, Zeroable};
+use rune_gpu::BufferUsages as B;
+
+use crate::basemap::{Basemap, LineClass, Mesh};
+use crate::camera::Camera;
+use crate::layout::{FrameLayout, Hit};
+use crate::model::MapModel;
+use crate::scene::MapPoint;
+use crate::shore::{SIZE, ShoreField};
+
+pub struct MeshGpu {
+    pub vertices: rune_gpu::Buffer,
+    pub indices: rune_gpu::Buffer,
+    pub count: u32,
+}
+
+pub struct BasemapGpu {
+    pub land: MeshGpu,
+    pub cover: MeshGpu,
+    pub cover_ranges: [(u32, u32); 4],
+    /// Every line class's segments, `[ax, ay, bx, by]`, class after class.
+    pub segments: rune_gpu::Buffer,
+    /// First segment and count per `LineClass`.
+    pub lines: [(u32, u32); 5],
+    pub segment_count: u32,
+    /// The shore field (`crate::shore`) and its box: min x, min y, 1 / width, 1 / height.
+    pub shore: rune_gpu::TextureView,
+    pub shore_box: [f32; 4],
+}
+
+pub struct PointsGpu {
+    /// `[x, y]` f32, sRGB colour bytes, `layer | priority << 8`; densest tier first.
+    pub instances: rune_gpu::Buffer,
+    /// One `u32` per instance: bit 0 hidden, bit 1 dimmed (a result marks it).
+    pub state: rune_gpu::Buffer,
+    pub count: u32,
+    /// The instance slot of each scene point.
+    slot_of: Vec<u32>,
+    state_cpu: Vec<u32>,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct PointInstance {
+    pos: [f32; 2],
+    color: [u8; 4],
+    meta: u32,
+}
+
+/// `map.wgsl`'s mark instance: position, radius (CSS px), kind (0 disc, 1 ring), premultiplied colour.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct MarkInstance {
+    pos: [f32; 2],
+    radius: f32,
+    kind: u32,
+    color: [f32; 4],
+}
+
+#[derive(Default)]
+pub struct SceneGpu {
+    basemap: Option<(Arc<Basemap>, BasemapGpu)>,
+    /// Counts basemap uploads, so the engine rebinds the shore field.
+    pub generation: u64,
+    origin: (f64, f64),
+    points: Option<(Arc<[MapPoint]>, PointsGpu)>,
+    marks: Option<rune_gpu::Buffer>,
+    mark_capacity: usize,
+    mark_count: u32,
+}
+
+
+/// A buffer holding `bytes` (padded to 4, at least 16 bytes: zero-sized buffers aren't allowed).
+fn upload(device: &rune_gpu::Device, queue: &rune_gpu::Queue, label: &str, usage: B, bytes: &[u8]) -> rune_gpu::Buffer {
+    let size = (bytes.len().div_ceil(4) * 4).max(16) as u64;
+    let buffer = device.create_buffer(&rune_gpu::BufferDescriptor { label: Some(label), size, usage: usage | B::COPY_DST, mapped_at_creation: false });
+    if !bytes.is_empty() {
+        let mut padded = bytes.to_vec();
+        padded.resize(bytes.len().div_ceil(4) * 4, 0);
+        queue.write_buffer(&buffer, 0, &padded);
+    }
+    buffer
+}
+
+fn mesh(device: &rune_gpu::Device, queue: &rune_gpu::Queue, m: &Mesh) -> MeshGpu {
+    MeshGpu {
+        vertices: upload(device, queue, "atlas-map mesh", B::VERTEX, bytemuck::cast_slice(&m.positions)),
+        indices: upload(device, queue, "atlas-map indices", B::INDEX, bytemuck::cast_slice(&m.indices)),
+        count: m.indices.len() as u32,
+    }
+}
+
+fn basemap(device: &rune_gpu::Device, queue: &rune_gpu::Queue, map: &Basemap) -> BasemapGpu {
+    let mut segments: Vec<[f32; 4]> = Vec::new();
+    let mut lines = [(0, 0); 5];
+    for class in LineClass::ALL {
+        let first = segments.len() as u32;
+        for run in map.polylines(class) {
+            segments.extend(run.windows(2).map(|w| [w[0][0], w[0][1], w[1][0], w[1][1]]));
+        }
+        lines[class.index()] = (first, segments.len() as u32 - first);
+    }
+    let field = ShoreField::new(map);
+    let size = rune_gpu::Extent3d { width: SIZE as u32, height: SIZE as u32, depth_or_array_layers: 1 };
+    let texture = device.create_texture(&rune_gpu::TextureDescriptor {
+        label: Some("atlas-map shore"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: rune_gpu::TextureDimension::D2,
+        format: rune_gpu::TextureFormat::Rg8Unorm,
+        usage: rune_gpu::TextureUsages::TEXTURE_BINDING | rune_gpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        rune_gpu::TexelCopyTextureInfo { texture: &texture, mip_level: 0, origin: rune_gpu::Origin3d::ZERO, aspect: rune_gpu::TextureAspect::All },
+        bytemuck::cast_slice(&field.texels),
+        rune_gpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(SIZE as u32 * 2), rows_per_image: Some(SIZE as u32) },
+        size,
+    );
+    BasemapGpu {
+        shore: texture.create_view(&Default::default()),
+        shore_box: [field.min[0], field.min[1], 1.0 / field.extent[0], 1.0 / field.extent[1]],
+        land: mesh(device, queue, &map.land),
+        cover: mesh(device, queue, &map.cover),
+        cover_ranges: map.cover_ranges,
+        segments: upload(device, queue, "atlas-map segments", B::VERTEX, bytemuck::cast_slice(&segments)),
+        lines,
+        segment_count: segments.len() as u32,
+    }
+}
+
+fn points(device: &rune_gpu::Device, queue: &rune_gpu::Queue, model: &MapModel, origin: (f64, f64)) -> PointsGpu {
+    let pts = &model.scene.points;
+    // Dense tiers first, highlights on top: one draw paints them in order.
+    let mut order: Vec<u32> = (0..pts.len() as u32).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(pts[i as usize].priority));
+    let mut slot_of = vec![0; pts.len()];
+    let instances: Vec<PointInstance> = order
+        .iter()
+        .enumerate()
+        .map(|(slot, &i)| {
+            slot_of[i as usize] = slot as u32;
+            let p = &pts[i as usize];
+            let pos = [(p.x - origin.0) as f32, (p.y - origin.1) as f32];
+            PointInstance { pos, color: p.color.bytes(), meta: u32::from(p.layer) | u32::from(p.priority.min(3)) << 8 }
+        })
+        .collect();
+    let state_cpu = vec![0u32; pts.len()];
+    PointsGpu {
+        instances: upload(device, queue, "atlas-map points", B::VERTEX, bytemuck::cast_slice(&instances)),
+        state: upload(device, queue, "atlas-map point state", B::VERTEX, bytemuck::cast_slice(&state_cpu)),
+        count: pts.len() as u32,
+        slot_of,
+        state_cpu,
+    }
+}
+
+impl SceneGpu {
+    pub fn basemap(&self) -> Option<&BasemapGpu> {
+        self.basemap.as_ref().map(|(_, b)| b)
+    }
+
+    pub fn point_buffers(&self) -> Option<&PointsGpu> {
+        self.points.as_ref().map(|(_, p)| p).filter(|p| p.count > 0)
+    }
+
+    pub fn mark_buffer(&self) -> Option<&rune_gpu::Buffer> {
+        self.marks.as_ref()
+    }
+
+    pub fn segments(&self) -> u32 {
+        self.basemap().map_or(0, |b| b.segment_count)
+    }
+
+    pub fn points(&self) -> u32 {
+        self.point_buffers().map_or(0, |p| p.count)
+    }
+
+    pub fn marks(&self) -> u32 {
+        self.mark_count
+    }
+
+    /// Uploads the basemap and the places when the scene holds new ones.
+    pub fn sync(&mut self, device: &rune_gpu::Device, queue: &rune_gpu::Queue, model: &MapModel) {
+        let scene = &model.scene;
+        let same = |held: &Option<(Arc<Basemap>, BasemapGpu)>| match (held, &scene.basemap) {
+            (Some((a, _)), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same(&self.basemap) {
+            self.basemap = scene.basemap.as_ref().map(|m| (Arc::clone(m), basemap(device, queue, m)));
+            self.generation += 1;
+            self.origin = scene.basemap.as_ref().map_or((0.0, 0.0), |m| m.origin);
+            self.points = None;
+        }
+        if !self.points.as_ref().is_some_and(|(held, _)| Arc::ptr_eq(held, &scene.points)) {
+            self.points = Some((Arc::clone(&scene.points), points(device, queue, model, self.origin)));
+        }
+    }
+
+    /// Writes this frame's place state (decluttered, dimmed by a result) and marks.
+    pub fn write_frame(&mut self, device: &rune_gpu::Device, queue: &rune_gpu::Queue, model: &MapModel, camera: &Camera, layout: &FrameLayout) {
+        self.write_state(queue, model, layout);
+        let marks = self.marks_for(model, camera, layout);
+        self.mark_count = marks.len() as u32;
+        if marks.is_empty() {
+            return;
+        }
+        if self.marks.is_none() || self.mark_capacity < marks.len() {
+            self.mark_capacity = marks.len().next_power_of_two().max(16);
+            let size = (self.mark_capacity * std::mem::size_of::<MarkInstance>()) as u64;
+            self.marks = Some(device.create_buffer(&rune_gpu::BufferDescriptor { label: Some("atlas-map marks"), size, usage: B::VERTEX | B::COPY_DST, mapped_at_creation: false }));
+        }
+        if let Some(buffer) = &self.marks {
+            queue.write_buffer(buffer, 0, bytemuck::cast_slice(&marks));
+        }
+    }
+
+    fn write_state(&mut self, queue: &rune_gpu::Queue, model: &MapModel, layout: &FrameLayout) {
+        let Some((_, gpu)) = self.points.as_mut() else { return };
+        let mut state = vec![0u32; gpu.state_cpu.len()];
+        for &i in &layout.hidden {
+            if let Some(&slot) = gpu.slot_of.get(i as usize) {
+                state[slot as usize] |= 1;
+            }
+        }
+        let index = model.index();
+        for m in model.scene.markers.iter() {
+            if let Some(slot) = index.of_id(m.id).and_then(|i| gpu.slot_of.get(i)) {
+                state[*slot as usize] |= 2;
+            }
+        }
+        if state != gpu.state_cpu && !state.is_empty() {
+            queue.write_buffer(&gpu.state, 0, bytemuck::cast_slice(&state));
+            gpu.state_cpu = state;
+        }
+    }
+
+    fn marks_for(&self, model: &MapModel, camera: &Camera, layout: &FrameLayout) -> Vec<MarkInstance> {
+        let scene = &model.scene;
+        let pal = &scene.palette;
+        let local = |x: f64, y: f64| [(x - self.origin.0) as f32, (y - self.origin.1) as f32];
+        let mut out = Vec::new();
+        let index = model.index();
+        let point_at = |id: u32| index.of_id(id).map(|i| &scene.points[i]);
+        if let Some(Hit::Point(id)) = model.hovered
+            && Some(id) != scene.selected
+            && let Some(p) = point_at(id)
+        {
+            out.push(MarkInstance { pos: local(p.x, p.y), radius: 15.0, kind: 1, color: p.color.premultiplied() });
+        }
+        for s in &layout.markers.singles {
+            let m = &scene.markers[s.index];
+            out.push(MarkInstance { pos: local(m.x, m.y), radius: 6.5, kind: 0, color: m.color.unwrap_or(pal.signal).premultiplied() });
+        }
+        for d in &layout.markers.discs {
+            let color = scene.markers[d.members[0]].color.unwrap_or(pal.signal);
+            out.push(MarkInstance { pos: local(d.x, d.y), radius: d.radius as f32, kind: 0, color: color.premultiplied() });
+        }
+        if let Some(p) = scene.selected.and_then(point_at) {
+            let radius = if camera.zoom > 13.0 { 16.0 } else { 9.0 };
+            out.push(MarkInstance { pos: local(p.x, p.y), radius, kind: 1, color: pal.selection.premultiplied() });
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn instances_match_the_shader_strides() {
+        assert_eq!(std::mem::size_of::<PointInstance>(), 16);
+        assert_eq!(std::mem::size_of::<MarkInstance>(), 32);
+    }
+}

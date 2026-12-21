@@ -2,8 +2,8 @@
 //! with the orbit and drone controls on the slot.
 //!
 //! Web: `web-build.sh atlas-world --example world_demo --out <dir>`, copy the world's files
-//! (`public/3d`) to `<dir>/3d`, and open `<dir>` at `#x,z,distance,heading,pitch,hours` (the 3D
-//! page's hash) to start there. Natively the files are read from `$ATLAS_WORLD` or `public/3d`.
+//! (`data/world/3d`) to `<dir>/3d`, and open `<dir>` at `#x,z,distance,heading,pitch,hours` (the 3D
+//! page's hash) to start there. Natively the files are read from `$ATLAS_WORLD` or `data/world/3d`.
 
 use atlas_world::{DOWNTOWN, WorldCompositor, WorldConfig, WorldControls, WorldHost};
 use rune::compose::{Compositor, Frame};
@@ -94,7 +94,7 @@ fn base() -> String {
     if cfg!(target_arch = "wasm32") {
         return "./3d".into();
     }
-    std::env::var("ATLAS_WORLD").unwrap_or_else(|_| "public/3d".into())
+    std::env::var("ATLAS_WORLD").unwrap_or_else(|_| "data/world/3d".into())
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen(start))]

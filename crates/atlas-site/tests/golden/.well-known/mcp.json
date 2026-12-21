@@ -1,0 +1,40 @@
+{
+  "serverInfo": {
+    "name": "leonida-atlas",
+    "version": "1.1.0"
+  },
+  "description": "Open, read-only GTA VI data for agents: every known place in Leonida plus vehicles, robbery targets, missions, chapters, properties and characters, each fact with its source and verification status. HTTP API, MCP server and plain pages; no key, no JS.",
+  "url": "https://gta.phall.io/mcp",
+  "transport": {
+    "type": "streamable-http"
+  },
+  "authentication": {
+    "required": false
+  },
+  "capabilities": {
+    "tools": true
+  },
+  "serverCard": "https://gta.phall.io/.well-known/mcp/server-card.json",
+  "examples": [
+    {
+      "method": "tools/call",
+      "params": {
+        "name": "find_entities",
+        "arguments": {
+          "type": "vehicle",
+          "where": "mapGroups=Hyper",
+          "chapter": 3
+        }
+      }
+    },
+    {
+      "method": "tools/call",
+      "params": {
+        "name": "get_entity",
+        "arguments": {
+          "id": "chapter:3"
+        }
+      }
+    }
+  ]
+}

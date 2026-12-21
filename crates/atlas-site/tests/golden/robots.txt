@@ -1,0 +1,31 @@
+# Leonida Atlas: public data for people, search engines and AI agents.
+# Content-Signal: search, AI input (answers with citation) and AI training are all allowed.
+
+User-agent: *
+Content-Signal: search=yes, ai-input=yes, ai-train=yes
+Allow: /
+Disallow: /mcp
+
+# AI search and assistant fetchers (fetch pages to answer users)
+User-agent: OAI-SearchBot
+User-agent: ChatGPT-User
+User-agent: Claude-SearchBot
+User-agent: Claude-User
+User-agent: PerplexityBot
+User-agent: Perplexity-User
+User-agent: Google-CloudVertexBot
+User-agent: DuckAssistBot
+User-agent: MistralAI-User
+Allow: /
+
+# AI training crawlers
+User-agent: GPTBot
+User-agent: ClaudeBot
+User-agent: Google-Extended
+User-agent: Applebot-Extended
+User-agent: CCBot
+User-agent: Meta-ExternalAgent
+Allow: /
+
+Sitemap: https://gta.phall.io/sitemap.xml
+Agentmap: https://gta.phall.io/.well-known/ai-catalog.json

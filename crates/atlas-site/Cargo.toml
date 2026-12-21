@@ -1,0 +1,21 @@
+[package]
+name = "atlas-site"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Leonida Atlas build-time prerender: HTML and Markdown pages, discovery documents, downloads and host rules as static files."
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "atlas-site"
+path = "src/bin/atlas-site.rs"
+
+[dependencies]
+atlas-core = { path = "../atlas-core", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+regex-lite = "0.1"
+sha2 = "0.10"

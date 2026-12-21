@@ -1,0 +1,181 @@
+//! What the app hands the map: the basemap, places, area names, results and the selection.
+//! Plain values; the app builds them from `atlas-core` results.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use crate::basemap::Basemap;
+use crate::camera::Bounds;
+use crate::color::Rgba;
+use crate::palette::MapPalette;
+
+/// A place on the map.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapPoint {
+    /// The app's id for it (an index into its own table); picking and selection report it.
+    pub id: u32,
+    /// Game metres.
+    pub x: f64,
+    pub y: f64,
+    /// Its layer's tone in the current theme.
+    pub color: Rgba,
+    /// Layer index, for the visibility mask (`MapScene::layers`); below 32.
+    pub layer: u8,
+    /// 0 is what a player wants first (it shows earliest and labels first); 3 is dense detail.
+    pub priority: u8,
+    pub label: Arc<str>,
+}
+
+/// What kind of area a name covers, biggest first; it sets when the name shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RegionKind {
+    City,
+    Island,
+    Nature,
+    District,
+    Neighborhood,
+}
+
+impl RegionKind {
+    /// The kind an atlas region's `kind` names; None for kinds the map doesn't label.
+    pub fn from_name(name: &str) -> Option<RegionKind> {
+        Some(match name {
+            "city" => RegionKind::City,
+            "island" => RegionKind::Island,
+            "nature" => RegionKind::Nature,
+            "district" => RegionKind::District,
+            "neighborhood" => RegionKind::Neighborhood,
+            _ => return None,
+        })
+    }
+
+    /// The zoom the name shows from (`REGION_ZOOM`), and the zoom it hides past.
+    pub fn zoom_range(self) -> (f64, f64) {
+        match self {
+            RegionKind::City => (0.0, 15.8),
+            RegionKind::Island => (11.0, f64::INFINITY),
+            RegionKind::Nature => (12.3, f64::INFINITY),
+            RegionKind::District => (12.3, 17.0),
+            RegionKind::Neighborhood => (13.4, 17.0),
+        }
+    }
+}
+
+/// An area's name, at its label point.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapRegion {
+    pub name: Arc<str>,
+    pub kind: RegionKind,
+    pub x: f64,
+    pub y: f64,
+    /// Bigger areas win ties.
+    pub importance: f64,
+}
+
+/// A highlighted result: drawn in the signal colour (or its own), gathered into count discs
+/// where results crowd, and labelled first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Marker {
+    pub id: u32,
+    pub x: f64,
+    pub y: f64,
+    pub label: Option<Arc<str>>,
+    pub color: Option<Rgba>,
+}
+
+/// Everything the map draws.
+#[derive(Clone, Debug)]
+pub struct MapScene {
+    pub basemap: Option<Arc<Basemap>>,
+    pub points: Arc<[MapPoint]>,
+    pub regions: Arc<[MapRegion]>,
+    pub markers: Arc<[Marker]>,
+    /// The opened place's id: it gets a ring.
+    pub selected: Option<u32>,
+    /// Visible layers, a bit per `MapPoint::layer`.
+    pub layers: u32,
+    /// Layers whose tier 0 and 1 places show from the island view (the few the player narrowed
+    /// the map to).
+    pub early: u32,
+    /// Places dim behind a sheet or a route.
+    pub dim: bool,
+    pub palette: MapPalette,
+}
+
+impl Default for MapScene {
+    fn default() -> Self {
+        MapScene {
+            basemap: None,
+            points: Arc::from([]),
+            regions: Arc::from([]),
+            markers: Arc::from([]),
+            selected: None,
+            layers: u32::MAX,
+            early: 0,
+            dim: false,
+            palette: MapPalette::default(),
+        }
+    }
+}
+
+impl MapScene {
+    /// Whether a point's layer is on.
+    pub fn shows_layer(&self, layer: u8) -> bool {
+        layer < 32 && self.layers >> layer & 1 == 1
+    }
+
+    pub fn is_early(&self, layer: u8) -> bool {
+        layer < 32 && self.early >> layer & 1 == 1
+    }
+
+    /// The camera's limits: the basemap's island with a margin of sea.
+    pub fn limits(&self) -> Option<Bounds> {
+        self.basemap.as_ref().map(|b| b.bounds.grow(600.0))
+    }
+}
+
+/// Points bucketed in a grid on the ground, for picking and labels near the view.
+#[derive(Clone, Debug, Default)]
+pub struct PointIndex {
+    cells: HashMap<(i32, i32), Vec<u32>>,
+    by_id: HashMap<u32, u32>,
+    /// The points this index was built from (so a new list rebuilds it).
+    source: Arc<[MapPoint]>,
+}
+
+/// Grid cell size in metres.
+const CELL: f64 = 400.0;
+
+fn cell(v: f64) -> i32 {
+    (v / CELL).floor() as i32
+}
+
+impl PointIndex {
+    pub fn new(points: &Arc<[MapPoint]>) -> PointIndex {
+        let mut cells: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
+        let mut by_id = HashMap::with_capacity(points.len());
+        for (i, p) in points.iter().enumerate() {
+            cells.entry((cell(p.x), cell(p.y))).or_default().push(i as u32);
+            by_id.entry(p.id).or_insert(i as u32);
+        }
+        PointIndex { cells, by_id, source: Arc::clone(points) }
+    }
+
+    /// Whether this index was built from `points`.
+    pub fn is_for(&self, points: &Arc<[MapPoint]>) -> bool {
+        Arc::ptr_eq(&self.source, points)
+    }
+
+    /// The index of the point with this id.
+    pub fn of_id(&self, id: u32) -> Option<usize> {
+        self.by_id.get(&id).map(|&i| i as usize)
+    }
+
+    /// Indices of the points in `b` (and a few just outside it); none when `b` spans too many cells.
+    pub fn within(&self, b: &Bounds) -> impl Iterator<Item = u32> + '_ {
+        let (x0, x1, y0, y1) = (cell(b.min_x), cell(b.max_x), cell(b.min_y), cell(b.max_y));
+        let span = i64::from(x1 - x0 + 1) * i64::from(y1 - y0 + 1);
+        let (x1, y1) = if span > 4000 { (x0 - 1, y0 - 1) } else { (x1, y1) };
+        (x0..=x1).flat_map(move |x| (y0..=y1).filter_map(move |y| self.cells.get(&(x, y)))).flatten().copied()
+    }
+}
