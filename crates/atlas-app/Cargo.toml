@@ -17,12 +17,13 @@ path = "src/bin/shell.rs"
 [dependencies]
 # The query engine, without the `bundle` binary's sha2/flate2.
 atlas-core = { path = "../atlas-core", default-features = false }
+atlas-map = { path = "../atlas-map" }
 atlas-theme = { path = "../atlas-theme" }
 atlas-world = { path = "../atlas-world" }
 # Only what the app uses: the runtime, text (with editing for the search field), the browser
 # platform, the accessibility tree (the DOM mirror screen readers and crawlers read) and the CPU
-# first frame. `embedded-fonts` comes in through atlas-world.
-rune = { workspace = true, features = ["full-runtime", "text-full", "text-edit", "web-browser", "a11y-tree", "cpu-boot"] }
+# first frame, and WOFF2 for the theme's faces. `embedded-fonts` comes in through atlas-world.
+rune = { workspace = true, features = ["full-runtime", "text-full", "text-edit", "web-browser", "a11y-tree", "cpu-boot", "woff2"] }
 rune-gpu = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

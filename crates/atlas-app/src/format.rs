@@ -10,7 +10,7 @@ use atlas_theme::Tone;
 use crate::route::Intent;
 
 pub fn distance(m: f64) -> String {
-    if m < 1000.0 { format!("{} m", m.round()) } else { format!("{:.1} km", m / 1000.0) }
+    if m < 1000.0 { format!("{} m", m.round()) } else { format!("{:.1} km", (m / 100.0).round() / 10.0) }
 }
 
 pub fn duration(s: f64) -> String {
