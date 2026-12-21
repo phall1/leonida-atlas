@@ -19,11 +19,19 @@ use crate::model::State;
 const LABEL_W: f32 = 108.0;
 
 /// Keys where less is better (a lower price wins).
-const LOWER_WINS: &[&str] = &["price", "basePrice", "listedStoryPrice", "registerCost", "year"];
+const LOWER_WINS: &[&str] = &[
+    "price",
+    "basePrice",
+    "listedStoryPrice",
+    "registerCost",
+    "year",
+];
 
 pub fn compare(s: &State, k: K, c: &Compare) -> El {
-    let noun = crate::browse::list_kind(&c.kind)
-        .map_or_else(|| type_name(&c.kind).to_lowercase(), |l| l.title.to_lowercase());
+    let noun = crate::browse::list_kind(&c.kind).map_or_else(
+        || type_name(&c.kind).to_lowercase(),
+        |l| l.title.to_lowercase(),
+    );
     let head = row()
         .w_full()
         .px(16.0)
@@ -242,8 +250,11 @@ fn number_row(k: K, c: &Compare, key: &str, label: &str, max: f64, unit: Option<
                             .child(
                                 text(shown)
                                     .font(
-                                        k.style(1, if top { Weight::Display } else { Weight::Body })
-                                            .features("'tnum' 1"),
+                                        k.style(
+                                            1,
+                                            if top { Weight::Display } else { Weight::Body },
+                                        )
+                                        .features("'tnum' 1"),
                                     )
                                     .color(if top { k.ui.text_strong } else { k.ui.text2 }),
                             )
@@ -252,7 +263,11 @@ fn number_row(k: K, c: &Compare, key: &str, label: &str, max: f64, unit: Option<
                     .child(bar(
                         k,
                         (*n / scale) as f32,
-                        if top { k.ui.text_strong } else { k.ui.rule_strong },
+                        if top {
+                            k.ui.text_strong
+                        } else {
+                            k.ui.rule_strong
+                        },
                         4.0,
                     ))
             }

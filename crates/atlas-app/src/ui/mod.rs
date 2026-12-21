@@ -357,7 +357,11 @@ fn body_region(s: &State, k: K, desktop: bool, bottom_pad: f32) -> El {
             .child(list::list_body(s, k, v, desktop, inline).pb(bottom_pad));
     }
     col()
-        .key(if desktop { "panel/scroll" } else { "sheet/scroll" })
+        .key(if desktop {
+            "panel/scroll"
+        } else {
+            "sheet/scroll"
+        })
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -453,7 +457,12 @@ fn bottom_sheet(s: &State, k: K, h: f32) -> El {
         .role("complementary")
         .label("Search and places")
         .child(top)
-        .child(body_region(s, k, false, sheet::offset(s.sheet, h, sheet::PEEK)))
+        .child(body_region(
+            s,
+            k,
+            false,
+            sheet::offset(s.sheet, h, sheet::PEEK),
+        ))
         .child(live_status(s));
     sheet_el = if k.blur {
         sheet_el
@@ -506,9 +515,15 @@ fn hud(s: &State, k: K, desktop: bool) -> El {
         .items_end();
     if desktop {
         c = c.child(
-            hud_button(k, "hud/palette", &icons::COMMAND, "Search everything  ⌘K", "Command palette (Command K)")
-                .help_keys(["⌘", "K"])
-                .on_press(|s: &mut State| s.toggle_palette()),
+            hud_button(
+                k,
+                "hud/palette",
+                &icons::COMMAND,
+                "Search everything  ⌘K",
+                "Command palette (Command K)",
+            )
+            .help_keys(["⌘", "K"])
+            .on_press(|s: &mut State| s.toggle_palette()),
         );
     }
     c = c.child(toggle);
@@ -542,15 +557,15 @@ fn hud_button(k: K, key: &str, i: &'static rune::Icon, label: &str, aria: &str) 
     )
     .hover_fill(k.ui.raised)
     .press_scale(0.96)
-        .role("button")
-        .label(aria.to_owned())
-        .focusable(true)
-        .child(glyph(i, 18.0, k.ui.text2))
-        .child(
-            text(label.to_owned())
-                .font(k.style(1, Weight::Emphasis))
-                .color(k.ui.text),
-        )
+    .role("button")
+    .label(aria.to_owned())
+    .focusable(true)
+    .child(glyph(i, 18.0, k.ui.text2))
+    .child(
+        text(label.to_owned())
+            .font(k.style(1, Weight::Emphasis))
+            .color(k.ui.text),
+    )
 }
 
 /// The hour of the day in 3D: tap for the next of five moods.

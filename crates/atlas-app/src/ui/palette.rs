@@ -3,7 +3,9 @@
 //! arrows move, Enter runs, Escape closes. Focus stays in the dialog while it is open.
 
 use atlas_theme::Weight;
-use rune::{BackdropBlur, El, Key, KeyEvent, ScrollSpec, Transition, Tx, col, el, row, text, text_input};
+use rune::{
+    BackdropBlur, El, Key, KeyEvent, ScrollSpec, Transition, Tx, col, el, row, text, text_input,
+};
 
 use super::kit::{self, K, glyph, marked};
 use crate::command::{Action, Group, Item};
@@ -51,8 +53,16 @@ fn line(k: K, item: &Item, i: usize, active: bool) -> El {
         .gap(12.0)
         .items_center()
         .radius(k.radii().plate + 4.0)
-        .fill(if active { k.ui.raised_hover } else { k.ui.raised.alpha(0.0) })
-        .hover_fill(if active { k.ui.raised_hover } else { k.ui.rule_soft })
+        .fill(if active {
+            k.ui.raised_hover
+        } else {
+            k.ui.raised.alpha(0.0)
+        })
+        .hover_fill(if active {
+            k.ui.raised_hover
+        } else {
+            k.ui.rule_soft
+        })
         .motion(k.snappy())
         .role("option")
         .a11y_selected(active)
@@ -88,7 +98,13 @@ fn line(k: K, item: &Item, i: usize, active: bool) -> El {
 }
 
 fn results(k: K, p: &Palette, q: &str) -> El {
-    let mut c = col().key("palette/results").w_full().gap(2.0).padding(8.0).role("listbox").label("Results");
+    let mut c = col()
+        .key("palette/results")
+        .w_full()
+        .gap(2.0)
+        .padding(8.0)
+        .role("listbox")
+        .label("Results");
     if p.items.is_empty() {
         let said = if q.trim().is_empty() {
             "Loading the atlas…".to_owned()
@@ -158,7 +174,11 @@ fn keys_hint(k: K, p: &Palette) -> El {
 
 /// The palette over everything, with its scrim.
 pub fn palette(s: &State, k: K, p: &Palette, w: f32, h: f32, desktop: bool) -> El {
-    let width = if desktop { 640.0f32.min(w - 48.0) } else { w - 16.0 };
+    let width = if desktop {
+        640.0f32.min(w - 48.0)
+    } else {
+        w - 16.0
+    };
     let top = if desktop { (h * 0.12).max(24.0) } else { 10.0 };
     let field = text_input(&s.palette_edit, k.style(2, Weight::Body))
         .key("palette/q")

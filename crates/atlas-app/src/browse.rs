@@ -87,7 +87,13 @@ pub const LISTS: &[ListKind] = &[
             by("Most spawns", "spawnCount", true),
             by("Sell value", "sellValue", true),
         ],
-        lead: &["vehicleClass", "speedRating", "registrable", "seats", "tracker"],
+        lead: &[
+            "vehicleClass",
+            "speedRating",
+            "registrable",
+            "seats",
+            "tracker",
+        ],
         tone: "slate",
     },
     ListKind {
@@ -118,7 +124,12 @@ pub const LISTS: &[ListKind] = &[
             by("Safes", "safes", true),
             by("Chapter", "availableFromChapter", false),
         ],
-        lead: &["targetKind", "securityLevel", "payoutMax", "availableFromChapter"],
+        lead: &[
+            "targetKind",
+            "securityLevel",
+            "payoutMax",
+            "availableFromChapter",
+        ],
         tone: "clay",
     },
     ListKind {
@@ -442,18 +453,24 @@ fn sort(items: &[Entity], q: &ListQuery, out: &mut Outcome) {
     let values: HashMap<u32, Option<FactValue>> = out
         .rows
         .iter()
-        .map(|r| (r.i, fact_of(&items[r.i as usize], key).map(|v| v.into_owned())))
+        .map(|r| {
+            (
+                r.i,
+                fact_of(&items[r.i as usize], key).map(|v| v.into_owned()),
+            )
+        })
         .collect();
     out.unsorted = values.values().filter(|v| v.is_none()).count();
-    out.rows.sort_by(|a, b| match (&values[&a.i], &values[&b.i]) {
-        (Some(x), Some(y)) => {
-            let o = compare_values(x, y);
-            if q.sort.desc { o.reverse() } else { o }
-        }
-        (Some(_), None) => Ordering::Less,
-        (None, Some(_)) => Ordering::Greater,
-        (None, None) => Ordering::Equal,
-    });
+    out.rows
+        .sort_by(|a, b| match (&values[&a.i], &values[&b.i]) {
+            (Some(x), Some(y)) => {
+                let o = compare_values(x, y);
+                if q.sort.desc { o.reverse() } else { o }
+            }
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        });
 }
 
 /// How many records each value of a choice key would keep, with every other filter applied
@@ -556,7 +573,10 @@ pub fn describe(label: &str, cond: &Cond) -> String {
         Cond::Is(false) => format!("Not {}", label.to_lowercase()),
         Cond::AnyOf(v) => format!(
             "{label}: {}",
-            v.iter().map(|s| capitalise(s)).collect::<Vec<_>>().join(", ")
+            v.iter()
+                .map(|s| capitalise(s))
+                .collect::<Vec<_>>()
+                .join(", ")
         ),
     }
 }
@@ -584,7 +604,10 @@ fn fact(key: &str, label: &str, value: FactValue) -> Fact {
 
 /// The map's categories as records of the pseudo type [`CATEGORY`], so they browse like the
 /// rest: their layer (by name), whether they are collectible, and how many places they have.
-pub fn category_records(categories: &[Category], layer_name: impl Fn(&str) -> String) -> Vec<Entity> {
+pub fn category_records(
+    categories: &[Category],
+    layer_name: impl Fn(&str) -> String,
+) -> Vec<Entity> {
     let mut out: Vec<Entity> = categories
         .iter()
         .map(|c| Entity {
@@ -631,7 +654,11 @@ pub fn category_facets(items: &[Entity]) -> Vec<atlas_core::queries::facets::Fac
             Some(FactValue::Bool(true)) => yes += 1,
             _ => no += 1,
         }
-        max = max.max(e.fact("count").and_then(|f| f.value.as_num()).unwrap_or(0.0));
+        max = max.max(
+            e.fact("count")
+                .and_then(|f| f.value.as_num())
+                .unwrap_or(0.0),
+        );
     }
     layers.sort_by_key(|l| std::cmp::Reverse(l.count));
     let n = items.len() as u64;
@@ -871,7 +898,10 @@ mod tests {
         assert_eq!(out.unknown, 2, "Tractor and Zentorno have no rating");
         q.unknown = true;
         let out = run(&items, &q);
-        assert_eq!(names(&items, &out), ["Banshee", "Thrax", "Tractor", "Zentorno"]);
+        assert_eq!(
+            names(&items, &out),
+            ["Banshee", "Thrax", "Tractor", "Zentorno"]
+        );
     }
 
     #[test]
@@ -893,7 +923,10 @@ mod tests {
         assert_eq!(names(&items, &run(&items, &q)), ["Zentorno"], "a typo");
         q.toggle_value("vehicleClass", "super");
         q.toggle_value("vehicleClass", "sports");
-        assert!(q.filters.is_empty(), "removing every value drops the filter");
+        assert!(
+            q.filters.is_empty(),
+            "removing every value drops the filter"
+        );
     }
 
     #[test]

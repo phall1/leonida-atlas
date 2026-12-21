@@ -476,14 +476,20 @@ mod tests {
         assert_eq!(first("nearest atm"), Some(Action::Nearest("atms".into())));
         assert_eq!(first("3d night"), Some(Action::World(Some(23.5))));
         assert_eq!(first("fastest cars"), Some(Action::Intent(Intent::Cars)));
-        assert_eq!(first("hunt playing"), Some(Action::Hunt("playing-cards".into())));
+        assert_eq!(
+            first("hunt playing"),
+            Some(Action::Hunt("playing-cards".into()))
+        );
         assert_eq!(first("day theme"), Some(Action::Theme("day".into())));
     }
 
     #[test]
     fn results_group_in_order_with_marked_letters_and_typos_forgiven() {
         let offers = offers_();
-        let records = [record("vehicle:zentorno", "Zentorno"), record("weapon:x", "Zen Blade")];
+        let records = [
+            record("vehicle:zentorno", "Zentorno"),
+            record("weapon:x", "Zen Blade"),
+        ];
         let src = Sources {
             offers: &offers,
             records: &records,

@@ -55,11 +55,19 @@ impl K {
 
     /// The panel's spring, or none when movement is off.
     pub fn spring(&self) -> Spring {
-        if self.still { Spring::NONE } else { spring(self.t) }
+        if self.still {
+            Spring::NONE
+        } else {
+            spring(self.t)
+        }
     }
 
     pub fn snappy(&self) -> Spring {
-        if self.still { Spring::NONE } else { snappy(self.t) }
+        if self.still {
+            Spring::NONE
+        } else {
+            snappy(self.t)
+        }
     }
 
     pub fn style(&self, step: usize, weight: Weight) -> TextStyle {
@@ -151,7 +159,13 @@ pub fn glass_plate(e: El, k: K, radius: f32) -> El {
 }
 
 /// Text with the letters a search matched set strong (`ranges` are byte ranges of `s`).
-pub fn marked(k: K, s: &str, ranges: &[(usize, usize)], style: TextStyle, color: rune::Color) -> El {
+pub fn marked(
+    k: K,
+    s: &str,
+    ranges: &[(usize, usize)],
+    style: TextStyle,
+    color: rune::Color,
+) -> El {
     let spans: Vec<Span> = ranges
         .iter()
         .filter(|(a, b)| a < b && *b <= s.len() && s.is_char_boundary(*a) && s.is_char_boundary(*b))

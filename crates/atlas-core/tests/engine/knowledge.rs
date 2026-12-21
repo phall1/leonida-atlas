@@ -175,7 +175,10 @@ fn facets_cover_a_types_known_keys_and_count_the_unknown() {
     assert_eq!(speed.known + speed.unknown, vehicles.len() as u64);
     assert!(speed.unknown > 0, "most vehicles have no rating on record");
     let class = facets.iter().find(|f| f.key == "vehicleClass");
-    assert!(matches!(class.map(|f| &f.kind), Some(FacetKind::Choice { .. })));
+    assert!(matches!(
+        class.map(|f| &f.kind),
+        Some(FacetKind::Choice { .. })
+    ));
     assert!(facets.iter().all(|f| f.known > 0));
     assert!(a.facets("no-such-type").is_empty());
 }

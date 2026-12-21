@@ -130,7 +130,11 @@ impl Tally {
         let numbers = self.numbers.len() as u64;
         if numbers == self.known {
             let min = self.numbers.iter().copied().fold(f64::INFINITY, f64::min);
-            let max = self.numbers.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let max = self
+                .numbers
+                .iter()
+                .copied()
+                .fold(f64::NEG_INFINITY, f64::max);
             let whole = self.numbers.iter().all(|n| n.fract() == 0.0);
             return Some(FacetKind::Range { min, max, whole });
         }
@@ -270,6 +274,10 @@ mod tests {
         );
         assert_eq!(tally(&[FactValue::Str("only".into())]), None);
         let one_offs = [FactValue::Str("0072".into()), FactValue::Str("0135".into())];
-        assert_eq!(tally(&one_offs), None, "codes nobody shares are not a choice");
+        assert_eq!(
+            tally(&one_offs),
+            None,
+            "codes nobody shares are not a choice"
+        );
     }
 }

@@ -18,8 +18,8 @@ use atlas_world::handoff::{self, MapCamera2D};
 use atlas_world::{DOWNTOWN, WorldControls};
 use rune::TextEdit;
 
-use crate::lists::{Compare, ListView, Palette};
 use crate::format::{intent_for, places_of};
+use crate::lists::{Compare, ListView, Palette};
 use crate::platform::{self, keys};
 use crate::route::{Intent, Route};
 use crate::scene::MapData;
@@ -960,7 +960,14 @@ impl State {
         self.map_data.as_ref()?.index.get(id).copied()
     }
 
-    pub(crate) fn marker(&self, id: &str, name: &str, x: f64, y: f64, label: bool) -> Option<Marker> {
+    pub(crate) fn marker(
+        &self,
+        id: &str,
+        name: &str,
+        x: f64,
+        y: f64,
+        label: bool,
+    ) -> Option<Marker> {
         let id = self.index_of(id)?;
         Some(Marker {
             id,

@@ -156,7 +156,9 @@ impl Route {
         if let Some(list) = get("list").as_deref().and_then(browse::list_by_path) {
             let mut query = ListQuery::new(list.kind);
             query.q = get("q").unwrap_or_default();
-            query.filters = get("f").map(|f| browse::decode_filters(&f)).unwrap_or_default();
+            query.filters = get("f")
+                .map(|f| browse::decode_filters(&f))
+                .unwrap_or_default();
             if let Some(sort) = get("sort") {
                 query.sort = browse::decode_sort(&sort);
             }
@@ -236,7 +238,10 @@ fn list_url(query: &ListQuery, sel: Option<&str>) -> String {
         ));
     }
     if query.sort != ListQuery::new(&query.kind).sort {
-        url.push_str(&format!("&sort={}", path_segment(&browse::encode_sort(&query.sort))));
+        url.push_str(&format!(
+            "&sort={}",
+            path_segment(&browse::encode_sort(&query.sort))
+        ));
     }
     if query.unknown {
         url.push_str("&unknown=1");

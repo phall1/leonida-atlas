@@ -185,12 +185,18 @@ mod tests {
             [target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]],
             forward,
         );
-        let which = c.splits[..3].iter().position(|&s| depth <= f64::from(s)).unwrap();
+        let which = c.splits[..3]
+            .iter()
+            .position(|&s| depth <= f64::from(s))
+            .unwrap();
         let s = apply(&c.matrices[which], target);
         assert!(s[0].abs() <= 1.0 && s[1].abs() <= 1.0, "{s:?}");
         assert!((0.0..=1.0).contains(&s[2]), "{s:?}");
         // Higher toward the light is nearer the light: a smaller depth.
-        let above = apply(&c.matrices[which], [target[0], target[1] + 100.0, target[2]]);
+        let above = apply(
+            &c.matrices[which],
+            [target[0], target[1] + 100.0, target[2]],
+        );
         assert!(above[2] < s[2]);
         assert!(c.splits[0] < c.splits[1] && c.splits[1] < c.splits[2]);
     }

@@ -400,7 +400,9 @@ fn building(mesh: &mut Mesh<BuildingVertex>, b: &Building, which: f32) {
         u += len;
     }
     let lip = parapet(b);
-    let inner = (lip > 0.0).then(|| inset(&ring, PARAPET_THICKNESS)).flatten();
+    let inner = (lip > 0.0)
+        .then(|| inset(&ring, PARAPET_THICKNESS))
+        .flatten();
     let (roof_ring, roof_z) = match &inner {
         Some(inner) => (inner.clone(), top - lip),
         None => (ring.clone(), top),

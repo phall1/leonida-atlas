@@ -598,7 +598,11 @@ fn facts(k: K, lines: Vec<format::FactLine>) -> El {
                 .gap(12.0)
                 .items_start()
                 .border_sides([0.0, 0.0, 1.0, 0.0], k.ui.rule_soft)
-                .help(format!("{}. Source: {}", format::status_name(&f.status), f.source.clone().unwrap_or_else(|| "not recorded".into())))
+                .help(format!(
+                    "{}. Source: {}",
+                    format::status_name(&f.status),
+                    f.source.clone().unwrap_or_else(|| "not recorded".into())
+                ))
                 .child(
                     col()
                         .w_frac(0.44)
@@ -951,7 +955,11 @@ fn entity_card(s: &State, k: K, d: &atlas_core::queries::entities::EntityDetail)
     }
     let lines = fact_lines(e)
         .into_iter()
-        .filter(|f| !format::rating_keys(&e.kind).iter().any(|(key, _)| *key == f.key))
+        .filter(|f| {
+            !format::rating_keys(&e.kind)
+                .iter()
+                .any(|(key, _)| *key == f.key)
+        })
         .collect();
     c = c
         .child(facts(k, lines))
@@ -1105,7 +1113,13 @@ fn similar(s: &State, k: K, e: &atlas_core::model::Entity) -> El {
         let id = o.id.clone();
         let mut r = press_row(k, format!("similar/{id}"), o.name.clone())
             .on_press(move |s: &mut State| s.open_entity(&id))
-            .child(text(o.name.clone()).font(k.body()).color(k.ui.text).grow(1.0).truncate());
+            .child(
+                text(o.name.clone())
+                    .font(k.body())
+                    .color(k.ui.text)
+                    .grow(1.0)
+                    .truncate(),
+            );
         r = r.child(match n {
             Some(n) if rating_key == "payoutMax" => trailing(k, format::money(n)),
             Some(n) => trailing(k, format!("{n:.1}")),
@@ -1453,12 +1467,19 @@ fn hunt(s: &State, k: K) -> El {
                     text(if collectible {
                         format!("{found} of {total} found · {}%", found * 100 / total.max(1))
                     } else {
-                        format!("{} on the map, nearest first", format::thousands(s.hunt_hits.len() as f64))
+                        format!(
+                            "{} on the map, nearest first",
+                            format::thousands(s.hunt_hits.len() as f64)
+                        )
                     })
                     .font(k.label().features("'tnum' 1"))
                     .color(k.ui.muted),
                 )
-                .child(if collectible { progress(k, found, total, tone) } else { el() }),
+                .child(if collectible {
+                    progress(k, found, total, tone)
+                } else {
+                    el()
+                }),
         )
         .child(
             icon_button(k, "hunt/close", &icons::CLOSE, "Stop hunting").on_press(
@@ -1487,7 +1508,11 @@ fn hunt(s: &State, k: K) -> El {
     }
     let mut list = col().w_full().px(4.0);
     for h in open.iter().take(80) {
-        list = list.child(if collectible { hunt_row(s, k, h) } else { hit_row(s, k, h, 0) });
+        list = list.child(if collectible {
+            hunt_row(s, k, h)
+        } else {
+            hit_row(s, k, h, 0)
+        });
     }
     c = c.child(list);
     if !done.is_empty() {

@@ -124,10 +124,9 @@ fn header(s: &State, k: K, v: &ListView, desktop: bool) -> El {
         .gap(10.0)
         .items_center()
         .child(
-            kit::icon_button(k, "list/back", &icons::BACK, "Back")
-                .on_press(|s: &mut State| {
-                    s.go_back();
-                }),
+            kit::icon_button(k, "list/back", &icons::BACK, "Back").on_press(|s: &mut State| {
+                s.go_back();
+            }),
         )
         .child(
             text(list.title)
@@ -198,7 +197,10 @@ fn field_row(s: &State, k: K, v: &ListView, desktop: bool) -> El {
         .fill(k.ui.raised)
         .border(1.0, k.ui.rule)
         .focus_within_ring(2.0, 0.0, k.ui.rule_focus)
-        .child(el().absolute(11.0, 11.0).child(glyph(&icons::SEARCH, 18.0, k.ui.muted)))
+        .child(
+            el().absolute(11.0, 11.0)
+                .child(glyph(&icons::SEARCH, 18.0, k.ui.muted)),
+        )
         .child(field);
     let n = v.query.filters.len();
     let _ = desktop;
@@ -216,7 +218,11 @@ fn field_row(s: &State, k: K, v: &ListView, desktop: bool) -> El {
         .items_center()
         .radius(k.radii().plate + 4.0)
         .fill(if open { k.ui.text } else { k.ui.raised })
-        .hover_fill(if open { k.ui.text_strong } else { k.ui.raised_hover })
+        .hover_fill(if open {
+            k.ui.text_strong
+        } else {
+            k.ui.raised_hover
+        })
         .border(1.0, k.ui.rule)
         .press_scale(0.97)
         .role("button")
@@ -258,7 +264,8 @@ fn sorts(k: K, v: &ListView) -> El {
         .label("Sort");
     r = r.child(text("Sort").font(k.small()).color(k.ui.subtle).mr(2.0));
     for (i, qs) in v.kind().sorts.iter().enumerate() {
-        let on = v.query.sort.key.as_deref() == qs.key && (qs.key.is_none() || v.query.sort.desc == qs.desc);
+        let on = v.query.sort.key.as_deref() == qs.key
+            && (qs.key.is_none() || v.query.sort.desc == qs.desc);
         let qs = *qs;
         r = r.child(
             el().key(format!("sort/{i}"))
@@ -266,7 +273,11 @@ fn sorts(k: K, v: &ListView) -> El {
                 .px(10.0)
                 .center()
                 .radius(k.radii().plate + 2.0)
-                .fill(if on { k.ui.raised_hover } else { k.ui.raised.alpha(0.0) })
+                .fill(if on {
+                    k.ui.raised_hover
+                } else {
+                    k.ui.raised.alpha(0.0)
+                })
                 .hover_fill(k.ui.raised)
                 .border(1.0, if on { k.ui.rule_strong } else { k.ui.rule_soft })
                 .role("radio")
@@ -298,16 +309,16 @@ fn sorts(k: K, v: &ListView) -> El {
     if let Some(key) = custom {
         let label = v.facet(key).map_or(key.to_owned(), |f| f.label.clone());
         r = r.child(
-            text(format!("{label} {}", if v.query.sort.desc { "↓" } else { "↑" }))
-                .font(k.style(0, Weight::Emphasis))
-                .color(k.ui.text_strong)
-                .px(8.0),
+            text(format!(
+                "{label} {}",
+                if v.query.sort.desc { "↓" } else { "↑" }
+            ))
+            .font(k.style(0, Weight::Emphasis))
+            .color(k.ui.text_strong)
+            .px(8.0),
         );
     }
-    row()
-        .w_full()
-        .scroll_x()
-        .child(r)
+    row().w_full().scroll_x().child(r)
 }
 
 fn active_filters(k: K, v: &ListView) -> El {
@@ -333,7 +344,11 @@ fn active_filters(k: K, v: &ListView) -> El {
                 .focusable(true)
                 .transition(Transition::scale(0.9).combined(Transition::opacity()))
                 .on_press(move |s: &mut State| s.change_list(|q| q.set(&key, None)))
-                .child(text(words).font(k.style(0, Weight::Emphasis)).color(k.ui.text))
+                .child(
+                    text(words)
+                        .font(k.style(0, Weight::Emphasis))
+                        .color(k.ui.text),
+                )
                 .child(glyph(&icons::CLOSE, 12.0, k.ui.muted)),
         );
     }
@@ -463,7 +478,11 @@ fn list_row(s: &State, k: K, v: &ListView, i: usize) -> El {
         .gap(12.0)
         .items_center()
         .radius(k.radii().plate + 4.0)
-        .fill(if hovered { k.ui.rule_soft } else { k.ui.rule_soft.alpha(0.0) })
+        .fill(if hovered {
+            k.ui.rule_soft
+        } else {
+            k.ui.rule_soft.alpha(0.0)
+        })
         .hover_fill(k.ui.rule_soft)
         .press_fill(k.ui.lit)
         .focus_ring(2.0, -2.0, k.ui.rule_focus)
@@ -534,7 +553,11 @@ fn pick_box(s: &State, k: K, e: &Entity) -> El {
         .size(22.0, 22.0)
         .center()
         .radius(k.radii().tag + 1.0)
-        .fill(if on { k.ui.text } else { k.ui.raised.alpha(0.0) })
+        .fill(if on {
+            k.ui.text
+        } else {
+            k.ui.raised.alpha(0.0)
+        })
         .border(1.5, if on { k.ui.text } else { k.ui.control })
         .hover_border(k.ui.rule_on)
         .motion(k.snappy())
@@ -580,11 +603,9 @@ fn metric(s: &State, k: K, v: &ListView, e: &Entity) -> El {
             None => unknown(),
         },
         Metric::Money(lo, hi) => match (num(lo), hi.and_then(num)) {
-            (Some(a), Some(b)) if a != b => figure(format!(
-                "{}–{}",
-                format::money(a),
-                &format::money(b)[1..]
-            )),
+            (Some(a), Some(b)) if a != b => {
+                figure(format!("{}–{}", format::money(a), &format::money(b)[1..]))
+            }
             (Some(a), _) => figure(format::money(a)),
             (None, Some(b)) => figure(format!("up to {}", format::money(b))),
             (None, None) => unknown(),
@@ -599,10 +620,10 @@ fn metric(s: &State, k: K, v: &ListView, e: &Entity) -> El {
         },
         Metric::Progress => {
             let set = e.id.trim_start_matches("collectible:");
-            let total = s
-                .category(set)
-                .map_or_else(|| num("total").unwrap_or(0.0), |c| c.total.unwrap_or(c.count).get())
-                as usize;
+            let total = s.category(set).map_or_else(
+                || num("total").unwrap_or(0.0),
+                |c| c.total.unwrap_or(c.count).get(),
+            ) as usize;
             let found = s.found_in(set).min(total);
             if total == 0 {
                 return unknown();
@@ -662,7 +683,10 @@ pub fn filters_aside(s: &State, k: K, v: &ListView, h: f32) -> El {
     kit::glass(
         col()
             .key("filters/aside")
-            .absolute(crate::model::PANEL_MARGIN * 2.0 + crate::model::PANEL_W, crate::model::PANEL_MARGIN)
+            .absolute(
+                crate::model::PANEL_MARGIN * 2.0 + crate::model::PANEL_W,
+                crate::model::PANEL_MARGIN,
+            )
             .w(FILTERS_W)
             .h((h - 2.0 * crate::model::PANEL_MARGIN).min(860.0))
             .clip_rounded(r)
@@ -728,7 +752,11 @@ fn facet(s: &State, k: K, v: &ListView, f: &Facet) -> El {
                 .label(format!("Reset {}", f.label))
                 .focusable(true)
                 .on_press(move |s: &mut State| s.change_list(|q| q.set(&key, None)))
-                .child(text("Reset").font(k.style(0, Weight::Emphasis)).color(k.ui.text2)),
+                .child(
+                    text("Reset")
+                        .font(k.style(0, Weight::Emphasis))
+                        .color(k.ui.text2),
+                ),
         );
     }
     let sortable = matches!(f.kind, FacetKind::Range { .. });
@@ -741,11 +769,19 @@ fn facet(s: &State, k: K, v: &ListView, f: &Facet) -> El {
                 .size(26.0, 26.0)
                 .center()
                 .radius(k.radii().plate)
-                .fill(if on { k.ui.raised_hover } else { k.ui.raised.alpha(0.0) })
+                .fill(if on {
+                    k.ui.raised_hover
+                } else {
+                    k.ui.raised.alpha(0.0)
+                })
                 .hover_fill(k.ui.raised)
                 .role("button")
                 .label(format!("Sort by {}", f.label.to_lowercase()))
-                .help(if on && desc { "Sort lowest first" } else { "Sort highest first" })
+                .help(if on && desc {
+                    "Sort lowest first"
+                } else {
+                    "Sort highest first"
+                })
                 .focusable(true)
                 .on_press(move |s: &mut State| {
                     let key = key.clone();
@@ -802,10 +838,18 @@ fn check_row(k: K, key: String, label: String, count: usize, on: bool) -> El {
             el().size(18.0, 18.0)
                 .center()
                 .radius(k.radii().tag)
-                .fill(if on { k.ui.text } else { k.ui.raised.alpha(0.0) })
+                .fill(if on {
+                    k.ui.text
+                } else {
+                    k.ui.raised.alpha(0.0)
+                })
                 .border(1.5, if on { k.ui.text } else { k.ui.control })
                 .motion(k.snappy())
-                .child(if on { glyph(&icons::CHECK, 12.0, k.ui.page) } else { el() }),
+                .child(if on {
+                    glyph(&icons::CHECK, 12.0, k.ui.page)
+                } else {
+                    el()
+                }),
         )
         .child(
             text(label)
@@ -844,7 +888,11 @@ fn choice(
         )
     };
     values.sort_by_key(|v| rank(v));
-    let shown = if open { values.len() } else { CHOICES_SHOWN.min(values.len()) };
+    let shown = if open {
+        values.len()
+    } else {
+        CHOICES_SHOWN.min(values.len())
+    };
     for value in &values[..shown] {
         let lower = value.value.to_lowercase();
         let on = chosen.contains(&lower);
@@ -876,7 +924,11 @@ fn choice(
                 .label(label.clone())
                 .focusable(true)
                 .on_press(move |s: &mut State| s.edit_facet(Some(key.clone())))
-                .child(text(label).font(k.style(0, Weight::Emphasis)).color(k.ui.text2)),
+                .child(
+                    text(label)
+                        .font(k.style(0, Weight::Emphasis))
+                        .color(k.ui.text2),
+                ),
         );
     }
     let _ = s;
@@ -889,8 +941,16 @@ fn segment(k: K, key: String, label: String, on: bool) -> El {
         .h(30.0)
         .center()
         .radius(k.radii().plate + 1.0)
-        .fill(if on { k.ui.raised_hover } else { k.ui.raised.alpha(0.0) })
-        .hover_fill(if on { k.ui.raised_hover } else { k.ui.rule_soft })
+        .fill(if on {
+            k.ui.raised_hover
+        } else {
+            k.ui.raised.alpha(0.0)
+        })
+        .hover_fill(if on {
+            k.ui.raised_hover
+        } else {
+            k.ui.rule_soft
+        })
         .role("radio")
         .checked(on)
         .label(label.clone())
@@ -921,7 +981,12 @@ fn toggle(k: K, v: &ListView, f: &Facet) -> El {
         _ => None,
     };
     let counts = browse::choice_counts(&v.records.items, &v.query, &f.key);
-    let n = |b: bool| counts.get(if b { "true" } else { "false" }).copied().unwrap_or(0);
+    let n = |b: bool| {
+        counts
+            .get(if b { "true" } else { "false" })
+            .copied()
+            .unwrap_or(0)
+    };
     let mut seg = segmented(k, &f.label);
     for (want, label) in [
         (None, "Any".to_owned()),
@@ -930,13 +995,8 @@ fn toggle(k: K, v: &ListView, f: &Facet) -> El {
     ] {
         let key = f.key.clone();
         seg = seg.child(
-            segment(
-                k,
-                format!("facet/{}/{:?}", f.key, want),
-                label,
-                now == want,
-            )
-            .on_press(move |s: &mut State| s.change_list(|q| q.set(&key, want.map(Cond::Is)))),
+            segment(k, format!("facet/{}/{:?}", f.key, want), label, now == want)
+                .on_press(move |s: &mut State| s.change_list(|q| q.set(&key, want.map(Cond::Is)))),
         );
     }
     seg
@@ -971,7 +1031,11 @@ fn steps(k: K, v: &ListView, f: &Facet) -> El {
 }
 
 fn round_to(n: f64, whole: bool) -> f64 {
-    if whole { n.round() } else { (n * 10.0).round() / 10.0 }
+    if whole {
+        n.round()
+    } else {
+        (n * 10.0).round() / 10.0
+    }
 }
 
 /// A range: the known values' histogram over a two-thumb slider.
@@ -990,7 +1054,11 @@ fn range(k: K, v: &ListView, f: &Facet, (lo, hi): (f64, f64), whole: bool) -> El
     for (i, n) in bins.iter().enumerate() {
         let mid = lo + span * (i as f64 + 0.5) / BINS as f64;
         let inside = mid >= a - 1e-9 && mid <= b + 1e-9;
-        let h = if *n == 0 { 2.0 } else { 4.0 + 30.0 * (*n as f32 / tallest) };
+        let h = if *n == 0 {
+            2.0
+        } else {
+            4.0 + 30.0 * (*n as f32 / tallest)
+        };
         hist = hist.child(
             el().grow(1.0)
                 .h(h)
@@ -1022,7 +1090,11 @@ fn range(k: K, v: &ListView, f: &Facet, (lo, hi): (f64, f64), whole: bool) -> El
             let value = round_to(lo + t * span, whole);
             if d.phase == Phase::Down {
                 // Grab the nearer thumb.
-                d.data = if (t - fa as f64).abs() <= (t - fb as f64).abs() { 0.0 } else { 1.0 };
+                d.data = if (t - fa as f64).abs() <= (t - fb as f64).abs() {
+                    0.0
+                } else {
+                    1.0
+                };
             }
             let low = d.data == 0.0;
             let key = key.clone();
@@ -1040,7 +1112,13 @@ fn range(k: K, v: &ListView, f: &Facet, (lo, hi): (f64, f64), whole: bool) -> El
             });
             tx.instant();
         })
-        .child(el().absolute(0.0, 12.0).w_full().h(4.0).radius(2.0).fill(k.ui.track))
+        .child(
+            el().absolute(0.0, 12.0)
+                .w_full()
+                .h(4.0)
+                .radius(2.0)
+                .fill(k.ui.track),
+        )
         .child(
             el().absolute(0.0, 12.0).w_full().h(4.0).child(
                 el().absolute_frac(fa, 0.0)
@@ -1057,21 +1135,38 @@ fn range(k: K, v: &ListView, f: &Facet, (lo, hi): (f64, f64), whole: bool) -> El
         .child(
             text(show(a))
                 .font(k.small().features("'tnum' 1"))
-                .color(if min.is_some() { k.ui.text_strong } else { k.ui.muted })
+                .color(if min.is_some() {
+                    k.ui.text_strong
+                } else {
+                    k.ui.muted
+                })
                 .grow(1.0),
         )
         .child(
             text(show(b))
                 .font(k.small().features("'tnum' 1"))
-                .color(if max.is_some() { k.ui.text_strong } else { k.ui.muted }),
+                .color(if max.is_some() {
+                    k.ui.text_strong
+                } else {
+                    k.ui.muted
+                }),
         );
-    col().w_full().gap(4.0).child(hist).child(track).child(labels)
+    col()
+        .w_full()
+        .gap(4.0)
+        .child(hist)
+        .child(track)
+        .child(labels)
 }
 
 /// One thumb of a range: focusable, arrows step it.
 fn thumb(k: K, f: &Facet, which: u8, at: f32, value: f64, (lo, hi): (f64, f64), whole: bool) -> El {
     let key = f.key.clone();
-    let step = if whole { 1.0 } else { ((hi - lo) / 50.0).max(0.1) };
+    let step = if whole {
+        1.0
+    } else {
+        ((hi - lo) / 50.0).max(0.1)
+    };
     let name = if which == 0 { "Lowest" } else { "Highest" };
     el().key(format!("facet/{}/thumb/{which}", f.key))
         .absolute_frac(at, 0.0)
@@ -1146,7 +1241,12 @@ pub fn tray(s: &State, k: K, desktop: bool, w: f32, bottom: f32) -> El {
                 .focusable(true)
                 .transition(Transition::scale(0.85).combined(Transition::opacity()))
                 .on_press(move |s: &mut State| s.toggle_pick(&id))
-                .child(text(name.clone()).font(k.style(0, Weight::Emphasis)).color(k.ui.text).truncate())
+                .child(
+                    text(name.clone())
+                        .font(k.style(0, Weight::Emphasis))
+                        .color(k.ui.text)
+                        .truncate(),
+                )
                 .child(glyph(&icons::CLOSE, 11.0, k.ui.muted)),
         );
     }
@@ -1154,7 +1254,11 @@ pub fn tray(s: &State, k: K, desktop: bool, w: f32, bottom: f32) -> El {
     let go = kit::button(
         k,
         "tray/compare",
-        &if n < 2 { "Pick one more".to_owned() } else { format!("Compare {n}") },
+        &if n < 2 {
+            "Pick one more".to_owned()
+        } else {
+            format!("Compare {n}")
+        },
         n >= 2,
     )
     .h(36.0)
@@ -1166,7 +1270,11 @@ pub fn tray(s: &State, k: K, desktop: bool, w: f32, bottom: f32) -> El {
     let clear = kit::icon_button(k, "tray/clear", &icons::CLOSE, "Clear the comparison")
         .size(32.0, 32.0)
         .on_press(|s: &mut State| s.clear_picked());
-    let width = if desktop { 560.0f32.min(w - 48.0) } else { w - 16.0 };
+    let width = if desktop {
+        560.0f32.min(w - 48.0)
+    } else {
+        w - 16.0
+    };
     let x = if desktop {
         let left = crate::model::PANEL_W + 2.0 * crate::model::PANEL_MARGIN;
         left + (w - left - width) / 2.0

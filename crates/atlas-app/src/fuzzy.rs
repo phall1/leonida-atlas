@@ -156,7 +156,10 @@ pub fn find(query: &str, name: &str) -> Option<Match> {
     let starts = word_starts(&text);
     let mut score = 0;
     let mut folded: Vec<(usize, usize)> = Vec::new();
-    for word in query.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()) {
+    for word in query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+    {
         let word: Vec<char> = fold(word).into_iter().map(|c| c.c).collect();
         let (s, r) = word_match(&word, &text, &starts)?;
         score += s;
@@ -208,7 +211,10 @@ mod tests {
     #[test]
     fn typos_in_longer_words_are_forgiven() {
         assert!(find("zentrno", "Zentorno").is_some(), "a letter left out");
-        assert!(find("zentonro", "Zentorno").is_some(), "two letters swapped");
+        assert!(
+            find("zentonro", "Zentorno").is_some(),
+            "two letters swapped"
+        );
         assert!(find("flamingso", "Cocaine Flamingos").is_some());
         assert!(find("car", "Thrax").is_none(), "short words must be exact");
         let exact = find("zentorno", "Zentorno").unwrap();

@@ -445,7 +445,11 @@ impl Gpu {
             })
             .collect();
         let lut_view = |i: usize| lut_textures[i].1.clone();
-        let lut_module = module(device, "world lut", &[GLOBALS, ATMOSPHERE, include_str!("shaders/lut.wgsl")]);
+        let lut_module = module(
+            device,
+            "world lut",
+            &[GLOBALS, ATMOSPHERE, include_str!("shaders/lut.wgsl")],
+        );
         let lut_slots: [&[(u32, Slot)]; 4] = [
             &[(0, Slot::Uniform)],
             &[(0, Slot::Uniform), (1, Slot::Texture), (6, Slot::Sampler)],
@@ -462,7 +466,12 @@ impl Gpu {
                 (6, Slot::Sampler),
             ],
         ];
-        let lut_entries = ["fs_transmittance", "fs_multiscatter", "fs_sky_view", "fs_light"];
+        let lut_entries = [
+            "fs_transmittance",
+            "fs_multiscatter",
+            "fs_sky_view",
+            "fs_light",
+        ];
         let lut_reads: [&[u32]; 4] = [&[], &[1], &[1, 2], &[1, 3]];
         let mut lut_groups = Vec::new();
         let mut lut_pipelines = Vec::new();
@@ -471,7 +480,10 @@ impl Gpu {
             let mut entries = vec![(0, globals.as_entire_binding())];
             for &b in lut_reads[i] {
                 // Binding 1 transmittance, 2 multiple scattering, 3 the sky view.
-                entries.push((b, g::BindingResource::TextureView(&lut_textures[b as usize - 1].1)));
+                entries.push((
+                    b,
+                    g::BindingResource::TextureView(&lut_textures[b as usize - 1].1),
+                ));
             }
             if !lut_reads[i].is_empty() {
                 entries.push((6, g::BindingResource::Sampler(&linear)));
@@ -522,9 +534,20 @@ impl Gpu {
             .collect();
         let groups = buffers
             .iter()
-            .map(|b| group(device, "world shadow", &cascade_layout, &[(0, b.as_entire_binding())]))
+            .map(|b| {
+                group(
+                    device,
+                    "world shadow",
+                    &cascade_layout,
+                    &[(0, b.as_entire_binding())],
+                )
+            })
             .collect();
-        let shadow_module = module(device, "world shadow", &[include_str!("shaders/shadow.wgsl")]);
+        let shadow_module = module(
+            device,
+            "world shadow",
+            &[include_str!("shaders/shadow.wgsl")],
+        );
         let shadow_pipes = Pipes::new(device, "world shadow", &[&cascade_layout]);
         let position_only = |stride: usize| g::VertexBufferLayout {
             array_stride: stride as u64,
@@ -612,7 +635,8 @@ impl Gpu {
                 (7, g::BindingResource::Sampler(&comparison)),
             ],
         );
-        let scene = |label: &str, body: &str| module(device, label, &[GLOBALS, ATMOSPHERE, LIGHTING, body]);
+        let scene =
+            |label: &str, body: &str| module(device, label, &[GLOBALS, ATMOSPHERE, LIGHTING, body]);
         let sky_module = scene("world sky", include_str!("shaders/sky.wgsl"));
         let terrain_module = scene("world terrain", include_str!("shaders/terrain.wgsl"));
         let road_module = scene("world road", include_str!("shaders/road.wgsl"));
@@ -643,19 +667,27 @@ impl Gpu {
                 attributes,
             })
         };
-        let scene_pipe = |label, module, entry: (&'static str, &'static str), buffers, depth, topology| {
-            pipes.make(Pipe {
-                label,
-                module,
-                entry: (entry.0, Some(entry.1)),
-                buffers,
-                depth: Some(depth),
-                topology,
-                samples,
-                target: Some(COLOR_FORMAT.into()),
-            })
-        };
-        let sky = scene_pipe("world sky", &sky_module, ("vs_sky", "fs_sky"), &[], depth(false, Always), list);
+        let scene_pipe =
+            |label, module, entry: (&'static str, &'static str), buffers, depth, topology| {
+                pipes.make(Pipe {
+                    label,
+                    module,
+                    entry: (entry.0, Some(entry.1)),
+                    buffers,
+                    depth: Some(depth),
+                    topology,
+                    samples,
+                    target: Some(COLOR_FORMAT.into()),
+                })
+            };
+        let sky = scene_pipe(
+            "world sky",
+            &sky_module,
+            ("vs_sky", "fs_sky"),
+            &[],
+            depth(false, Always),
+            list,
+        );
         let ocean = scene_pipe(
             "world ocean",
             &sky_module,
@@ -674,7 +706,14 @@ impl Gpu {
             list,
         );
         let road_buffers = [vb(size_of::<RoadVertex>(), &road_attrs[..])];
-        let road = scene_pipe("world road", &road_module, ("vs_road", "fs_road"), &road_buffers, depth(true, GreaterEqual), list);
+        let road = scene_pipe(
+            "world road",
+            &road_module,
+            ("vs_road", "fs_road"),
+            &road_buffers,
+            depth(true, GreaterEqual),
+            list,
+        );
         let building_buffers = [vb(size_of::<BuildingVertex>(), &building_attrs[..])];
         let building = scene_pipe(
             "world building",
@@ -719,7 +758,12 @@ impl Gpu {
             layout(
                 device,
                 "world ao",
-                &[(1, Slot::Depth { multisampled: samples > 1 })],
+                &[(
+                    1,
+                    Slot::Depth {
+                        multisampled: samples > 1,
+                    },
+                )],
             ),
             layout(device, "world ao blur", &[(2, Slot::Unfilterable)]),
         ];
@@ -735,11 +779,21 @@ impl Gpu {
             "fs_ao_blur",
             AO_FORMAT.into(),
         );
-        let bloom_layout = layout(device, "world bloom", &[(0, Slot::Texture), (1, Slot::Sampler)]);
+        let bloom_layout = layout(
+            device,
+            "world bloom",
+            &[(0, Slot::Texture), (1, Slot::Sampler)],
+        );
         let bloom_module = module(device, "world bloom", &[include_str!("shaders/bloom.wgsl")]);
         let bloom_pipes = Pipes::new(device, "world bloom", &[&bloom_layout]);
-        let bloom_down_first = bloom_pipes.post("world bloom", &bloom_module, "fs_down_first", COLOR_FORMAT.into());
-        let bloom_down = bloom_pipes.post("world bloom", &bloom_module, "fs_down", COLOR_FORMAT.into());
+        let bloom_down_first = bloom_pipes.post(
+            "world bloom",
+            &bloom_module,
+            "fs_down_first",
+            COLOR_FORMAT.into(),
+        );
+        let bloom_down =
+            bloom_pipes.post("world bloom", &bloom_module, "fs_down", COLOR_FORMAT.into());
         let bloom_up = bloom_pipes.post(
             "world bloom",
             &bloom_module,
@@ -869,8 +923,18 @@ impl Gpu {
             .1
         });
         let ao_groups = [
-            group(device, "world ao", &self.ao_layouts[0], &[(1, g::BindingResource::TextureView(&depth))]),
-            group(device, "world ao blur", &self.ao_layouts[1], &[(2, g::BindingResource::TextureView(&ao[0]))]),
+            group(
+                device,
+                "world ao",
+                &self.ao_layouts[0],
+                &[(1, g::BindingResource::TextureView(&depth))],
+            ),
+            group(
+                device,
+                "world ao blur",
+                &self.ao_layouts[1],
+                &[(2, g::BindingResource::TextureView(&ao[0]))],
+            ),
         ];
         let bloom: Vec<g::TextureView> = (0..BLOOM_LEVELS)
             .map(|k| {
@@ -990,7 +1054,9 @@ impl Gpu {
             });
             pass.set_bind_group(0, &self.shadows.groups[c], &[]);
             let tiles = draws(c);
-            for (pipeline, buildings) in [(&self.shadows.building, true), (&self.shadows.road, false)] {
+            for (pipeline, buildings) in
+                [(&self.shadows.building, true), (&self.shadows.road, false)]
+            {
                 pass.set_pipeline(pipeline);
                 for b in &tiles {
                     let Some((vertices, indices, count)) = (if buildings {
@@ -1060,14 +1126,44 @@ impl Gpu {
             pass.set_bind_group(0, group, &[]);
             pass.draw(0..3, 0..1);
         };
-        full(encoder, &target.ao[0], false, &self.ao, &target.ao_groups[0]);
-        full(encoder, &target.ao[1], false, &self.ao_blur, &target.ao_groups[1]);
-        full(encoder, &target.bloom[0], false, &self.bloom_down_first, &target.frame_read);
+        full(
+            encoder,
+            &target.ao[0],
+            false,
+            &self.ao,
+            &target.ao_groups[0],
+        );
+        full(
+            encoder,
+            &target.ao[1],
+            false,
+            &self.ao_blur,
+            &target.ao_groups[1],
+        );
+        full(
+            encoder,
+            &target.bloom[0],
+            false,
+            &self.bloom_down_first,
+            &target.frame_read,
+        );
         for k in 1..BLOOM_LEVELS {
-            full(encoder, &target.bloom[k], false, &self.bloom_down, &target.bloom_read[k - 1]);
+            full(
+                encoder,
+                &target.bloom[k],
+                false,
+                &self.bloom_down,
+                &target.bloom_read[k - 1],
+            );
         }
         for k in (0..BLOOM_LEVELS - 1).rev() {
-            full(encoder, &target.bloom[k], true, &self.bloom_up, &target.bloom_read[k + 1]);
+            full(
+                encoder,
+                &target.bloom[k],
+                true,
+                &self.bloom_up,
+                &target.bloom_read[k + 1],
+            );
         }
     }
 

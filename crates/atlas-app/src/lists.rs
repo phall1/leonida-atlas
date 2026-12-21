@@ -180,14 +180,16 @@ impl State {
         };
         let places = &atlas.data().places;
         let mut out = Vec::new();
-        let hovered_row = view
+        let hovered_row = view.out.rows.iter().filter(|r| {
+            view.records.items.get(r.i as usize).map(|e| e.id.as_str()) == self.hover.as_deref()
+        });
+        for row in view
             .out
             .rows
             .iter()
-            .filter(|r| {
-                view.records.items.get(r.i as usize).map(|e| e.id.as_str()) == self.hover.as_deref()
-            });
-        for row in view.out.rows.iter().take(LIST_ROWS_MARKED).chain(hovered_row) {
+            .take(LIST_ROWS_MARKED)
+            .chain(hovered_row)
+        {
             let Some(e) = view.records.items.get(row.i as usize) else {
                 continue;
             };
@@ -476,8 +478,16 @@ impl State {
             .hunt_hits
             .iter()
             .filter(|h| !self.is_found(&h.place.id))
-            .min_by(|a, b| dist(a.place.position.xy(), at).total_cmp(&dist(b.place.position.xy(), at)))
-            .map(|h| (h.place.id.clone(), h.place.name.clone(), h.place.position.xy()));
+            .min_by(|a, b| {
+                dist(a.place.position.xy(), at).total_cmp(&dist(b.place.position.xy(), at))
+            })
+            .map(|h| {
+                (
+                    h.place.id.clone(),
+                    h.place.name.clone(),
+                    h.place.position.xy(),
+                )
+            });
         match next {
             Some((next, name, to)) => {
                 self.hunt_target = Some(next);
@@ -571,7 +581,10 @@ mod tests {
         s.open_record(&first);
         assert!(matches!(s.panel, Panel::Entity(_)));
         let url = s.current_route().to_url();
-        assert!(url.starts_with("/?list=weapons&f=weaponClass:Pistols"), "{url}");
+        assert!(
+            url.starts_with("/?list=weapons&f=weaponClass:Pistols"),
+            "{url}"
+        );
         assert!(url.contains("&sel=weapon"), "{url}");
         assert!(s.go_back());
         assert!(matches!(s.panel, Panel::List(_)));
@@ -594,7 +607,10 @@ mod tests {
             return;
         };
         let ids: Vec<String> = match &s.panel {
-            Panel::List(v) => (0..5).filter_map(|i| v.item(i)).map(|e| e.id.clone()).collect(),
+            Panel::List(v) => (0..5)
+                .filter_map(|i| v.item(i))
+                .map(|e| e.id.clone())
+                .collect(),
             _ => panic!(),
         };
         for id in &ids {
@@ -605,7 +621,9 @@ mod tests {
         assert_eq!(s.picked, ["weapon:anything"], "another type starts over");
         s.picked = ids[..2].to_vec();
         s.open_compare();
-        let Panel::Compare(c) = &s.panel else { panic!() };
+        let Panel::Compare(c) = &s.panel else {
+            panic!()
+        };
         assert_eq!(c.items.len(), 2);
         let url = s.current_route().to_url();
         assert!(url.starts_with("/?compare=vehicle:"), "{url}");
