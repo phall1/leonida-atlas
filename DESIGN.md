@@ -68,8 +68,9 @@ asphalt), minor `#3E4A45`.
 ## Themes
 
 Decided December 2026: the look is data. A theme is one JSON file in
-`src/theme/themes/`, decoded by the `Theme` schema (`src/theme/Theme.ts`) at
-build time; an invalid theme stops the build. It holds:
+`crates/atlas-theme/themes/`, embedded and decoded by the `atlas-theme` crate
+(`src/spec.rs`; the legacy web build reads the same files through
+`src/theme/Theme.ts`); an invalid theme fails the tests. It holds:
 
 - `ui`: the semantic tokens above (surfaces, rules, text tiers, signal,
   status, shadows).
@@ -80,11 +81,14 @@ build time; an invalid theme stops the build. It holds:
   land and cover, relief shading, coast, the road hierarchy with casings and
   glow, the route casing, labels with their halos, and the blips' plate,
   edge, rim and selection.
+- `world`: the 3D world's albedos and lights in linear light (`[r, g, b]`,
+  HDR allowed): water, terrain classes, roads and traffic, building facades
+  and lit windows, trees, the sky's keyframes by sun elevation, and the haze.
 
 Shipped: `night` (the default, the look above), `day` (a light paper atlas)
 and `contrast` (high contrast). Every theme must reach WCAG AA for its text
 tiers on every surface, for map labels on land and water, and for the signal
-(`test/theme.test.ts`).
+(`crates/atlas-theme/tests/theme.rs`); a theme that misses does not load.
 
 How a theme applies:
 
@@ -103,9 +107,10 @@ How a theme applies:
 - `/3d/` takes the default theme (night) as CSS custom properties, the same panels, buttons, type and focus ring as the map; its world is lit by its own time of day. The lab pages keep their own looks.
 
 To add a theme: copy `night.json` to `<id>.json`, set `id`, `name` and
-`scheme`, change the values, then run `bun run check` (schema, tones and
-contrast) and `bun run theme:gen`. Nothing else changes: the picker, the
-boot script and the iOS app list every theme.
+`scheme`, change the values, add one line to `REGISTRY`
+(`crates/atlas-theme/src/lib.rs`), then run `cargo gc test -p atlas-theme`
+(schema, tones and contrast). Nothing else changes: the picker lists every
+theme.
 
 ## Category colour
 
