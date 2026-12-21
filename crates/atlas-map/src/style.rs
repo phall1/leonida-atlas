@@ -127,7 +127,13 @@ pub const BRIDGE_ZOOM: f64 = 12.8;
 /// The bridge's shadow: its offset (CSS px, grows with the zoom) and its softness.
 pub fn bridge_shadow(zoom: f64) -> (f64, f64) {
     let k = smoothstep(BRIDGE_ZOOM, 18.0, zoom);
-    (1.0 + 5.0 * k, 1.5 + 4.0 * k)
+    (1.0 + 3.0 * k, 1.5 + 3.0 * k)
+}
+
+/// How strongly the hillshade shows: gentle over the whole island, where it would read as
+/// texture, fuller from a district's view.
+pub fn relief_strength(zoom: f64) -> f64 {
+    0.55 + 0.45 * smoothstep(11.5, 14.0, zoom)
 }
 
 /// Buildings fade in round this zoom; their outlines are drawn when seen from above.
@@ -190,17 +196,18 @@ pub fn tier_zoom(tier: u8, early: bool) -> f64 {
 
 /// Whether a place of this tier draws as a blip (plate and rim) rather than a dot.
 pub fn is_blip(tier: u8, zoom: f64) -> bool {
-    (tier == 0 && zoom > ICON_ZOOM) || zoom > ALL_ICONS_ZOOM
+    (tier == 0 && zoom >= ICON_ZOOM) || zoom > ALL_ICONS_ZOOM
 }
 
-/// A place's mark radius in CSS px, in step with the point shader.
-pub fn point_radius(tier: u8, zoom: f64) -> f64 {
+/// A place's mark radius in CSS px at its own zoom, as a blip or as a dot, in step with the
+/// point shader. A dot stays small at every zoom: it says "something here", the blips name it.
+pub fn point_radius(tier: u8, zoom: f64, blip: bool) -> f64 {
     let mix = |a: f64, b: f64, t: f64| a + (b - a) * t.clamp(0.0, 1.0);
-    match (tier == 0, is_blip(tier, zoom)) {
+    match (tier == 0, blip) {
         (true, true) => mix(7.5, 12.5, (zoom - ICON_ZOOM) / 3.5),
         (true, false) => mix(2.6, 4.4, (zoom - 9.5) / 2.5),
         (false, true) => mix(8.0, 11.0, (zoom - ALL_ICONS_ZOOM) / 2.5),
-        (false, false) => mix(2.2, 5.0, (zoom - 12.6) / 3.0),
+        (false, false) => mix(2.2, 3.6, (zoom - 12.6) / 3.0),
     }
 }
 
@@ -265,6 +272,7 @@ mod tests {
     #[test]
     fn highlights_become_blips_before_the_rest() {
         assert!(is_blip(0, 13.5) && !is_blip(1, 13.5) && is_blip(2, 16.0));
-        assert!(point_radius(0, 14.0) > point_radius(2, 14.0));
+        assert!(point_radius(0, 14.0, true) > point_radius(2, 14.0, false));
+        assert!(point_radius(2, 18.0, false) < 4.0, "a dot stays a dot");
     }
 }

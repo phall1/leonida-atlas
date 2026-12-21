@@ -19,6 +19,7 @@ pub mod labels;
 pub mod layout;
 pub mod model;
 pub mod palette;
+pub mod places;
 pub mod sample;
 pub mod scene;
 pub mod shore;

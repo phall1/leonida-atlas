@@ -123,7 +123,7 @@ impl Plan {
                 .map_or([0.0, 0.0, 0.0, 0.0], |b| b.shore_box),
             relief_box: scene.basemap().map_or([0.0; 4], |b| b.relief_box),
             params: [
-                pal.relief,
+                pal.relief * style::relief_strength(camera.zoom) as f32,
                 0.0,
                 style::building_fade(camera.zoom) as f32,
                 style::building_rise(camera.pitch) as f32,
@@ -156,7 +156,16 @@ impl Plan {
             plan.routes(model, camera.zoom, dpr, &routes.ranges);
         }
         if scene.points() > 0 {
-            plan.push(Cmd::Points, DrawUniform::default());
+            // The dots, then the blips over them.
+            for pass in [0.0, 1.0] {
+                plan.push(
+                    Cmd::Points,
+                    DrawUniform {
+                        extra: [pass, 0.0, 0.0, 0.0],
+                        ..Default::default()
+                    },
+                );
+            }
         }
         let marks = scene.marks();
         if marks > 0 {
@@ -237,7 +246,7 @@ impl Plan {
 
     /// Land and cover (textured and lit by the relief), the coast, the roads from the least
     /// to the most important (each class's casing under its fill, so a main road's casing
-    /// cuts the street it crosses), the buildings, then the bridges over all of it.
+    /// cuts the street it crosses), the bridges over them, then the buildings.
     fn island(
         &mut self,
         model: &MapModel,
@@ -296,10 +305,12 @@ impl Plan {
         ] {
             self.road(map, pal, class, st, paint, zoom, dpr);
         }
+        // Bridges lie on the ground plane like the roads, so they go under the buildings: drawn
+        // after them, a tilted view would paint them across the walls.
+        self.bridges(map, pal, zoom, dpr);
         if let Some(b) = map.buildings.as_ref() {
             self.buildings(pal, camera, dpr, b.outline_count);
         }
-        self.bridges(map, pal, zoom, dpr);
     }
 
     /// A road class: its casing, a faint glow at night, then its fill, muted toward the land
@@ -413,7 +424,7 @@ impl Plan {
             let appear = st.appear(zoom) * show;
             let casing = width + 1.2 + width * 0.18;
             // Tracks lift only a little: no shadow, or a footbridge reads as a flyover.
-            let shadow = pal.shadow.with_alpha(0.5 * appear as f32).premultiplied();
+            let shadow = pal.shadow.with_alpha(0.3 * appear as f32).premultiplied();
             if class != LineClass::TrackBridge {
                 self.push(
                     Cmd::Lines { first, count },

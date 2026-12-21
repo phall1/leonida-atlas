@@ -167,7 +167,9 @@ fn texture_at(world: vec2<f32>, kind: f32) -> f32 {
     } else {
         t = (noise(world / 120.0) - 0.5) * 0.5 * visible(120.0);
     }
-    return 1.0 + t * draw.extra.y;
+    // Over the whole island the textures would read as mottled blobs, not as ground: they
+    // come in from a region's view.
+    return 1.0 + t * draw.extra.y * smoothstep(12.0, 14.5, frame.zoom);
 }
 
 // The hillshade under a point, as a factor round 1.
@@ -207,19 +209,20 @@ fn building_vs(@location(0) pos: vec2<f32>, @location(1) z: f32, @location(2) no
     out.up = select(1.0, clamp(z / 12.0, 0.0, 1.0), dot(normal, normal) > 0.0);
     // Light from the north-west, as the relief.
     let lit = dot(normal, normalize(vec2<f32>(-1.0, 1.0)));
-    out.light = select(1.0, 0.62 + 0.28 * lit, dot(normal, normal) > 0.0);
+    out.light = select(1.0, 0.86 + 0.1 * lit, dot(normal, normal) > 0.0);
     return out;
 }
 
-// draw.color the roof, draw.extra the walls (both premultiplied, faded in).
+// draw.color the roof, draw.extra the outline (both premultiplied, faded in). Walls are the
+// roof's colour, a little shaded by the side they face: light extrusions, not dark slabs.
 @fragment
 fn building_fs(in: BuildingOut) -> @location(0) vec4<f32> {
     if in.light >= 1.0 {
         return draw.color;
     }
-    // Walls darken toward the ground, where the street's shade is.
-    let shade = in.light * (0.7 + 0.3 * in.up);
-    return vec4<f32>(draw.extra.rgb * shade, draw.extra.a);
+    // A touch darker toward the ground, where the street's shade is.
+    let shade = in.light * (0.93 + 0.07 * in.up);
+    return vec4<f32>(draw.color.rgb * shade, draw.color.a);
 }
 
 // ---------------------------------------------------------------- lines
@@ -303,10 +306,11 @@ fn mix_clamped(a: f32, b: f32, t: f32) -> f32 {
     return mix(a, b, clamp(t, 0.0, 1.0));
 }
 
-// A place: a small dot of its tone at a region's view, then a blip from its icon zoom: a dark
-// plate with a thin rim and the category's line glyph in its tone (DESIGN.md "Glyphs").
-// info is layer | tier << 8 | glyph << 16 (0xffff: none); state bit 0 hides it (decluttered),
-// bit 1 dims it.
+// A place: a small dot of its tone, or a blip: a dark plate with a thin rim and the category's
+// line glyph in its tone (DESIGN.md "Glyphs"). The CPU decides which (`places.rs`: collision,
+// density, the horizon) and fades it. info is layer | tier << 8 | glyph << 16 (0xffff: none);
+// state is the mark (bits 0-1: 0 none, 1 dot, 2 blip), bit 2 dims it, bits 8-15 its fade.
+// draw.extra.x picks the pass: 0 the dots, 1 the blips over them.
 @vertex
 fn point_vs(@builtin(vertex_index) vi: u32, @location(0) pos: vec2<f32>, @location(1) color: vec4<f32>,
             @location(2) info: u32, @location(3) state: u32) -> PointOut {
@@ -314,26 +318,30 @@ fn point_vs(@builtin(vertex_index) vi: u32, @location(0) pos: vec2<f32>, @locati
     let layer = info & 255u;
     let tier = (info >> 8u) & 255u;
     let glyph = info >> 16u;
+    let mark = state & 3u;
+    let icon = mark == 2u;
     var c = frame.vp * vec4<f32>(pos, 0.0, 1.0);
-    if c.w < 0.5 || ((frame.layers >> layer) & 1u) == 0u || (state & 1u) == 1u {
+    if c.w < 0.5 || ((frame.layers >> layer) & 1u) == 0u || mark == 0u || icon != (draw.extra.x > 0.5) {
         out.position = offscreen();
         return out;
     }
-    // Tilted, the far side of the map is further away: detail follows each place's own zoom.
+    // Tilted, the far side of the map is further away: detail follows each place's own zoom,
+    // and places fade out toward the horizon (`places::HORIZON`).
     let zoom = frame.zoom - log2(max(c.w / frame.dist, 0.05));
     let early = tier <= 1u && ((frame.early >> layer) & 1u) == 1u;
     let minz = select(TIER_ZOOM[min(tier, 3u)], 0.0, early);
-    let fade = clamp((zoom - minz) / 0.7, 0.0, 1.0);
+    let fade = clamp((zoom - minz) / 0.7, 0.0, 1.0)
+        * smoothstep(frame.zoom - 2.2, frame.zoom - 1.2, zoom)
+        * f32((state >> 8u) & 255u) / 255.0;
     if fade <= 0.0 {
         out.position = offscreen();
         return out;
     }
-    let icon = (tier == 0u && zoom > ICON_ZOOM) || zoom > 15.6;
     var r: f32;
     if tier == 0u {
         r = select(mix_clamped(2.6, 4.4, (zoom - 9.5) / 2.5), mix_clamped(7.5, 12.5, (zoom - ICON_ZOOM) / 3.5), icon);
     } else {
-        r = select(mix_clamped(2.2, 5.0, (zoom - 12.6) / 3.0), mix_clamped(8.0, 11.0, (zoom - 15.6) / 2.5), icon);
+        r = select(mix_clamped(2.2, 3.6, (zoom - 12.6) / 3.0), mix_clamped(8.0, 11.0, (zoom - 15.6) / 2.5), icon);
     }
     let k = quad_corner(vi);
     let corner = vec2<f32>(select(1.0, -1.0, k % 2u == 0u), select(1.0, -1.0, k < 2u));
@@ -347,7 +355,7 @@ fn point_vs(@builtin(vertex_index) vi: u32, @location(0) pos: vec2<f32>, @locati
     out.color = srgb_to_linear(color.rgb);
     // Detail dots stay low-contrast: a density, not a field of marks.
     let quiet = select(1.0, 0.7, !icon && tier > 0u);
-    out.alpha = fade * quiet * select(1.0, 0.28, (state & 2u) == 2u) * frame.dim;
+    out.alpha = fade * quiet * select(1.0, 0.28, (state & 4u) == 4u) * frame.dim;
     out.icon = select(0.0, 1.0, icon);
     out.cell = vec4<f32>(0.0);
     let cols = u32(frame.glyphs.x);

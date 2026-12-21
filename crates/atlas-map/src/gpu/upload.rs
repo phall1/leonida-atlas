@@ -10,6 +10,7 @@ use crate::basemap::{Basemap, Buildings, LineClass, Mesh, Relief};
 use crate::camera::Camera;
 use crate::layout::{FrameLayout, Hit};
 use crate::model::MapModel;
+use crate::places::PlaceMark;
 use crate::scene::{MapLine, MapPoint};
 use crate::shore::{SIZE, ShoreField};
 
@@ -131,7 +132,8 @@ pub fn glyph_grid(n: usize) -> (u32, u32) {
 pub struct PointsGpu {
     /// `[x, y]` f32, sRGB colour bytes, `layer | priority << 8`; densest tier first.
     pub instances: rune_gpu::Buffer,
-    /// One `u32` per instance: bit 0 hidden, bit 1 dimmed (a result marks it).
+    /// One `u32` per instance: bits 0-1 the mark (0 none, 1 dot, 2 blip), bit 2 dimmed (a
+    /// result marks it), bits 8-15 how far the mark has faded in.
     pub state: rune_gpu::Buffer,
     pub count: u32,
     /// The instance slot of each scene point.
@@ -602,7 +604,7 @@ impl SceneGpu {
         }
     }
 
-    /// Writes this frame's place state (decluttered, dimmed by a result) and marks.
+    /// Writes this frame's place state (mark, fade, dimmed by a result) and marks.
     pub fn write_frame(
         &mut self,
         device: &rune_gpu::Device,
@@ -612,7 +614,7 @@ impl SceneGpu {
         layout: &FrameLayout,
         now: f64,
     ) {
-        self.write_state(queue, model, layout);
+        self.write_state(queue, model);
         let marks = self.marks_for(model, camera, layout, now);
         self.mark_count = marks.len() as u32;
         if marks.is_empty() {
@@ -633,20 +635,22 @@ impl SceneGpu {
         }
     }
 
-    fn write_state(&mut self, queue: &rune_gpu::Queue, model: &MapModel, layout: &FrameLayout) {
+    fn write_state(&mut self, queue: &rune_gpu::Queue, model: &MapModel) {
         let Some((_, gpu)) = self.points.as_mut() else {
             return;
         };
         let mut state = vec![0u32; gpu.state_cpu.len()];
-        for &i in &layout.hidden {
-            if let Some(&slot) = gpu.slot_of.get(i as usize) {
-                state[slot as usize] |= 1;
+        for (i, &slot) in gpu.slot_of.iter().enumerate() {
+            let (mark, alpha) = model.place_state(i);
+            let alpha = (alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
+            if mark != PlaceMark::None && alpha > 0 {
+                state[slot as usize] = mark as u32 | alpha << 8;
             }
         }
         let index = model.index();
         for m in model.scene.markers.iter() {
             if let Some(slot) = index.of_id(m.id).and_then(|i| gpu.slot_of.get(i)) {
-                state[*slot as usize] |= 2;
+                state[*slot as usize] |= 4;
             }
         }
         if state != gpu.state_cpu && !state.is_empty() {
@@ -669,13 +673,21 @@ impl SceneGpu {
         let mut out = Vec::new();
         let index = model.index();
         let point_at = |id: u32| index.of_id(id).map(|i| &scene.points[i]);
+        let radius = |id: u32, p: &MapPoint| {
+            let blip = index
+                .of_id(id)
+                .is_some_and(|i| layout.mark(i) == PlaceMark::Blip);
+            let pr = camera.projector();
+            let zoom = crate::places::place_zoom(camera, &pr, p.x, p.y);
+            crate::style::point_radius(p.priority, zoom, blip)
+        };
         if let Some(Hit::Point(id)) = model.hovered
             && Some(id) != scene.selected
             && let Some(p) = point_at(id)
         {
             out.push(MarkInstance {
                 pos: local([p.x, p.y]),
-                radius: crate::style::point_radius(p.priority, camera.zoom) as f32 + 4.0,
+                radius: radius(id, p) as f32 + 4.0,
                 kind: 1,
                 color: p.color.premultiplied(),
             });
@@ -720,7 +732,7 @@ impl SceneGpu {
         if let Some((id, p)) = selected
             && let Some((settle, pulse)) = self.motion.selection(Some(id), now)
         {
-            let base = crate::style::point_radius(p.priority, camera.zoom).max(6.0) + 5.0;
+            let base = radius(id, p).max(6.0) + 5.0;
             if let Some((grow, alpha)) = pulse {
                 let c = pal.signal;
                 out.push(MarkInstance {

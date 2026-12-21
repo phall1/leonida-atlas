@@ -19,7 +19,8 @@ use std::sync::Arc;
 use crate::basemap::Basemap;
 use crate::camera::{Bounds, Camera, FlyPath, MAX_ZOOM, MIN_ZOOM, Padding};
 use crate::labels::{self, Label, LabelFades};
-use crate::layout::{FrameLayout, Hit, declutter, markers, pick};
+use crate::layout::{FrameLayout, Hit, markers, pick};
+use crate::places::{self, PlaceFades};
 use crate::scene::{MapScene, PointIndex};
 
 /// Pan glide: the velocity keeps this fraction of itself every millisecond (UIScrollView's normal rate).
@@ -261,6 +262,8 @@ pub struct MapModel {
     index: RefCell<Option<Rc<PointIndex>>>,
     /// What labels showed last frame and how far each has faded.
     labels: RefCell<LabelFades>,
+    /// How each place drew last frame and how far its mark has faded.
+    places: RefCell<PlaceFades>,
 }
 
 impl Default for MapModel {
@@ -290,6 +293,7 @@ impl MapModel {
             placed: false,
             index: RefCell::new(None),
             labels: RefCell::default(),
+            places: RefCell::default(),
         }
     }
 
@@ -313,11 +317,24 @@ impl MapModel {
         }
     }
 
-    /// This view's results discs and decluttered highlights.
+    /// This view's results discs and each place's mark (blip, dot or none), placed keeping
+    /// last frame's blips where they still fit; the marks then fade toward it.
     pub fn layout(&self) -> FrameLayout {
         let markers = markers(&self.scene, &self.camera);
-        let hidden = declutter(&self.scene, &self.camera, &markers);
-        FrameLayout { markers, hidden }
+        let mut fades = self.places.borrow_mut();
+        let marks = places::place(
+            &self.scene,
+            &self.camera,
+            &markers,
+            fades.targets(&self.scene.points),
+        );
+        fades.update(&self.scene.points, marks.clone());
+        FrameLayout { markers, marks }
+    }
+
+    /// How place `i` draws now (its mark and how far it has faded in).
+    pub fn place_state(&self, i: usize) -> (places::PlaceMark, f32) {
+        self.places.borrow().state(i)
     }
 
     /// The labels to draw this frame: placed (keeping last frame's where they still fit) and
@@ -341,7 +358,7 @@ impl MapModel {
             &self.scene,
             &self.index(),
             &self.camera,
-            &layout.hidden,
+            &layout.marks,
             &layout.markers,
             [x, y],
             slack,
@@ -501,7 +518,7 @@ impl MapModel {
     /// Advances flights, glides and coasts to `now` (seconds, the clock `Tx::clock` and `poll`
     /// share); true while still moving. A `MoveEnd` follows the last of them.
     pub fn step(&mut self, now: f64) -> bool {
-        let fading = self.labels.get_mut().advance(now);
+        let fading = self.labels.get_mut().advance(now) | self.places.get_mut().advance(now);
         let was = self.flight.is_some() || self.glide.is_some() || self.coast.is_some();
         if !was {
             return fading;

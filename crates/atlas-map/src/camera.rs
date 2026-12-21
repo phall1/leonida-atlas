@@ -451,7 +451,8 @@ impl Projector {
         self.matrix.map(|v| v as f32)
     }
 
-    fn clip_w(&self, x: f64, y: f64) -> f64 {
+    /// The clip-space w of a ground point: its distance from the eye along the view (CSS px).
+    pub fn clip_w(&self, x: f64, y: f64) -> f64 {
         let m = &self.matrix;
         m[3] * (x - self.origin.0) + m[7] * (y - self.origin.1) + m[15]
     }

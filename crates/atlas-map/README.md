@@ -73,15 +73,21 @@ write:
   (`style.rs`): at the street view a road is about its real width. `style::road_strength`
   mutes a class toward the land where it would be noise (main roads below zoom 14, streets
   below 15.5), and the major-road glow fades out by the street's view;
-- buildings, from zoom 15 (`style::building_fade`): roofs and an outline seen from above, and
-  walls extruded to their recorded height as the map tilts (`style::building_rise`), shaded by
-  a light from the north-west;
 - bridges and overpasses, from zoom 12.8: a soft shadow cast to the south-east (none under
-  tracks), a casing, then the road again;
+  tracks), a casing, then the road again (on the ground plane, so under the buildings);
+- buildings, from zoom 15 (`style::building_fade`): roofs and an outline seen from above, and
+  walls extruded to their recorded height as the map tilts (`style::building_rise`), in the
+  roof's colour with a light side shading from the north-west;
 - each route's casing, then its fill (above the roads, below the places);
-- every place in one instanced draw: a dot at a region's view, and from zoom 13 a glyph blip
-  (a plate, a thin rim in the category's tone and the category's line glyph from an atlas built
-  from `MapScene::glyphs` with `rune::text::icon_coverage_scaled`);
+- the places, in two instanced draws (dots, then blips over them). `places.rs` decides each
+  place's mark on the CPU with screen-space collision, as the labels do: the selection and
+  results first, then by tier and the layer list's order, a blip that showed last frame ahead
+  of newcomers. A place that wins room is a glyph blip (a plate, a thin rim in the category's
+  tone and the category's line glyph from an atlas built from `MapScene::glyphs` with
+  `rune::text::icon_coverage_scaled`); one that loses it is a small dot where a dot fits, else
+  nothing. A grid on the ground caps the blips per 180 px square; tilted, each place is judged
+  at its own zoom and fades out toward the horizon (`places::HORIZON`). Marks fade in and out
+  over 180 ms (`PlaceFades`); a blip turning into a dot fades out, then in;
 - result, disc and ring marks. `gpu/motion.rs` animates them: a cluster disc splitting flies
   its places out from it, places gathering fly into the new disc, a vanished disc shrinks away,
   and the selection settles in and pulses in the signal colour for a few seconds.
@@ -99,8 +105,9 @@ Greedy placement in priority order, with memory:
 
 1. Result labels; only the top result may overlap.
 2. Area names, cities first, then by importance.
-3. Place names: highlight tiers first, then the nearest to the centre, at most 60, and none
-   when more than 1500 candidates are in view.
+3. Place names, only for places drawn as blips (tilted, only the nearer ones): highlight tiers
+   first, then the nearest to the centre, at most 60, and none when more than 1500 candidates
+   are in view.
 
 Every box is measured by Rune (`rune::text::measure`) in the face, size, weight and tracking it
 is drawn in, plus its halo. Faces come from `MapScene::fonts` (`MapFonts`; the app fills it
@@ -128,9 +135,15 @@ From the 3D world's tiles (`--world`, `atlas-world`'s format) it adds only what 
 
 - every building footprint with its height (deduplicated across levels; roofs are cut with
   earcut when the file loads, not stored);
-- bridges and overpasses: stretches of the level-2 roads that stand more than 3.5 m above the
-  highest ground within 14 m, at least 24 m long, by class;
-- a hillshade of the terrain at 24 m, lit from the north-west, one byte a cell.
+- bridges and overpasses (`build::lifted_runs`): stretches of the level-2 roads that rise more
+  than 4 m above the highest ground within 12 m and stay above 1.5 m (hysteresis; stretches
+  under 24 m apart join), kept only when over water or over another road and at least 30 m
+  long, or as a viaduct at least 160 m long and 12 m high, so pits in the fitted terrain never
+  paint a bridge. Each takes the basemap class of the road it carries;
+- a hillshade of the terrain at 24 m: a Gaussian-blurred DEM, Sobel normals and a
+  multidirectional light (north-west strongest), gentle slopes drawn flat, one byte a cell.
+  The map shows it at 55% over the island and in full from a district's view
+  (`style::relief_strength`); landcover textures come in from zoom 12.
 
 Points are stored as steps from the point before, which compress about a fifth smaller.
 
