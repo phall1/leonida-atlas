@@ -12,7 +12,7 @@ use atlas_core::queries::route::{Route as Drive, RouteParams};
 use atlas_core::queries::search::{SearchParams, SearchResult};
 use atlas_core::queries::suggest::{SuggestParams, SuggestResult};
 use atlas_core::queries::PlaceHit;
-use atlas_map::{Bounds, Camera, Hit, MapEvent, MapModel, Marker, Padding};
+use atlas_map::{Bounds, Camera, Hit, MapEvent, MapLine, MapModel, Marker, Padding};
 use atlas_theme::Theme;
 use atlas_world::handoff::{self, MapCamera2D};
 use atlas_world::{DOWNTOWN, WorldControls};
@@ -610,13 +610,18 @@ impl State {
         };
         match atlas.route(&RouteParams { from: me, to }) {
             Ok(r) => {
+                let ends = [me, to].into_iter();
+                let b = bounds_of(ends.chain(r.path.iter().map(|v| Point { x: v.0, y: v.1 })));
                 self.route = Some(r);
-                let b = bounds_of([me, to].into_iter());
-                self.map.fit(&b, 300.0, 16.0, 1.0);
+                self.sync_map();
+                self.map.padding = self.padding();
+                self.map.fit(&b, 200.0, 16.5, 1.0);
             }
-            Err(e) => self.toast(e.to_string()),
+            Err(e) => {
+                self.toast(e.to_string());
+                self.sync_map();
+            }
         }
-        self.sync_map();
     }
 
     pub fn end_route(&mut self) {
@@ -749,6 +754,17 @@ impl State {
             _ => None,
         };
         self.map.scene.markers = markers.into();
+        let routes = self.route_lines();
+        if *self.map.scene.routes != *routes {
+            self.map.scene.routes = routes.into();
+        }
+    }
+
+    /// The planned route's path as the map's line (the hunt's route to the nearest is the same
+    /// route); none when nothing is routed.
+    fn route_lines(&self) -> Vec<MapLine> {
+        let Some(route) = self.route.as_ref().filter(|r| r.path.len() > 1) else { return Vec::new() };
+        vec![MapLine::route(route.path.iter().map(|v| [v.0, v.1]).collect::<Vec<_>>())]
     }
 
     fn index_of(&self, id: &str) -> Option<u32> {
@@ -1013,10 +1029,38 @@ mod tests {
         let Panel::Plan(p) = &s.panel else { panic!("no plan") };
         assert!(!p.sections.is_empty());
         assert_eq!(s.chapter, 2);
+        s.map.resize(1280.0, 800.0);
         s.place_me(Point { x: -1200.0, y: 1500.0 });
         s.route_to(Point { x: -2500.0, y: -400.0 });
         let route = s.route.as_ref().expect("a route");
         assert!(route.distance > 0);
+        let path: Vec<[f64; 2]> = route.path.iter().map(|v| [v.0, v.1]).collect();
+        assert_eq!(s.map.scene.routes.len(), 1, "the route draws on the map");
+        assert_eq!(&*s.map.scene.routes[0].points, &path[..]);
+        s.map.step(0.0);
+        s.map.step(100.0);
+        let to = s.map.camera;
+        let framed = s.map.scene.route_bounds().expect("bounds");
+        let view = to.footprint(0.0);
+        assert!(view.contains(framed.min_x, framed.min_y) && view.contains(framed.max_x, framed.max_y), "the camera frames the route: {view:?} {framed:?}");
+        assert!(to.zoom > 12.0, "and comes close to it: {}", to.zoom);
+        let held = Arc::clone(&s.map.scene.routes);
+        s.sync_map();
+        assert!(Arc::ptr_eq(&held, &s.map.scene.routes), "an unchanged route isn't uploaded again");
+        s.end_route();
+        assert!(s.map.scene.routes.is_empty());
+    }
+
+    #[test]
+    fn the_hunts_route_to_the_nearest_draws() {
+        let Some(mut s) = state(Route::parse("/?intent=flamingos")) else { return };
+        s.place_me(Point { x: -1200.0, y: 1500.0 });
+        s.hunt_nearest();
+        assert!(s.hunt_target.is_some());
+        assert_eq!(s.map.scene.routes.len(), 1);
+        let target = s.hunt_target.clone().unwrap();
+        s.toggle_found(&target, FLAMINGOS);
+        assert!(s.map.scene.routes.is_empty(), "finding the target ends its route");
     }
 
     #[test]
