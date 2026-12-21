@@ -41,6 +41,9 @@ pub struct WorldConfig {
     pub budget_ms: f64,
     /// Tiles kept before the least recently drawn go.
     pub max_tiles: usize,
+    /// Time each pass on the GPU (native, devices with `TIMESTAMP_QUERY`): see
+    /// [`WorldRenderer::pass_times`].
+    pub profile: bool,
 }
 
 impl Default for WorldConfig {
@@ -53,6 +56,7 @@ impl Default for WorldConfig {
             detail: 1.7,
             budget_ms: 5.0,
             max_tiles: 320,
+            profile: false,
         }
     }
 }
@@ -354,7 +358,13 @@ impl WorldRenderer {
     ) {
         if self.gpu.as_ref().is_none_or(|gpu| gpu.key != key) {
             self.release_gpu();
-            self.gpu = Some(Gpu::new(device, queue, key, self.config.samples));
+            self.gpu = Some(Gpu::new(
+                device,
+                queue,
+                key,
+                self.config.samples,
+                self.config.profile,
+            ));
         }
         self.build_meshes(device, queue);
         let aspect = f64::from(size[0].max(1)) / f64::from(size[1].max(1));
@@ -368,6 +378,7 @@ impl WorldRenderer {
         queue.write_buffer(&gpu.globals, 0, bytemuck::bytes_of(&globals));
         gpu.write_cascades(queue, &cascades.matrices);
         gpu.target(device, size);
+        gpu.begin_profile();
         gpu.record_luts(encoder, sky.hours, sky.aerosol);
         let gpu = self.gpu.as_ref().expect("made above");
         // Full trees on the finest tiles near the eye, crowns only beyond.
@@ -417,6 +428,7 @@ impl WorldRenderer {
             .collect();
         let (drawn, triangles) = record(gpu, encoder, &self.tiles, &self.selection, &forest);
         gpu.record_post(encoder);
+        gpu.end_profile(encoder);
         self.stats.drawn = drawn;
         self.stats.triangles = triangles;
         self.stats.resident = self.tiles.values().filter(|r| r.buffers.is_some()).count();
@@ -555,6 +567,15 @@ impl WorldRenderer {
         pass.draw(0..4, 0..1);
     }
 
+    /// GPU milliseconds per pass of the last submitted frame, when [`WorldConfig::profile`] is on
+    /// (blocks until the GPU is done; native only).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn pass_times(&self, device: &g::Device) -> Vec<(&'static str, f64)> {
+        self.gpu
+            .as_ref()
+            .map_or_else(Vec::new, |gpu| gpu.read_profile(device))
+    }
+
     /// The nearest recorded building along the pointer ray at `(nx, ny)` (−1 … 1, y up).
     pub fn pick(&self, view: &MapView, aspect: f64, nx: f64, ny: f64) -> Option<BuildingPick> {
         let (from, dir) = camera::screen_ray(view, aspect, nx, ny);
@@ -641,6 +662,7 @@ fn record(
             }),
             stencil_ops: None,
         }),
+        timestamp_writes: gpu.span("world"),
         ..Default::default()
     });
     pass.set_bind_group(0, &gpu.globals_group, &[]);

@@ -70,6 +70,62 @@ pub struct Place {
 pub const PLACE_STRIDE: u64 = 256;
 pub const PLACES: u64 = 8;
 
+/// Passes a frame may time.
+const SPANS: u32 = 32;
+
+/// GPU timestamps round each pass of a frame (native profiling; off unless asked for and the
+/// device has `TIMESTAMP_QUERY`).
+pub struct Profiler {
+    set: g::QuerySet,
+    resolve: g::Buffer,
+    read: g::Buffer,
+    labels: std::cell::RefCell<Vec<&'static str>>,
+    period: f32,
+}
+
+impl Profiler {
+    fn new(device: &g::Device, queue: &g::Queue) -> Option<Profiler> {
+        if !device.features().contains(g::Features::TIMESTAMP_QUERY) {
+            return None;
+        }
+        let bytes = u64::from(SPANS) * 16;
+        let make = |usage| {
+            device.create_buffer(&g::BufferDescriptor {
+                label: Some("world profile"),
+                size: bytes,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
+        Some(Profiler {
+            set: device.create_query_set(&g::QuerySetDescriptor {
+                label: Some("world profile"),
+                ty: g::QueryType::Timestamp,
+                count: SPANS * 2,
+            }),
+            resolve: make(g::BufferUsages::QUERY_RESOLVE | g::BufferUsages::COPY_SRC),
+            read: make(g::BufferUsages::MAP_READ | g::BufferUsages::COPY_DST),
+            labels: Default::default(),
+            period: queue.get_timestamp_period(),
+        })
+    }
+
+    /// Timestamps for the next pass, named `label`.
+    fn span(&self, label: &'static str) -> Option<g::RenderPassTimestampWrites<'_>> {
+        let mut labels = self.labels.borrow_mut();
+        let i = labels.len() as u32;
+        if i >= SPANS {
+            return None;
+        }
+        labels.push(label);
+        Some(g::RenderPassTimestampWrites {
+            query_set: &self.set,
+            beginning_of_pass_write_index: Some(i * 2),
+            end_of_pass_write_index: Some(i * 2 + 1),
+        })
+    }
+}
+
 /// One tile's buffers.
 pub struct TileBuffers {
     pub terrain: g::Buffer,
@@ -157,6 +213,7 @@ pub struct Gpu {
     sampler: g::Sampler,
     paint: HashMap<g::TextureFormat, g::RenderPipeline>,
     pub target: Option<Target>,
+    profiler: Option<Profiler>,
 }
 
 fn buffer(device: &g::Device, queue: &g::Queue, usage: g::BufferUsages, data: &[u8]) -> g::Buffer {
@@ -417,7 +474,13 @@ fn sampler(device: &g::Device, compare: Option<g::CompareFunction>) -> g::Sample
 }
 
 impl Gpu {
-    pub fn new(device: &g::Device, queue: &g::Queue, key: DeviceKey, samples: u32) -> Gpu {
+    pub fn new(
+        device: &g::Device,
+        queue: &g::Queue,
+        key: DeviceKey,
+        samples: u32,
+        profile: bool,
+    ) -> Gpu {
         rune::gpu::register_wgsl_compiler();
         use g::TextureUsages as U;
         let globals = buffer(
@@ -861,7 +924,71 @@ impl Gpu {
             sampler: linear,
             paint: HashMap::new(),
             target: None,
+            profiler: if profile {
+                Profiler::new(device, queue)
+            } else {
+                None
+            },
         }
+    }
+
+    /// Starts a frame's timestamps.
+    pub fn begin_profile(&self) {
+        if let Some(p) = &self.profiler {
+            p.labels.borrow_mut().clear();
+        }
+    }
+
+    /// Timestamps for the next pass, when profiling.
+    pub fn span(&self, label: &'static str) -> Option<g::RenderPassTimestampWrites<'_>> {
+        self.profiler.as_ref()?.span(label)
+    }
+
+    /// Resolves the frame's timestamps for [`Self::read_profile`].
+    pub fn end_profile(&self, encoder: &mut g::CommandEncoder) {
+        let Some(p) = &self.profiler else { return };
+        let n = p.labels.borrow().len() as u32;
+        if n == 0 {
+            return;
+        }
+        encoder.resolve_query_set(&p.set, 0..n * 2, &p.resolve, 0);
+        encoder.copy_buffer_to_buffer(&p.resolve, 0, &p.read, 0, u64::from(n) * 16);
+    }
+
+    /// Milliseconds per pass label of the last submitted frame (blocks; native only).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn read_profile(&self, device: &g::Device) -> Vec<(&'static str, f64)> {
+        let Some(p) = &self.profiler else {
+            return Vec::new();
+        };
+        p.read.slice(..).map_async(g::MapMode::Read, |_| {});
+        if g::health::poll(device, g::PollType::wait_indefinitely()).is_err() {
+            return Vec::new();
+        }
+        let mut out: Vec<(&'static str, f64)> = Vec::new();
+        {
+            let Ok(data) = p.read.slice(..).get_mapped_range() else {
+                return out;
+            };
+            let stamps: &[u64] = bytemuck::cast_slice(&data[..]);
+            // Tile-based GPUs overlap a pass's vertex work with the previous pass's fragments,
+            // so a pass costs the time from the previous pass's end to its own.
+            for (i, label) in p.labels.borrow().iter().enumerate() {
+                let from = if i == 0 { stamps[0] } else { stamps[i * 2 - 1] };
+                let ns = stamps[i * 2 + 1].saturating_sub(from) as f64 * f64::from(p.period);
+                match out.iter_mut().find(|(l, _)| l == label) {
+                    Some(e) => e.1 += ns / 1e6,
+                    None => out.push((label, ns / 1e6)),
+                }
+            }
+            let n = p.labels.borrow().len();
+            if n > 0 {
+                let ns = stamps[n * 2 - 1].saturating_sub(stamps[0]) as f64 * f64::from(p.period);
+                out.push(("total", ns / 1e6));
+            }
+        }
+        p.read.unmap();
+        out
     }
 
     /// The offscreen target at `size` pixels, made again when the size changes.
@@ -1015,6 +1142,7 @@ impl Gpu {
                         store: g::StoreOp::Store,
                     },
                 })],
+                timestamp_writes: self.span("luts"),
                 ..Default::default()
             });
             pass.set_pipeline(&self.luts.pipelines[i]);
@@ -1050,6 +1178,7 @@ impl Gpu {
                     }),
                     stencil_ops: None,
                 }),
+                timestamp_writes: self.span(["shadow 0", "shadow 1", "shadow 2"][c]),
                 ..Default::default()
             });
             pass.set_bind_group(0, &self.shadows.groups[c], &[]);
@@ -1107,7 +1236,8 @@ impl Gpu {
                     view: &g::TextureView,
                     load: bool,
                     pipeline: &g::RenderPipeline,
-                    group: &g::BindGroup| {
+                    group: &g::BindGroup,
+                    label: &'static str| {
             let mut pass = encoder.begin_render_pass(&g::RenderPassDescriptor {
                 label: Some("world post"),
                 color_attachments: &[Some(g::RenderPassColorAttachment {
@@ -1123,6 +1253,7 @@ impl Gpu {
                         store: g::StoreOp::Store,
                     },
                 })],
+                timestamp_writes: self.span(label),
                 ..Default::default()
             });
             pass.set_pipeline(pipeline);
@@ -1135,6 +1266,7 @@ impl Gpu {
             false,
             &self.ao,
             &target.ao_groups[0],
+            "ao",
         );
         full(
             encoder,
@@ -1142,6 +1274,7 @@ impl Gpu {
             false,
             &self.ao_blur,
             &target.ao_groups[1],
+            "ao blur",
         );
         full(
             encoder,
@@ -1149,6 +1282,7 @@ impl Gpu {
             false,
             &self.bloom_down_first,
             &target.frame_read,
+            "bloom",
         );
         for k in 1..BLOOM_LEVELS {
             full(
@@ -1157,6 +1291,7 @@ impl Gpu {
                 false,
                 &self.bloom_down,
                 &target.bloom_read[k - 1],
+                "bloom",
             );
         }
         for k in (0..BLOOM_LEVELS - 1).rev() {
@@ -1166,6 +1301,7 @@ impl Gpu {
                 true,
                 &self.bloom_up,
                 &target.bloom_read[k + 1],
+                "bloom",
             );
         }
     }

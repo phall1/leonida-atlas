@@ -79,11 +79,13 @@ fn main() {
         .filter_map(parse)
         .collect();
     let base = std::env::var("ATLAS_WORLD").unwrap_or_else(|_| "data/world/3d".into());
-    let gpu =
-        Gpu::try_with_features(Gpu::instance(), None, rune_gpu::Features::empty()).expect("a GPU");
+    let gpu = Gpu::try_with_features(Gpu::instance(), None, rune_gpu::Features::TIMESTAMP_QUERY)
+        .or_else(|_| Gpu::try_with_features(Gpu::instance(), None, rune_gpu::Features::empty()))
+        .expect("a GPU");
     let config = WorldConfig {
         base,
         mark: MARK,
+        profile: true,
         ..WorldConfig::default()
     };
     let mut world = WorldCompositor::new(config, Default::default());
@@ -157,20 +159,48 @@ fn main() {
             }
         }
         let mut times = Vec::new();
-        for _ in 0..30 {
+        let mut passes: Vec<(&'static str, Vec<f64>)> = Vec::new();
+        // Warm the GPU's clocks up first.
+        for _ in 0..20 {
+            frame(&mut world, &mut rt, false);
+        }
+        for _ in 0..40 {
             let (_, cpu, gpu_ms) = frame(&mut world, &mut rt, false);
             times.push((cpu, gpu_ms));
+            for (label, ms) in world.renderer.pass_times(&gpu.device) {
+                match passes.iter_mut().find(|(l, _)| *l == label) {
+                    Some(e) => e.1.push(ms),
+                    None => passes.push((label, vec![ms])),
+                }
+            }
         }
         times.sort_by(|a, b| a.1.total_cmp(&b.1));
-        let (cpu, gpu_ms) = times[times.len() / 2];
+        let (cpu, gpu_ms) = times[times.len() / 4];
+        // The fastest quarter's mean: what the passes cost when nothing else holds the GPU.
+        let median = |v: &mut Vec<f64>| {
+            v.sort_by(f64::total_cmp);
+            let k = v.len().div_ceil(4);
+            v[..k].iter().sum::<f64>() / k as f64
+        };
+        let breakdown: Vec<String> = passes
+            .iter_mut()
+            .map(|(l, v)| format!("{l} {:.2}", median(v)))
+            .collect();
         let (px, _, _) = frame(&mut world, &mut rt, true);
         if let Some(e) = world.renderer.error() {
             eprintln!("{}: error {e}", shot.name);
         }
         let s = world.renderer.stats();
         println!(
-            "{:<14} {}x{}  gpu {:6.2} ms  cpu {:5.2} ms  tiles {:3}  tris {:8}",
-            shot.name, width, height, gpu_ms, cpu, s.drawn, s.triangles
+            "{:<14} {}x{}  gpu {:6.2} ms  cpu {:5.2} ms  tiles {:3}  tris {:8}  [{}]",
+            shot.name,
+            width,
+            height,
+            gpu_ms,
+            cpu,
+            s.drawn,
+            s.triangles,
+            breakdown.join(", ")
         );
         write_png(&out.join(format!("{}.png", shot.name)), width, height, &px);
     }
