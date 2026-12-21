@@ -307,6 +307,98 @@ impl Camera {
     }
 }
 
+/// The smooth, efficient path between two views (van Wijk and Nuij, "Smooth and efficient
+/// zooming and panning", 2003; MapLibre's `flyTo`): over a long distance it backs out, crosses
+/// high, and comes back in, so the eye never loses its place. `RHO` trades zooming for panning.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FlyPath {
+    from: Camera,
+    to: Camera,
+    /// The view's width in metres at the start, the distance to travel (metres), the path's
+    /// start parameter and its length (in `RHO`-scaled screenfuls).
+    w0: f64,
+    u1: f64,
+    r0: f64,
+    length: f64,
+    /// No real travel: the zoom changes at a steady rate, +1 out, -1 in, 0 not at all.
+    zoom_only: Option<f64>,
+}
+
+impl FlyPath {
+    /// MapLibre's default `curve`: the "optimal" ratio of zooming to panning.
+    pub const RHO: f64 = 1.42;
+
+    pub fn new(from: Camera, to: Camera) -> FlyPath {
+        let rho = FlyPath::RHO;
+        let px = from.width.max(from.height);
+        let (w0, w1) = (px / from.scale(), px / scale_at(to.zoom));
+        let u1 = (to.x - from.x).hypot(to.y - from.y);
+        let mut path = FlyPath {
+            from,
+            to,
+            w0,
+            u1,
+            r0: 0.0,
+            length: 0.0,
+            zoom_only: None,
+        };
+        if u1 < w0.min(w1) * 1e-6 {
+            path.length = (w1 / w0).ln().abs() / rho;
+            path.zoom_only = Some(if path.length > 1e-9 {
+                (w1 - w0).signum()
+            } else {
+                0.0
+            });
+            return path;
+        }
+        let (rho2, rho4) = (rho * rho, rho.powi(4));
+        let b =
+            |w: f64, sign: f64| (w1 * w1 - w0 * w0 + sign * rho4 * u1 * u1) / (2.0 * w * rho2 * u1);
+        // r(b) = ln(sqrt(b² + 1) - b) = -asinh(b), which stays exact for large b.
+        let (r0, r1) = (-b(w0, 1.0).asinh(), -b(w1, -1.0).asinh());
+        path.r0 = r0;
+        path.length = (r1 - r0) / rho;
+        path
+    }
+
+    /// The path's length S: screenfuls travelled, zooming counted in. A flight lasts S / speed.
+    pub fn length(&self) -> f64 {
+        self.length
+    }
+
+    /// The view at fraction `t` (0 to 1) of the path's length. Bearing and pitch turn in step.
+    pub fn at(&self, t: f64) -> Camera {
+        if t >= 1.0 {
+            return self.to;
+        }
+        let t = t.max(0.0);
+        let (a, b) = (self.from, self.to);
+        let rho = FlyPath::RHO;
+        let s = t * self.length;
+        let (travelled, width) = if let Some(sign) = self.zoom_only {
+            (t * self.u1, self.w0 * (sign * rho * s).exp())
+        } else {
+            let (c0, s0) = (self.r0.cosh(), self.r0.sinh());
+            let u = self.w0 / (rho * rho) * (c0 * (rho * s + self.r0).tanh() - s0);
+            (u, self.w0 * c0 / (rho * s + self.r0).cosh())
+        };
+        let k = if self.u1 > 0.0 {
+            travelled / self.u1
+        } else {
+            0.0
+        };
+        let px = a.width.max(a.height);
+        Camera {
+            x: a.x + (b.x - a.x) * k,
+            y: a.y + (b.y - a.y) * k,
+            pitch: a.pitch + (b.pitch - a.pitch) * t,
+            ..a
+        }
+        .with_zoom(zoom_for(px / width))
+        .with_bearing(a.bearing + angle_delta(a.bearing, b.bearing) * t)
+    }
+}
+
 /// A camera's clip-from-world matrix and its inverse, for many projections in a row. Positions
 /// are game metres minus `origin` (the GPU keeps them small so `f32` stays exact).
 #[derive(Clone, Copy, Debug)]
@@ -636,5 +728,34 @@ mod tests {
         );
         let (ua, ub) = (a.unproject(10.0, 20.0), b.unproject(10.0, 20.0));
         assert!(close(ua[0], ub[0], 1e-6) && close(ua[1], ub[1], 1e-6));
+    }
+
+    #[test]
+    fn the_fly_path_backs_out_over_a_long_way_and_lands_on_both_ends() {
+        let a = Camera::new(0.0, 0.0, 16.0, 1280.0, 800.0);
+        let b = Camera::new(12_000.0, -5_000.0, 15.0, 1280.0, 800.0).with_bearing(1.0);
+        let path = FlyPath::new(a, b);
+        assert!(path.length() > 3.0, "{}", path.length());
+        assert_eq!(path.at(0.0).zoom, a.zoom);
+        assert!(close(path.at(0.0).x, 0.0, 1e-6));
+        assert_eq!(path.at(1.0), b);
+        let mid = path.at(0.5);
+        assert!(mid.zoom < 13.0, "high over the middle: {}", mid.zoom);
+        assert!(close(mid.bearing, 0.5, 1e-9));
+        // Travel only ever goes forward.
+        let along: Vec<f64> = (0..=20).map(|i| path.at(f64::from(i) / 20.0).x).collect();
+        assert!(along.windows(2).all(|w| w[1] >= w[0] - 1e-9));
+    }
+
+    #[test]
+    fn a_fly_path_that_only_zooms_changes_zoom_at_a_steady_rate() {
+        let a = Camera::new(100.0, 100.0, 12.0, 400.0, 300.0);
+        let path = FlyPath::new(a, a.with_zoom(16.0));
+        assert!(close(path.length(), 4.0 * 2f64.ln() / FlyPath::RHO, 1e-9));
+        assert!(close(path.at(0.25).zoom, 13.0, 1e-9));
+        assert!(close(path.at(0.5).x, 100.0, 1e-9));
+        let still = FlyPath::new(a, a.with_bearing(0.4));
+        assert_eq!(still.length(), 0.0);
+        assert!(close(still.at(0.5).bearing, 0.2, 1e-12) && still.at(0.5).zoom == 12.0);
     }
 }

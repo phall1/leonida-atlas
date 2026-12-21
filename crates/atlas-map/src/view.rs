@@ -2,12 +2,12 @@
 //! text, and the gesture handlers that drive the [`MapModel`].
 
 use rune::{
-    Drag, El, MagnifyEvent, Phase, PointerButton, PointerEvent, RotateEvent, TextStyle, Tx,
-    WheelEvent, el, text,
+    Drag, El, GesturePhase, MagnifyEvent, Phase, PointerButton, PointerEvent, RotateEvent,
+    TextStyle, Tx, WheelEvent, el, text,
 };
 
 use crate::labels::{self, Label};
-use crate::model::MapModel;
+use crate::model::{self, MapModel, Scroll};
 use crate::palette::MapPalette;
 
 /// The effect slot's key; the compositor finds the slot by its mark.
@@ -37,22 +37,36 @@ fn handlers<S: 'static>(root: El, lens: fn(&mut S) -> &mut MapModel) -> El {
         .on_layout(move |s: &mut S, r: [f32; 4]| lens(s).resize(f64::from(r[2]), f64::from(r[3])))
         .pointer_buttons([PointerButton::Secondary])
         .on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| drag(lens(s), d, tx))
-        .on_wheel(move |s: &mut S, ev: WheelEvent, _: &mut Tx| {
-            lens(s).wheel(
-                f64::from(ev.dx),
-                f64::from(ev.dy),
-                f64::from(ev.x),
-                f64::from(ev.y),
-                ev.touch,
-            );
+        .on_wheel(move |s: &mut S, ev: WheelEvent, tx: &mut Tx| {
+            let scroll = Scroll {
+                touch: ev.touch,
+                precise: ev.precise,
+                phase: phase(ev.phase, ev.cancelled),
+                t: ev.time.unwrap_or_else(|| tx.clock()),
+            };
+            let (dx, dy) = (f64::from(ev.dx), f64::from(ev.dy));
+            lens(s).scroll(dx, dy, f64::from(ev.x), f64::from(ev.y), scroll);
             true
         })
-        .on_magnify(move |s: &mut S, ev: MagnifyEvent, _: &mut Tx| {
-            lens(s).magnify(f64::from(ev.delta), f64::from(ev.x), f64::from(ev.y));
+        .on_magnify(move |s: &mut S, ev: MagnifyEvent, tx: &mut Tx| {
+            let (delta, x, y) = (f64::from(ev.delta), f64::from(ev.x), f64::from(ev.y));
+            if ev.wheel {
+                // Ctrl + wheel: a notch glides like the wheel; a trackpad's steps follow at once.
+                if ev.ticks.is_some() {
+                    lens(s).magnify_glide(delta, x, y);
+                } else {
+                    lens(s).magnify(delta, x, y);
+                }
+            } else {
+                let p = phase(ev.phase, ev.cancelled);
+                lens(s).pinch(delta, x, y, tx.clock(), p);
+            }
             true
         })
-        .on_rotate(move |s: &mut S, ev: RotateEvent, _: &mut Tx| {
-            lens(s).rotate(f64::from(ev.degrees), f64::from(ev.x), f64::from(ev.y));
+        .on_rotate(move |s: &mut S, ev: RotateEvent, tx: &mut Tx| {
+            let p = phase(ev.phase, ev.cancelled);
+            let (x, y) = (f64::from(ev.x), f64::from(ev.y));
+            lens(s).twist(f64::from(ev.degrees), x, y, tx.clock(), p);
             true
         })
         .on_pointer_move_local(move |s: &mut S, ev: PointerEvent, _: &mut Tx| {
@@ -73,9 +87,26 @@ fn drag(m: &mut MapModel, d: &Drag, tx: &Tx) {
                 tx.button() == PointerButton::Secondary || mods.ctrl || mods.shift,
             );
         }
-        Phase::Move => m.drag_to(x, y),
-        Phase::Up if d.cancelled() => m.release(x, y, [0.0; 2], 0, d.touch()),
-        Phase::Up => m.release(x, y, d.velocity.map(f64::from), d.clicks, d.touch()),
+        Phase::Move => m.drag_to_at(x, y, d.time()),
+        Phase::Up if d.cancelled() => m.cancel_drag(),
+        Phase::Up => m.release_at(
+            x,
+            y,
+            d.velocity.map(f64::from),
+            d.clicks,
+            d.touch(),
+            d.time(),
+        ),
+    }
+}
+
+/// A Rune gesture phase as the model's.
+fn phase(p: GesturePhase, cancelled: bool) -> model::GesturePhase {
+    match p {
+        GesturePhase::Began => model::GesturePhase::Began,
+        GesturePhase::Moved => model::GesturePhase::Moved,
+        GesturePhase::Ended if cancelled => model::GesturePhase::Cancelled,
+        GesturePhase::Ended => model::GesturePhase::Ended,
     }
 }
 
