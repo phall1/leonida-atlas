@@ -1,0 +1,11 @@
+# Toolchains for Leonida Atlas. rust-toolchain.toml stays rustup's authoritative input;
+# the rust entry here mirrors it. `just` lists the developer commands.
+[tools]
+rust = { version = "1.100.1", targets = "wasm32-unknown-unknown" }
+bun = "1.4.5"
+node = "24"
+just = "1.59.0"
+# Must equal the wasm-bindgen version in Cargo.lock (Rune's web-build.sh refuses a mismatch).
+"cargo:wasm-bindgen-cli" = "0.2.130"
+# Optional: `just web --opt` runs wasm-opt -Oz.
+binaryen = "latest"
