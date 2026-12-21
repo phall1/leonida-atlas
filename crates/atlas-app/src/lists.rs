@@ -740,6 +740,22 @@ mod hot_paths {
         }
     }
 
+    /// Each piece of the work done ahead after landing is a task of its own on the web, so the
+    /// slowest piece is the longest task it can make.
+    #[test]
+    fn work_done_ahead_comes_in_small_pieces() {
+        let Some(mut s) = state() else { return };
+        let mut slowest = 0.0f64;
+        loop {
+            let t = Instant::now();
+            if !s.warm_step() {
+                break;
+            }
+            slowest = slowest.max(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        budget("work done ahead (slowest piece)", slowest, 8.0);
+    }
+
     #[test]
     fn hot_paths_answer_within_a_frame() {
         let Some(mut s) = state() else { return };
@@ -754,6 +770,28 @@ mod hot_paths {
             }));
         }
         budget("search keystroke (slowest key)", keys, 6.0);
+        // One letter matches the most: the worst keystroke there is. The app works these out
+        // at idle after landing (`State::warm_step`), so typing one reuses the answer; this
+        // holds the cold answer to a frame's budget all the same.
+        let mut letter = (0.0f64, ' ');
+        for c in ('a'..='z').chain('0'..='9') {
+            let ms = median(|| {
+                std::hint::black_box(crate::model::live(
+                    &atlas,
+                    Some(&names),
+                    &c.to_string(),
+                    None,
+                ));
+            });
+            if ms > letter.0 {
+                letter = (ms, c);
+            }
+        }
+        budget(
+            &format!("search, one letter (slowest: {})", letter.1),
+            letter.0,
+            8.0,
+        );
         for kind in ["robbery", "vehicle", "weapon"] {
             let records = s.records_for(kind).expect("records");
             let mut q = ListQuery::new(kind);

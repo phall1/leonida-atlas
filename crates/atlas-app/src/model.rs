@@ -50,6 +50,27 @@ const CENTRE: Point = Point {
     y: 768.0,
 };
 
+/// A piece of the work done ahead (`State::warm_step`).
+enum Warm {
+    /// Every name folded for matching (`State::entity_names`).
+    Names,
+    Letter(char),
+    Records(&'static str),
+}
+
+impl Warm {
+    /// The `i`th piece: the names, every list, then each letter and digit.
+    fn nth(i: usize) -> Option<Warm> {
+        const LETTERS: &str = "abcdefghijklmnopqrstuvwxyz0123456789";
+        let lists = crate::browse::LISTS;
+        match i.checked_sub(1) {
+            None => Some(Warm::Names),
+            Some(l) if l < lists.len() => Some(Warm::Records(lists[l].kind)),
+            Some(l) => LETTERS.chars().nth(l - lists.len()).map(Warm::Letter),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mode {
     Map,
@@ -109,7 +130,6 @@ pub struct Live {
     pub intent: Option<Intent>,
     pub search: SearchResult,
     pub suggest: SuggestResult,
-    pub things: EntityPage,
     /// "… near me": sorted by distance from the player.
     pub near_me: bool,
     /// The lines the sidebar shows, ranked (`command::live_items`), and the focused row.
@@ -129,6 +149,11 @@ pub struct State {
     pub mode: Mode,
     pub search: TextEdit,
     pub live: Option<Live>,
+    /// The answers to the last few queries, newest last, with where the player was: typing back
+    /// over a query, or a letter typed again, answers without searching again.
+    pub answered: Vec<(Option<Point>, Live)>,
+    /// How far the work done ahead has got (`warm_step`).
+    pub warmed: usize,
     pub panel: Panel,
     pub back: Vec<Panel>,
     pub sheet: Snap,
@@ -201,6 +226,8 @@ impl State {
             mode: Mode::Map,
             search: TextEdit::new(""),
             live: None,
+            answered: Vec::new(),
+            warmed: 0,
             panel: Panel::Home,
             back: Vec::new(),
             sheet: Snap::Peek,
@@ -285,11 +312,54 @@ impl State {
         self.map_data = Some(Arc::new(data));
         self.atlas = Some(Arc::new(atlas));
         self.entity_names = std::cell::OnceCell::new();
+        self.answered.clear();
         self.load = Load::Ready;
         if let Some(route) = self.pending.take() {
             self.open_route(route);
         }
         self.sync_map();
+        self.warmed = 0;
+        self.warm_later();
+    }
+
+    /// Queues the next piece of the work done ahead for a later turn of the event loop, so the
+    /// pieces never share a task with each other or with what the player does.
+    fn warm_later(&self) {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(handle) = &self.handle {
+            // The pieces fill caches the view doesn't read: nothing to draw.
+            handle.update_if(|s: &mut State, _| {
+                s.warm_step();
+                false
+            });
+        }
+    }
+
+    /// One piece of what the first search and the first list would otherwise do while the
+    /// player waits: every name folded, a list's records, or a one-letter search (the costliest
+    /// keystroke: thousands match). Each piece is a task of its own, well under a frame natively.
+    /// Returns whether it did one; on the web the next is queued.
+    pub fn warm_step(&mut self) -> bool {
+        let Some(atlas) = self.atlas() else {
+            return false;
+        };
+        let Some(piece) = Warm::nth(self.warmed) else {
+            return false;
+        };
+        self.warmed += 1;
+        match piece {
+            Warm::Names => {
+                self.entity_names();
+            }
+            Warm::Letter(c) => {
+                self.answer(&atlas, &c.to_string());
+            }
+            Warm::Records(kind) => {
+                self.records_for(kind);
+            }
+        }
+        self.warm_later();
+        true
     }
 
     pub fn land_basemap(&mut self, bytes: &[u8]) {
@@ -554,8 +624,7 @@ impl State {
             return;
         }
         let Some(atlas) = self.atlas() else { return };
-        let names = Arc::clone(self.entity_names());
-        self.live = Some(live(&atlas, Some(&names), &raw, self.me));
+        self.live = Some(self.answer(&atlas, &raw));
         if !matches!(self.panel, Panel::Results) {
             self.back.clear();
             self.panel = Panel::Results;
@@ -564,6 +633,34 @@ impl State {
             self.sheet = Snap::Half;
         }
         self.sync_map();
+    }
+
+    /// What `raw` answers where the player is: remembered when it was asked lately.
+    fn answer(&mut self, atlas: &Atlas, raw: &str) -> Live {
+        const KEPT: usize = 72;
+        let me = self.me;
+        if let Some(at) = self
+            .answered
+            .iter()
+            .position(|(at, l)| *at == me && l.query == raw)
+        {
+            let kept = self.answered.remove(at);
+            let answer = kept.1.clone();
+            self.answered.push(kept);
+            return answer;
+        }
+        let names = Arc::clone(self.entity_names());
+        let answer = live(atlas, Some(&names), raw, me);
+        if self.answered.len() == KEPT {
+            // One letter is the costliest to answer again: those stay longest.
+            let oldest = self
+                .answered
+                .iter()
+                .position(|(_, l)| l.query.chars().count() > 1);
+            self.answered.remove(oldest.unwrap_or(0));
+        }
+        self.answered.push((me, answer.clone()));
+        answer
     }
 
     /// Enter: an answer when the words name one, else the results, remembered.
@@ -1296,18 +1393,12 @@ pub fn live(
         near: me,
         limit: Some(4.0),
     });
-    let things = atlas.entities(&EntityQuery {
-        q: Some(q.clone()),
-        limit: Some(6.0),
-        ..EntityQuery::default()
-    });
     Live {
         query: raw.to_owned(),
         intent: intent_for(raw),
         items: crate::command::live_items(atlas, names, &q, &search, &suggest),
         search,
         suggest,
-        things,
         near_me,
         focus: 0,
     }
@@ -1428,6 +1519,42 @@ mod tests {
             !s.map.scene.markers.is_empty(),
             "the leaders' spawns are marked"
         );
+    }
+
+    #[test]
+    fn answers_kept_or_worked_out_ahead_are_the_answers() {
+        let Some(mut s) = state(Route::Map { at: None }) else {
+            return;
+        };
+        let mut pieces = 0;
+        while s.warm_step() {
+            pieces += 1;
+        }
+        assert_eq!(pieces, 1 + crate::browse::LISTS.len() + 36);
+        assert!(
+            crate::browse::LISTS
+                .iter()
+                .all(|l| s.records.contains_key(l.kind))
+        );
+        let atlas = s.atlas().expect("landed");
+        let names = Arc::clone(s.entity_names());
+        for q in ["s", "gu", "gun", "gu", "7", "s"] {
+            s.search = TextEdit::new(q);
+            s.typed();
+            let fresh = live(&atlas, Some(&names), q, s.me);
+            assert_eq!(s.live.as_ref().map(|l| &l.items), Some(&fresh.items), "{q}");
+        }
+        // Where the player is changes the answer: the one kept from before isn't reused.
+        s.place_me(Point {
+            x: -3000.0,
+            y: 900.0,
+        });
+        for q in ["", "s"] {
+            s.search = TextEdit::new(q);
+            s.typed();
+        }
+        let near = live(&atlas, Some(&names), "s", s.me);
+        assert_eq!(s.live.as_ref().map(|l| &l.items), Some(&near.items));
     }
 
     #[test]

@@ -372,6 +372,16 @@ fn same(a: &str, b: &str) -> bool {
     a.trim().eq_ignore_ascii_case(b.trim())
 }
 
+/// A digest that two names `same` calls equal share.
+fn folded(name: &str) -> u64 {
+    use std::hash::Hasher;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    name.trim()
+        .bytes()
+        .for_each(|b| h.write_u8(b.to_ascii_lowercase()));
+    h.finish()
+}
+
 /// The palette's lines for what was typed, grouped and ranked. With nothing typed: recent
 /// items, then the first few actions, then the lists. When nothing matches: the closest names
 /// and every type's list.
@@ -382,10 +392,10 @@ pub fn rank(query: &str, src: &Sources) -> Vec<Item> {
     }
     let mut items: Vec<Item> = Vec::new();
     items.extend(src.offers.iter().filter_map(|o| offer_item(q, o)));
-    let mut records = record_items(q, src.records, src.names, src.hidden);
+    let mut records = record_matches(q, src.records, src.names, src.hidden);
     let mut places = place_items(q, src.places);
-    merge_spawns(&mut records, &mut places, src.records);
-    items.extend(records);
+    merge_spawns(&mut records, &mut places);
+    items.extend(record_lines(records, Group::Records.limit(src.wide)));
     items.extend(places);
     items.extend(LISTS.iter().filter_map(|l| {
         let item = Item::new(
@@ -488,47 +498,111 @@ fn offer_item(q: &str, o: &Offer) -> Option<Item> {
 /// scattered one.
 const HIDDEN: i32 = 25;
 
-fn record_items(
+/// A record the words found, before it is a line: by its name (scored, with the marks), or by
+/// the atlas's own search (`sub` says why), and the spawns it took from the places.
+struct Found<'a> {
+    e: &'a Entity,
+    score: i32,
+    ranges: Vec<(usize, usize)>,
+    sub: Option<String>,
+    spot: Option<Spot>,
+}
+
+impl Found<'_> {
+    /// Its quiet line: the type, why it matched, and its spawns.
+    fn sub(&self) -> String {
+        let sub = self
+            .sub
+            .clone()
+            .unwrap_or_else(|| type_name(&self.e.kind).to_owned());
+        let Some(spot) = &self.spot else { return sub };
+        let noun = if self.e.kind == "vehicle" {
+            "spawn"
+        } else {
+            "place"
+        };
+        let plural = if spot.count == 1 { "" } else { "s" };
+        format!("{sub} · {} {noun}{plural}", spot.count)
+    }
+}
+
+/// Every record whose name matched, in `all`'s order, then those the atlas found by other words.
+/// A one-letter query matches thousands, so nothing is made for a match but its score and marks.
+fn record_matches<'a>(
     q: &str,
-    all: &[Entity],
+    all: &'a [Entity],
     names: Option<&[fuzzy::Name]>,
-    hidden: &[Entity],
-) -> Vec<Item> {
-    let record = |e: &Entity, sub: String| {
-        let mut item = Item::new(Group::Records, &e.name, sub, Action::Entity(e.id.clone()));
-        item.chapter = chapter_of(e).0;
-        item
-    };
+    hidden: &'a [Entity],
+) -> Vec<Found<'a>> {
     let typed = fuzzy::Typed::new(q);
     let found = |i: usize, e: &Entity| match names.filter(|n| n.len() == all.len()) {
         Some(names) => fuzzy::find_in(&typed, &names[i]),
         None => fuzzy::find_in(&typed, &fuzzy::Name::new(&e.name)),
     };
-    let mut out: Vec<Item> = all
+    let mut out: Vec<Found> = all
         .iter()
         .enumerate()
         .filter_map(|(i, e)| {
-            // Match first: a line is made only for a record whose name matched.
             let m = found(i, e)?;
-            Some(record(e, type_name(&e.kind).to_owned()).scored(m))
+            Some(Found {
+                e,
+                score: m.score,
+                ranges: m.ranges,
+                sub: None,
+                spot: None,
+            })
         })
         .collect();
+    let named = out.len();
     for (i, e) in hidden.iter().enumerate() {
-        if out
-            .iter()
-            .any(|it| matches!(&it.action, Action::Entity(id) if *id == e.id))
-        {
+        if out[..named].iter().any(|f| f.e.id == e.id) {
             continue;
         }
         let sub = match why(q, e) {
             Some(why) => format!("{} {why}", type_name(&e.kind)),
             None => type_name(&e.kind).to_owned(),
         };
-        let mut item = record(e, sub);
-        item.score = HIDDEN - i as i32;
-        out.push(item);
+        out.push(Found {
+            e,
+            score: HIDDEN - i as i32,
+            ranges: Vec::new(),
+            sub: Some(sub),
+            spot: None,
+        });
     }
     out
+}
+
+/// The record lines `order` keeps: the best `limit` that differ in name or line, best first
+/// (ties in `found`'s order, as `order`'s stable sort leaves them). The rest it would drop, so
+/// they are never made.
+fn record_lines(found: Vec<Found>, limit: usize) -> Vec<Item> {
+    let mut by_score: Vec<usize> = (0..found.len()).collect();
+    by_score.sort_by_key(|&i| std::cmp::Reverse(found[i].score));
+    let mut seen = std::collections::HashSet::new();
+    let mut lines = Vec::new();
+    for i in by_score {
+        if lines.len() == limit {
+            break;
+        }
+        let f = &found[i];
+        let sub = f.sub();
+        if !seen.insert((f.e.name.to_lowercase(), sub.clone())) {
+            continue;
+        }
+        let mut item = Item::new(
+            Group::Records,
+            &f.e.name,
+            sub,
+            Action::Entity(f.e.id.clone()),
+        );
+        item.chapter = chapter_of(f.e).0;
+        item.score = f.score;
+        item.ranges = f.ranges.clone();
+        item.spot = f.spot.clone();
+        lines.push(item);
+    }
+    lines
 }
 
 /// Why a record matched words that are not in its name: the record it is linked to, or the
@@ -626,31 +700,31 @@ fn place_items(q: &str, hits: &[PlaceHit]) -> Vec<Item> {
 
 /// A record and its places read as one line ("Truffade Thrax · 4 spawns"): the place group
 /// leaves the places when one of its places is the record's, or it has the record's name.
-fn merge_spawns(records: &mut [Item], places: &mut Vec<Item>, all: &[Entity]) {
+fn merge_spawns(records: &mut [Found], places: &mut Vec<Item>) {
     if places.is_empty() {
         return;
     }
-    // The records' entities by id, in one pass over every record (not one per line).
-    let wanted: std::collections::HashSet<&str> = records
+    // Only a record named like a place, or linked to one, can take it: most of a one-letter
+    // query's thousands are passed over without looking at each place.
+    let titles: std::collections::HashSet<u64> = places.iter().map(|p| folded(&p.title)).collect();
+    let ids: std::collections::HashSet<&str> = places
         .iter()
-        .filter_map(|r| match &r.action {
-            Action::Entity(id) => Some(id.as_str()),
+        .filter_map(|p| match &p.action {
+            Action::Place(id) => Some(id.as_str()),
             _ => None,
         })
         .collect();
-    let mut by_id: std::collections::HashMap<&str, &Entity> = std::collections::HashMap::new();
-    for e in all {
-        if wanted.contains(e.id.as_str()) {
-            by_id.entry(e.id.as_str()).or_insert(e);
-        }
-    }
+    let ids: std::collections::HashSet<String> = ids.into_iter().map(str::to_owned).collect();
     for r in records.iter_mut() {
-        let Action::Entity(id) = &r.action else {
+        let e = r.e;
+        let linked = e.relations.iter().any(|rel| {
+            rel.target
+                .strip_prefix("place:")
+                .is_some_and(|id| ids.contains(id))
+        });
+        if !linked && !titles.contains(&folded(&e.name)) {
             continue;
-        };
-        let Some(e) = by_id.get(id.as_str()).copied() else {
-            continue;
-        };
+        }
         let own = |p: &Item| match &p.action {
             Action::Place(pid) => {
                 same(&p.title, &e.name)
@@ -665,13 +739,6 @@ fn merge_spawns(records: &mut [Item], places: &mut Vec<Item>, all: &[Entity]) {
         };
         let place = places.remove(at);
         let Some(spot) = place.spot else { continue };
-        let noun = if e.kind == "vehicle" {
-            "spawn"
-        } else {
-            "place"
-        };
-        let plural = if spot.count == 1 { "" } else { "s" };
-        r.sub = format!("{} · {} {noun}{plural}", r.sub, spot.count);
         r.score = r.score.max(place.score);
         r.spot = Some(spot);
     }
