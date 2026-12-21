@@ -1,0 +1,12 @@
+{
+  "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
+  "skills": [
+    {
+      "name": "leonida-atlas",
+      "type": "skill-md",
+      "description": "Answer GTA VI questions with cited, provenance-tagged data from Leonida Atlas (HTTP API and MCP).",
+      "url": "/.well-known/agent-skills/leonida-atlas/SKILL.md",
+      "digest": "sha256:49add4fb02a57988743d6c1b1b36e7a4f1f96af8bcbc885ae20386d4c2fce5d5"
+    }
+  ]
+}

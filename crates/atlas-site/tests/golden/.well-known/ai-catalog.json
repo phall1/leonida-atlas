@@ -1,0 +1,57 @@
+{
+  "specVersion": "1.0",
+  "host": {
+    "displayName": "Leonida Atlas",
+    "identifier": "did:web:gta.phall.io",
+    "url": "https://gta.phall.io"
+  },
+  "entries": [
+    {
+      "identifier": "urn:air:gta.phall.io:server:leonida-atlas",
+      "displayName": "Leonida Atlas MCP server",
+      "description": "Open, read-only GTA VI data for agents: every known place in Leonida plus vehicles, robbery targets, missions, chapters, properties and characters, each fact with its source and verification status. HTTP API, MCP server and plain pages; no key, no JS.",
+      "type": "application/mcp-server-card+json",
+      "url": "https://gta.phall.io/.well-known/mcp/server-card.json",
+      "representativeQueries": [
+        "fastest hypercar available in GTA VI chapter 3",
+        "GTA VI garages with the most vehicle slots",
+        "which GTA VI banks have the biggest payout",
+        "GTA VI chapter 3 missions in order"
+      ]
+    },
+    {
+      "identifier": "urn:air:gta.phall.io:api:leonida-atlas",
+      "displayName": "Leonida Atlas HTTP API",
+      "description": "OpenAPI 3.1 description of the read-only HTTP API.",
+      "type": "application/openapi+json",
+      "url": "https://gta.phall.io/openapi.json",
+      "representativeQueries": [
+        "list GTA VI robbery targets sorted by payout",
+        "GTA VI vehicle data with sources",
+        "search GTA VI map locations"
+      ]
+    },
+    {
+      "identifier": "urn:air:gta.phall.io:agent:leonida-atlas",
+      "displayName": "Leonida Atlas A2A agent",
+      "description": "Deterministic search over the atlas via A2A JSON-RPC.",
+      "type": "application/a2a-agent-card+json",
+      "url": "https://gta.phall.io/.well-known/agent-card.json",
+      "representativeQueries": [
+        "find GTA VI vehicle Zorrusso",
+        "GTA VI big bank robbery"
+      ]
+    },
+    {
+      "identifier": "urn:air:gta.phall.io:skill:leonida-atlas",
+      "displayName": "Leonida Atlas agent skill",
+      "description": "How to query the atlas and cite it.",
+      "type": "text/markdown",
+      "url": "https://gta.phall.io/.well-known/agent-skills/leonida-atlas/SKILL.md",
+      "representativeQueries": [
+        "how to look up GTA VI data with citations",
+        "GTA VI data API for agents"
+      ]
+    }
+  ]
+}
