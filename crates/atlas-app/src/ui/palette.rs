@@ -174,14 +174,15 @@ fn results(k: K, p: &Palette, q: &str, fit: Fit) -> El {
                 .align(rune::Align::Center),
         );
     }
-    if !q.trim().is_empty() && missed(&p.items) {
+    let said = !q.trim().is_empty() && missed(&p.items);
+    if said {
         c = c.child(nothing_for(k, q));
     }
     let mut last: Option<Group> = None;
     for (i, item) in p.items.iter().enumerate() {
         if last != Some(item.group) {
             last = Some(item.group);
-            c = c.child(group_head(k, item.group.title(), i == 0));
+            c = c.child(group_head(k, item.group.title(), i == 0 && !said));
         }
         c = c.child(line(k, item, i, i == p.active, fit));
     }

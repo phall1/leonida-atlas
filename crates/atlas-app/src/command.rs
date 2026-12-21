@@ -415,6 +415,15 @@ fn order(mut items: Vec<Item>, wide: bool) -> Vec<Item> {
             .then(a.group.cmp(&b.group))
             .then(b.score.cmp(&a.score))
     });
+    // An action or list found only by its hidden words gives way when its group has one that
+    // says the words ("robbery": "Robbery targets", not "Route to the nearest pawn shop").
+    let named = |g: Group| items.iter().any(|i| i.group == g && i.score >= HIDDEN);
+    let (actions, lists) = (named(Group::Actions), named(Group::Lists));
+    items.retain(|i| match i.group {
+        Group::Actions => !actions || i.score >= HIDDEN,
+        Group::Lists => !lists || i.score >= HIDDEN,
+        _ => true,
+    });
     let mut seen = std::collections::HashSet::new();
     items.retain(|i| seen.insert((i.group, i.title.to_lowercase(), i.sub.clone())));
     let mut counts = std::collections::HashMap::new();
@@ -975,6 +984,18 @@ mod tests {
         let records = [record("robbery:cash", "Cash Run")];
         let items = rank("cash", &src(&offers, &records, &[]));
         assert_eq!(items[0].group, Group::Records);
+    }
+
+    #[test]
+    fn hidden_words_give_way_to_a_named_action() {
+        let mut pawn = category("pawn-shops", "Pawn shops", false);
+        pawn.keywords = vec!["robbery".into()];
+        let offers = offers(&[pawn, category("atms", "ATMs", false)], &[]);
+        let items = rank("robbery", &src(&offers, &[], &[]));
+        assert_eq!(items[0].action, Action::Intent(Intent::Scores));
+        assert!(!items.iter().any(|i| i.action == Action::Nearest("pawn-shops".into())));
+        let items = rank("cash", &src(&offers, &[], &[]));
+        assert_eq!(items[0].action, Action::Nearest("atms".into()), "alone, they still show");
     }
 
     #[test]

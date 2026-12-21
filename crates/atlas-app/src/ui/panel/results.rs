@@ -96,7 +96,8 @@ pub(super) fn results(s: &State, k: K, live: &Live) -> El {
             row
         });
     }
-    if missed(&live.items) {
+    let said = missed(&live.items);
+    if said {
         c = c.child(nothing_for(k, &live.query));
     }
     let mut last: Option<Group> = None;

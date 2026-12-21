@@ -60,7 +60,7 @@ fn word_starts(text: &[Ch]) -> Vec<usize> {
 fn typos_allowed(len: usize, alone: bool) -> usize {
     match (len, alone) {
         (0..=3, _) => 0,
-        (4..=5, _) | (6..=7, false) => 1,
+        (4..=6, _) | (7, false) => 1,
         _ => 2,
     }
 }
