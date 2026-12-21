@@ -13,7 +13,8 @@ use rune::compose::DeviceKey;
 use rune_gpu as g;
 
 use crate::format::TileKey;
-use crate::math::Aabb;
+use crate::math::{Aabb, Mat4};
+use crate::shadow::Cascades;
 use crate::mesh::{self, BuildingVertex, RoadVertex, TerrainVertex};
 use crate::palette::PALETTE_SLOTS;
 use crate::trees::{self, Forest, Shapes, TreeInstance, TreeVertex};
@@ -183,6 +184,25 @@ impl DrawLists {
     }
 }
 
+/// What a shadow cascade's map was drawn with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ShadowMap {
+    /// The matrix and the casters (a hash).
+    signature: u64,
+    matrix: Mat4,
+    texel: f32,
+}
+
+/// What each shadow cascade's map holds. A map whose matrix and casters have not changed is not
+/// drawn again, and while the view moves the two far cascades take turns, each drawn every
+/// other frame. A map drawn a frame ago is still a right shadow map (the world holds still),
+/// only of a box placed for the last frame's view: lookups use the matrix it was drawn with.
+#[derive(Default)]
+pub struct ShadowCache {
+    maps: [Option<ShadowMap>; CASCADES],
+    frame: u64,
+}
+
 /// One tile's buffers.
 pub struct TileBuffers {
     pub terrain: g::Buffer,
@@ -292,6 +312,7 @@ pub struct Gpu {
     pub lists: DrawLists,
     /// Dynamic resolution.
     pub scaler: Scaler,
+    shadow_cache: ShadowCache,
 }
 
 fn buffer(device: &g::Device, queue: &g::Queue, usage: g::BufferUsages, data: &[u8]) -> g::Buffer {
@@ -1001,6 +1022,7 @@ impl Gpu {
             },
             lists: DrawLists::default(),
             scaler: Scaler::new(1.0, 1.0, 1.0),
+            shadow_cache: ShadowCache::default(),
         }
     }
 
@@ -1265,14 +1287,59 @@ impl Gpu {
         }
     }
 
-    /// Draws each cascade's casters from [`Self::lists`]: roads and buildings of the tiles
-    /// reaching it, and the trees of near tiles into the two nearest cascades.
+    /// Chooses the cascades to draw this frame (a bit each), after [`Self::lists`] are filled,
+    /// and points `cascades` at what the other maps hold (see [`ShadowCache`]).
+    pub fn plan_shadows(&mut self, cascades: &mut Cascades, ready: &dyn Fn(TileKey) -> bool) -> u8 {
+        use std::hash::{Hash, Hasher};
+        let cache = &mut self.shadow_cache;
+        cache.frame += 1;
+        let mut draw = 0u8;
+        for c in 0..CASCADES {
+            let bit = 1u8 << c;
+            let mut h = std::hash::DefaultHasher::new();
+            for v in cascades.matrices[c].as_flattened() {
+                v.to_bits().hash(&mut h);
+            }
+            for d in self.lists.features.iter().filter(|d| d.cascades & bit != 0) {
+                (d.key, ready(d.key)).hash(&mut h);
+            }
+            if c < 2 {
+                for d in self.lists.ground.iter().filter(|d| d.near && d.cascades & bit != 0) {
+                    (d.key, ready(d.key)).hash(&mut h);
+                }
+            }
+            let signature = h.finish();
+            let held = cache.maps[c].filter(|m| {
+                // The far two take turns while the view moves.
+                m.signature == signature || (c > 0 && cache.frame % 2 != (c as u64 - 1))
+            });
+            match held {
+                Some(m) => {
+                    cascades.matrices[c] = m.matrix;
+                    cascades.texel[c] = m.texel;
+                }
+                None => {
+                    draw |= bit;
+                    cache.maps[c] = Some(ShadowMap {
+                        signature,
+                        matrix: cascades.matrices[c],
+                        texel: cascades.texel[c],
+                    });
+                }
+            }
+        }
+        draw
+    }
+
+    /// Draws the casters of the cascades in `draw` (a bit each) from [`Self::lists`]: roads and
+    /// buildings of the tiles reaching each, and the trees of near tiles into the two nearest.
     pub fn record_shadows<'a>(
         &self,
         encoder: &mut g::CommandEncoder,
         buffers: &dyn Fn(TileKey) -> Option<&'a TileBuffers>,
+        draw: u8,
     ) {
-        for c in 0..CASCADES {
+        for c in (0..CASCADES).filter(|c| draw & (1 << c) != 0) {
             let mut pass = encoder.begin_render_pass(&g::RenderPassDescriptor {
                 label: Some("world shadow"),
                 color_attachments: &[],

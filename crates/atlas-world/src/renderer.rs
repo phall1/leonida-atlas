@@ -444,16 +444,12 @@ impl WorldRenderer {
         };
         let strength = shadow_strength(view, &sky);
         let shadow_size = self.gpu.as_ref().map_or(SHADOW_SIZE, |g| g.shadow_size);
-        let cascades = Cascades::new(view, aspect, sky.light_dir, strength, shadow_size);
-        let globals = self.globals(view, aspect, &sky, &cascades, size);
-        let gpu = self.gpu.as_mut().expect("made above");
-        queue.write_buffer(&gpu.globals, 0, bytemuck::bytes_of(&globals));
-        gpu.write_cascades(queue, &cascades.matrices);
-        gpu.target(device, size);
-        gpu.begin_profile();
-        gpu.record_luts(encoder, sky.hours, sky.aerosol, globals.eye[1]);
+        let mut cascades = Cascades::new(view, aspect, sky.light_dir, strength, shadow_size);
         let eye = camera::eye(view);
         let tree = self.tree.as_ref();
+        let tiles = &self.tiles;
+        let buffers = |k: TileKey| tiles.get(&k)?.buffers.as_ref();
+        let gpu = self.gpu.as_mut().expect("made above");
         let reach = |b: &Aabb| {
             (0..CASCADES).fold(0u8, |bits, c| {
                 bits | (u8::from(cascades.reaches(c, b)) << c)
@@ -466,12 +462,22 @@ impl WorldRenderer {
             &|k| tree.map(|t| t.bounds(k)),
             &reach,
         );
+        let shadows = if strength > 0.0 {
+            gpu.plan_shadows(&mut cascades, &|k| buffers(k).is_some())
+        } else {
+            0
+        };
+        let globals = self.globals(view, aspect, &sky, &cascades, size);
+        let gpu = self.gpu.as_mut().expect("made above");
+        queue.write_buffer(&gpu.globals, 0, bytemuck::bytes_of(&globals));
+        gpu.write_cascades(queue, &cascades.matrices);
+        gpu.target(device, size);
+        gpu.begin_profile();
+        gpu.record_luts(encoder, sky.hours, sky.aerosol, globals.eye[1]);
         let gpu = self.gpu.as_ref().expect("made above");
         let tiles = &self.tiles;
         let buffers = |k: TileKey| tiles.get(&k)?.buffers.as_ref();
-        if strength > 0.0 {
-            gpu.record_shadows(encoder, &buffers);
-        }
+        gpu.record_shadows(encoder, &buffers, shadows);
         let (drawn, triangles) = record(gpu, encoder, &buffers);
         gpu.record_post(encoder);
         gpu.end_profile(encoder);

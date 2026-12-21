@@ -89,7 +89,7 @@ fn main() {
         profile: true,
         ..WorldConfig::default()
     };
-    // Overrides for trying settings: WORLD_SAMPLES, WORLD_QUALITY (high, low), WORLD_BUDGET (ms
+    // Overrides for trying settings (and WORLD_ORBIT below): WORLD_SAMPLES, WORLD_QUALITY (high, low), WORLD_BUDGET (ms
     // per frame for dynamic resolution; off by default, so timings are at a fixed scale) and
     // WORLD_DPR (device pixels to the CSS pixel; 3 and a phone's size choose the phone setup).
     fn env<T: std::str::FromStr>(name: &str) -> Option<T> {
@@ -106,6 +106,8 @@ fn main() {
         ..config
     };
     let dpr: f32 = env("WORLD_DPR").unwrap_or(1.0);
+    // WORLD_ORBIT: radians the camera turns each timed frame (0, still, by default).
+    let orbit: f64 = env("WORLD_ORBIT").unwrap_or(0.0);
     let mut world = WorldCompositor::new(config, Default::default());
     let first = shots.first().expect("at least one view");
     let controls = WorldControls::new(first.view, first.hours, world.renderer.ground());
@@ -182,7 +184,15 @@ fn main() {
         for _ in 0..20 {
             frame(&mut world, &mut rt, false);
         }
-        for _ in 0..40 {
+        for i in 0..40 {
+            if orbit != 0.0 {
+                // Turning, as when someone drags: nothing held from the last frame stays valid.
+                let w = rt.state.world();
+                let mut v = shot.view;
+                v.heading += orbit * f64::from(i + 1);
+                w.rendered = v;
+                w.wanted = v;
+            }
             let (_, cpu, gpu_ms) = frame(&mut world, &mut rt, false);
             times.push((cpu, gpu_ms));
             for (label, ms) in world.renderer.pass_times(&gpu.device) {
