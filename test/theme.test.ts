@@ -33,7 +33,7 @@ describe("themes", () => {
   })
 
   test("every file is a valid theme named for its id", () => {
-    const dir = new URL("../src/theme/themes/", import.meta.url)
+    const dir = new URL("../crates/atlas-theme/themes/", import.meta.url)
     for (const file of readdirSync(dir).filter((f) => f.endsWith(".json"))) {
       const theme = decodeTheme(JSON.parse(readFileSync(new URL(file, dir), "utf8")))
       expect(file).toBe(`${theme.id}.json`)
@@ -41,7 +41,7 @@ describe("themes", () => {
   })
 
   test("an invalid colour does not decode", () => {
-    const night = JSON.parse(readFileSync(new URL("../src/theme/themes/night.json", import.meta.url), "utf8"))
+    const night = JSON.parse(readFileSync(new URL("../crates/atlas-theme/themes/night.json", import.meta.url), "utf8"))
     expect(() => decodeTheme({ ...night, ui: { ...night.ui, text: "papayawhip" } })).toThrow()
   })
 

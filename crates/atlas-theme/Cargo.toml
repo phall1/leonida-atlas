@@ -1,0 +1,18 @@
+[package]
+name = "atlas-theme"
+description = "Leonida Atlas themes: validated theme files, tones, WCAG AA checks, Rune tokens and renderer palettes."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# `Theme::rune_theme()`: a `rune::Theme` (name-keyed tokens with sRGB blend metadata). Needs
+# Rune's JSON theme loader; the typed tokens (`Theme::ui()` etc.) do not.
+rune-theme = ["rune/json"]
+
+[dependencies]
+# `full-runtime` is the smallest Rune feature that exports `rune::Color` and `rune::TextStyle`.
+rune = { workspace = true, features = ["full-runtime"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
