@@ -9,6 +9,10 @@
 set -euo pipefail
 
 dist=dist
+# --size: opt-level z, fat LTO, one codegen unit, panic=abort (opt-level s measured 21% bigger
+# raw, 15% bigger brotli). --opt keeps wasm-opt -Oz only when it shrinks the brotli size; on this
+# app it cuts raw bytes 11% but grows brotli ~2.5%, so the unoptimized module usually wins.
+# esbuild on PATH (mise.toml) minifies app.js and its snippets.
 mode=(--size --opt)
 data=0
 for arg in "$@"; do
