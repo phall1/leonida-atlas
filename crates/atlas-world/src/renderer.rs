@@ -481,8 +481,6 @@ impl WorldRenderer {
         gpu.begin_profile();
         gpu.record_luts(encoder, sky.hours, sky.aerosol, globals.eye[1]);
         let gpu = self.gpu.as_ref().expect("made above");
-        let tiles = &self.tiles;
-        let buffers = |k: TileKey| tiles.get(&k)?.buffers.as_ref();
         gpu.record_shadows(encoder, &buffers, shadows);
         let (drawn, triangles) = record(gpu, encoder, &buffers);
         gpu.record_post(encoder);
