@@ -316,15 +316,19 @@ fn theme_css() -> String {
         let ui = t.ui();
         let _ = write!(
             css,
-            "html[data-theme=\"{}\"]{{--sea:{};--land:{};--sheet:{};--raised:{};--rule:{};--text:{};--muted:{};--signal:{};--handle:{};color-scheme:{}}}",
+            "html[data-theme=\"{}\"]{{--sea:{};--land:{};--sheet:{};--glass:{};--raised:{};--rule:{};--rule-soft:{};--text:{};--text2:{};--muted:{};--subtle:{};--signal:{};--handle:{};color-scheme:{}}}",
             t.id(),
             linear_hex(t.map().water),
             linear_hex(t.map().land),
             hex(ui.sheet),
+            hex(ui.sheet.alpha(0.84)),
             hex(ui.raised),
             hex(ui.rule),
+            hex(ui.rule_soft),
             hex(ui.text_strong),
+            hex(ui.text2),
             hex(ui.muted),
+            hex(ui.subtle),
             hex(ui.signal),
             hex(ui.rule_strong),
             if t.is_dark() { "dark" } else { "light" },
@@ -373,38 +377,137 @@ const m=document.querySelector('meta[name=theme-color]');if(m)m.content=getCompu
     )
 }
 
-/// The panel's resting shape, from the app's own constants (`model::PANEL_*`, `sheet::PEEK`),
-/// and the island in the padded rectangle the map fits it to (`State::padding`).
+/// The panel's resting shape, from the app's own constants (`model::PANEL_*`, `sheet::PEEK`,
+/// `ui::chrome::PLATE`), laid out as the app lays out its header (`ui::chrome::wordmark`,
+/// `ui::search_row`), and the island in the padded rectangle the map fits it to
+/// (`State::padding`).
 fn shell_css() -> String {
     let t = Theme::fallback();
     let r = t.radii();
+    let ty = t.typography();
     let desk_left = atlas_app::model::PANEL_W + 2.0 * atlas_app::model::PANEL_MARGIN + 16.0;
     let phone_bottom = atlas_app::sheet::PEEK + 12.0;
     format!(
         "html,body{{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;touch-action:pinch-zoom;background:var(--sea)}}\
-#shell{{position:fixed;inset:0;z-index:1;font:15px/1.3 {text};pointer-events:none;transition:opacity .18s}}\
+#shell{{position:fixed;inset:0;z-index:1;font:400 {s1}px/1.4 {text};pointer-events:none;transition:opacity .18s}}\
 #shell.gone{{opacity:0}}\
+#shell svg.i{{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}}\
 #isl{{position:absolute;left:{desk_left}px;top:28px;width:calc(100% - {desk_w}px);height:calc(100% - 56px);fill:var(--land)}}\
 html[data-away] #isl{{display:none}}\
-.sp{{position:absolute;left:{m}px;top:{m}px;bottom:{m}px;width:{w}px;background:var(--sheet);border:1px solid var(--rule);border-radius:{panel}px;box-sizing:border-box;padding:12px}}\
-.wm{{display:flex;align-items:center;gap:9px;height:24px;padding:0 4px;color:var(--text);font:600 15px/1 {display};letter-spacing:1.2px}}\
-.wm i{{width:10px;height:10px;border-radius:5px;background:var(--signal)}}\
-.sf{{margin-top:14px;height:44px;border-radius:{plate}px;background:var(--raised);border:1px solid var(--rule);color:var(--muted);display:flex;align-items:center;padding-left:42px;box-sizing:border-box}}\
-.hd{{display:none}}\
-@media (max-width:{phone}px){{#isl{{left:6px;top:64px;width:calc(100% - 12px);height:calc(100% - {phone_h}px)}}.sp{{left:0;right:0;top:auto;bottom:0;width:auto;height:calc({peek}px + env(safe-area-inset-bottom));border-radius:{sheet}px {sheet}px 0 0;border:0;padding:0 12px}}.wm{{display:none}}.hd{{display:block;width:36px;height:5px;border-radius:3px;background:var(--handle);margin:10px auto 11px}}.sf{{margin-top:0;height:48px}}}}\
+.sp{{position:absolute;left:{m}px;top:{m}px;bottom:{m}px;width:{w}px;background:var(--glass);-webkit-backdrop-filter:blur(26px);backdrop-filter:blur(26px);border:1px solid var(--rule);border-radius:{panel}px;box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden}}\
+.hdr{{padding:11px;display:flex;flex-direction:column;gap:14px}}\
+.wm{{display:flex;align-items:center;gap:8px;height:20px;padding:0 4px;color:var(--text);font:700 {s1}px/1 {text}}}\
+.wm b{{width:5px;height:5px;margin:0 1px;background:var(--muted);transform:rotate(45deg)}}\
+.wm span{{flex:1}}.wm nav{{display:flex;gap:14px;font:400 {s0}px/1 {text};color:var(--muted)}}\
+.sr{{display:flex;gap:8px}}\
+.sf{{position:relative;flex:1;height:44px;border-radius:{plate}px;background:var(--raised);border:1px solid var(--rule);color:var(--muted);display:flex;align-items:center;padding-left:42px;box-sizing:border-box}}\
+.sf svg{{position:absolute;left:13px;top:12px}}\
+.me{{width:44px;height:44px;border-radius:{plate}px;background:var(--raised);border:1px solid var(--rule);box-sizing:border-box;display:flex;align-items:center;justify-content:center;color:var(--text2)}}\
+.rl{{height:1px;background:var(--rule-soft)}}\
+.sb{{padding:4px 0 0}}\
+.sb h2{{margin:0;padding:0 16px 10px;font:800 {s4}px/1.15 {display};color:var(--text)}}\
+.sb h3{{margin:0;padding:0 16px 6px;font:600 {s0}px/1.4 {text};color:var(--text2)}}\
+.sb p{{margin:0 4px 2px;height:48px;padding:0 12px;display:flex;align-items:center;gap:12px;color:var(--text)}}.sb p span{{flex:1}}.sb p svg{{color:var(--muted)}}.sb p svg+span+svg{{color:var(--subtle)}}\
+.sk{{height:60px;padding:0 16px;display:flex;flex-direction:column;justify-content:center;gap:8px}}\
+.sk i,.sb .tt{{display:block;height:11px;border-radius:4px;background:var(--rule)}}.sk i+i{{height:9px;width:30%;background:var(--rule-soft)}}\
+.sb .tt{{height:24px;width:60%;margin:4px 16px 14px}}\
+.hud{{position:absolute;top:12px;right:12px;width:{plate_w}px;height:{plate_w}px;border-radius:{plate}px;background:var(--glass);border:1px solid var(--rule);box-sizing:border-box;display:flex;align-items:center;justify-content:center;color:var(--text)}}\
+html[data-away] .hud{{display:none}}\
+.hd,.pk{{display:none}}\
+@media (max-width:{phone}px){{#isl{{left:6px;top:64px;width:calc(100% - 12px);height:calc(100% - {phone_h}px)}}\
+.sp{{left:0;right:0;top:auto;bottom:0;width:auto;height:calc({peek}px + env(safe-area-inset-bottom));border-radius:{sheet}px {sheet}px 0 0;border:0;border-top:1px solid var(--rule)}}\
+.hdr{{padding:0 12px 12px;gap:0}}.wm,.rl,.sb{{display:none}}\
+.hd{{display:flex;height:26px;align-items:center;justify-content:center}}.hd i{{width:36px;height:5px;border-radius:2.5px;background:var(--handle)}}\
+.sf,.me{{height:48px;font-size:{s2}px}}.me{{width:48px}}.sf svg{{top:14px}}\
+.pk{{display:flex;gap:20px;height:44px;align-items:center;padding:0 4px;color:var(--text2);white-space:nowrap;overflow:hidden}}}}\
 #atlas{{position:fixed;inset:0}}\
 noscript main{{position:relative;max-width:52rem;margin:0 auto;padding:2rem 1.25rem;color:var(--text);font:16px/1.55 system-ui,sans-serif}}noscript a{{color:var(--signal)}}",
-        text = t.typography().text,
-        display = t.typography().display,
+        text = ty.text,
+        display = ty.display,
+        s0 = ty.size(0),
+        s1 = ty.size(1),
+        s2 = ty.size(2),
+        s4 = ty.size(4),
         desk_w = desk_left + 28.0,
         phone_h = 64.0 + phone_bottom,
         m = atlas_app::model::PANEL_MARGIN,
         w = atlas_app::model::PANEL_W,
         panel = r.panel,
-        plate = r.plate + 4.0,
+        plate = r.plate,
+        plate_w = atlas_app::ui::chrome::PLATE,
         sheet = r.sheet,
         phone = atlas_app::model::DESKTOP_MIN_WIDTH - 1.0,
         peek = atlas_app::sheet::PEEK,
+    )
+}
+
+/// An app icon as inline SVG, stroked like the app draws it.
+fn icon(i: &rune::Icon, size: u32) -> String {
+    format!(
+        "<svg class=\"i\" width=\"{size}\" height=\"{size}\" viewBox=\"0 0 24 24\">{}</svg>",
+        i.body
+    )
+}
+
+/// The first paint's panel and HUD, element for element as the app will draw them.
+fn shell_markup() -> String {
+    use atlas_app::icons;
+    use atlas_app::route::Intent;
+    let glyph = |i: &Intent| match i {
+        Intent::Cars => &icons::CAR,
+        Intent::Scores => &icons::DOLLAR,
+        Intent::Flamingos => &icons::STAR,
+        Intent::Plan => &icons::FLAG,
+    };
+    let answers: String = Intent::ALL
+        .iter()
+        .map(|i| {
+            format!(
+                "<p>{}<span>{}</span>{}</p>",
+                icon(glyph(i), 20),
+                i.title(),
+                icon(&icons::CHEVRON, 14)
+            )
+        })
+        .collect();
+    let peek: String = Intent::ALL
+        .iter()
+        .take(3)
+        .map(|i| format!("<span>{}</span>", i.title()))
+        .collect();
+    format!(
+        "<div class=\"sp\"><div class=\"hdr\"><div class=\"hd\"><i></i></div>\
+<div class=\"wm\"><b></b><span>Leonida Atlas</span><nav><a>API</a><a>MCP</a><a>About</a></nav></div>\
+<div class=\"sr\"><div class=\"sf\">{search}Search Leonida</div><div class=\"me\">{locate}</div></div>\
+<div class=\"pk\">{peek}</div></div><div class=\"rl\"></div>\
+<div class=\"sb\" id=\"sb\"><h3>Answers</h3>{answers}</div></div>\
+<div class=\"hud\">{cube}</div>",
+        search = icon(&icons::SEARCH, 18),
+        locate = icon(&icons::LOCATE, 20),
+        cube = icon(&icons::CUBE, 20),
+    )
+}
+
+/// A deep link's placeholder, until the app draws: a list's or an answer's title over skeleton
+/// rows, or a card's title bar. The titles are the app's own (`browse::LISTS`, `Intent`).
+fn placeholder_script() -> String {
+    use atlas_app::route::Intent;
+    let lists: Vec<String> = atlas_app::browse::LISTS
+        .iter()
+        .map(|l| format!("\"{}\":\"{}\"", l.path, l.title))
+        .collect();
+    let intents: Vec<String> = Intent::ALL
+        .iter()
+        .map(|i| format!("\"{}\":\"{}\"", i.id(), i.title()))
+        .collect();
+    format!(
+        "(()=>{{const L={{{lists}}},I={{{intents}}},q=new URLSearchParams(location.search),b=document.getElementById('sb');if(!b)return;\
+const rows=n=>'<div class=\"sk\"><i style=\"width:'+[62,48,70,40,56][n%5]+'%\"></i><i></i></div>',sk=n=>Array.from({{length:n}},(_,i)=>rows(i)).join('');\
+const t=L[q.get('list')]||I[q.get('intent')];const seg=location.pathname.split('/').filter(Boolean);\
+if(t)b.innerHTML='<h2></h2>'+sk(10),b.firstChild.textContent=t;\
+else if(q.get('place')||q.get('compare')||seg[0]==='places'||(seg.length===2&&seg[0]!=='3d'))b.innerHTML='<span class=\"tt\"></span>'+sk(6)}})()",
+        lists = lists.join(","),
+        intents = intents.join(","),
     )
 }
 
@@ -476,7 +579,8 @@ fn page(assets: &Assets, island: &str) -> String {
 <script>{pick}</script>
 </head>
 <body>
-<div id="shell" aria-hidden="true">{island}<div class="sp"><div class="hd"></div><div class="wm"><i></i>LEONIDA ATLAS</div><div class="sf">Search Leonida</div></div></div>
+<div id="shell" aria-hidden="true">{island}{markup}</div>
+<script>{placeholder}</script>
 <div id="atlas" data-route="" data-atlas="{atlas}" data-basemap="{basemap}"></div>
 <noscript><main><h1>Leonida Atlas</h1><p>{DESCRIPTION}</p><p>The map needs JavaScript. Everything in it is also in plain pages and APIs: <a href="/llms.txt">llms.txt</a>, <a href="/index.md">Markdown</a>, <a href="/api/docs">the HTTP API</a>, <a href="/about">about</a>.</p></main></noscript>
 <script type="module">{load}</script>
@@ -490,6 +594,8 @@ fn page(assets: &Assets, island: &str) -> String {
         faces = font_faces(),
         themes = theme_css(),
         shell = shell_css(),
+        markup = shell_markup(),
+        placeholder = placeholder_script(),
         pick = theme_script(),
         atlas = assets.atlas,
         basemap = assets.basemap,
@@ -529,6 +635,12 @@ mod tests {
             r#"@font-face{font-family:"Atlas Display";src:url(/fonts/atlas-display-2.woff2)"#
         ));
         assert!(html.contains(r#"<link rel="preload" href="/fonts/atlas-text-2.woff2""#));
+        // The first paint's header is the app's: the wordmark, the field and the position plate.
+        assert!(html.contains("<span>Leonida Atlas</span>"));
+        assert!(html.contains(r#"<div class="me"><svg"#));
+        // Deep links name their list or answer before the app draws.
+        assert!(html.contains(r#""vehicles":"Vehicles""#));
+        assert!(html.contains(r#""plan":"Plan by chapter""#));
     }
 
     #[test]
