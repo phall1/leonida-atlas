@@ -4,10 +4,12 @@ Leonida Atlas as one Rust app: Rune on WebGPU (WebGL2 fallback), every query ans
 browser from `atlas.bin`. It replaces the TS web client (`src/web/`) and the 3D page
 (`src/world/App.ts`).
 
-- **Data.** `/data/atlas-version.json` names the bundle's sha256; `/data/atlas.bin` is fetched
-  once per version and kept in the Cache API (`leonida-atlas-data`), so a repeat visit decodes
-  from disk. `atlas_core::Atlas` answers search, suggest, nearby, places, entities, routes and
-  the planner locally, on every keystroke.
+- **Data.** The mount names the content-hashed bundle and basemap (`data-atlas`,
+  `data-basemap`, written by `atlas-shell`); both are immutable, so a repeat visit reads them
+  from the HTTP cache. The shell page starts the basemap with the wasm and the bundle the moment
+  the wasm has arrived, and the app decodes the bundle after the map's first frame.
+  `atlas_core::Atlas` answers search, suggest, nearby, places, entities, routes and the planner
+  locally, on every keystroke.
 - **Map and world.** `atlas-map` paints the 2D map and `atlas-world` the 3D world, each into its
   own effect slot, from one compositor (`compositor.rs`). The world's renderer starts the first
   time the 3D view opens. Both take their palettes from `atlas-theme` (`palette.rs`).
@@ -34,14 +36,21 @@ Escape goes back (in 3D, back to the map), V flies the drone.
 A page mounts the app with:
 
 ```html
-<div id="atlas" data-route="/vehicles/thrax"></div>
-<script type="module">import init from "/app/app.js"; await init({ module_or_path: "/app/app_bg.wasm" })</script>
+<div id="atlas" data-route="/vehicles/thrax" data-atlas="/data/atlas.<hash>.bin" data-basemap="/data/basemap.<hash>.bin"></div>
+<script type="module">import init from "/app/app.<hash>.js"; await init({ module_or_path: "/app/app_bg.<hash>.wasm" })</script>
 ```
 
 `data-route` wins over the page's URL, so a prerendered record page can open the app at its own
-record. `dist/index.html` (written by `atlas-shell`) is the reference: the meta, Open Graph and
-agent links (`llms.txt`, `index.md`, the API), a first paint in the theme's colours, and the
-loader that lifts it once Rune's canvas draws.
+record. Without `data-atlas` and `data-basemap` the app reads `/data/atlas.bin` and
+`/data/basemap.bin`. `dist/index.html` (written by `atlas-shell`) is the reference: the meta,
+Open Graph and agent links (`llms.txt`, `index.md`, the API), the preloads, a first paint in the
+theme's colours with the island outlined where the map will frame it, and the loader that lifts
+it once the map has drawn (`atlas-map` and Rune's `web.handover.drawn` marks).
+
+`atlas-shell` also fingerprints the files: `app.js` and `app_bg.wasm` become `app.<hash>.js` and
+`app_bg.<hash>.wasm`, the data packs get hashed copies beside their stable names, and the wasm
+and the packs get brotli-11 twins (`<file>.br`) that the Worker serves as they are (brotli 11 is
+25–30% smaller than the edge's on-the-fly compression).
 
 ## Build and serve
 
@@ -83,5 +92,5 @@ cargo gc build -p atlas-app --target wasm32-unknown-unknown
 | `scene.rs`, `palette.rs` | the map's points and the theme's palettes for map and world |
 | `ui/` | the view: side panel or sheet, cards, lists, HUD |
 | `compositor.rs` | the map and world painted under the UI |
-| `platform.rs` | browser glue: storage, Cache API, fetch, share, timing marks |
+| `platform.rs` | browser glue: storage, the mount's data attributes, fetch, share, timing marks |
 | `bin/shell.rs` | writes `dist/index.html` |

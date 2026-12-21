@@ -59,8 +59,14 @@ mod web {
 
     /// The route a prerendered page hands the app (`<div id="atlas" data-route="/vehicles/thrax">`).
     pub fn data_route() -> Option<String> {
+        mount_data("route")
+    }
+
+    /// A `data-<name>` attribute of the mount, when set and not empty.
+    pub fn mount_data(name: &str) -> Option<String> {
         let el = web_sys::window()?.document()?.get_element_by_id("atlas")?;
-        el.get_attribute("data-route").filter(|r| !r.is_empty())
+        el.get_attribute(&format!("data-{name}"))
+            .filter(|r| !r.is_empty())
     }
 
     pub fn origin() -> String {
@@ -97,65 +103,30 @@ mod web {
         Ok(js_sys::Uint8Array::new(&buffer).to_vec())
     }
 
-    pub async fn fetch_text(url: &str) -> Result<String, String> {
-        let r = response(url).await?;
-        let text = JsFuture::from(r.text().map_err(|e| format!("{e:?}"))?)
-            .await
-            .map_err(|e| format!("{e:?}"))?;
-        text.as_string().ok_or_else(|| "not text".to_owned())
-    }
-
     pub async fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
         bytes_of(response(url).await?).await
     }
 
-    /// The Cache API's store for the app's data (absent on insecure origins and old browsers).
-    async fn cache() -> Option<web_sys::Cache> {
-        let caches = web_sys::window()?.caches().ok()?;
-        let open = JsFuture::from(caches.open("leonida-atlas-data"))
-            .await
-            .ok()?;
-        open.dyn_into().ok()
-    }
-
-    /// `url` from the Cache API when it holds it under `key` (the bundle's sha256), else fetched
-    /// and stored there, with older versions dropped. Repeat visits read no network at all.
-    pub async fn cached_bytes(url: &str, key: &str) -> Result<(Vec<u8>, bool), String> {
-        let cached_url = format!("{url}?v={key}");
-        let Some(cache) = cache().await else {
-            return Ok((fetch_bytes(&cached_url).await?, false));
-        };
-        if let Ok(hit) = JsFuture::from(cache.match_with_str(&cached_url)).await
-            && let Ok(r) = hit.dyn_into::<web_sys::Response>()
-        {
-            return Ok((bytes_of(r).await?, true));
-        }
-        let r = response(&cached_url).await?;
-        let copy = r.clone().map_err(|e| format!("{e:?}"))?;
-        let bytes = bytes_of(r).await?;
-        drop_stale(&cache, url).await;
-        let _ = JsFuture::from(cache.put_with_str(&cached_url, &copy)).await;
-        Ok((bytes, false))
-    }
-
-    async fn drop_stale(cache: &web_sys::Cache, url: &str) {
-        let Ok(list) = JsFuture::from(cache.keys()).await else {
+    /// Waits for the shell page's `atlasFirstFrame` promise (the map's first GPU frame); returns
+    /// at once without a shell page.
+    pub async fn first_frame() {
+        let global = js_sys::global();
+        let Ok(promise) = js_sys::Reflect::get(&global, &JsValue::from_str("atlasFirstFrame"))
+        else {
             return;
         };
-        let list: js_sys::Array = list.unchecked_into();
-        for request in list.iter() {
-            let Ok(request) = request.dyn_into::<web_sys::Request>() else {
-                continue;
-            };
-            if request
-                .url()
-                .split('?')
-                .next()
-                .is_some_and(|u| u.ends_with(url.trim_start_matches('.')))
-            {
-                let _ = JsFuture::from(cache.delete_with_request(&request)).await;
-            }
+        if let Ok(promise) = promise.dyn_into::<js_sys::Promise>() {
+            let _ = JsFuture::from(promise).await;
         }
+    }
+
+    /// Deletes the Cache API store earlier versions kept the bundle in (12 MB per visitor); the
+    /// HTTP cache holds the content-hashed bundle now.
+    pub fn drop_legacy_cache() {
+        let Some(caches) = web_sys::window().and_then(|w| w.caches().ok()) else {
+            return;
+        };
+        let _ = caches.delete("leonida-atlas-data");
     }
 
     /// The share sheet where there is one, else the clipboard. Returns what happened.

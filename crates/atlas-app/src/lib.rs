@@ -24,8 +24,9 @@ use rune::{App, AppSpec, Key, KeyEvent, Tx};
 use model::{Mode, State};
 use route::Route;
 
-/// Where the bundle and its version live, relative to the site's root.
-pub const VERSION_URL: &str = "/data/atlas-version.json";
+/// Where the bundle and the basemap live, relative to the site's root. The shell page names
+/// their immutable, content-hashed copies on the mount (`data-atlas`, `data-basemap`); these
+/// stable URLs are the fallback for a mount without them.
 pub const BUNDLE_URL: &str = "/data/atlas.bin";
 pub const BASEMAP_URL: &str = "/data/basemap.bin";
 pub const WORLD_BASE: &str = "/3d";
@@ -130,8 +131,9 @@ pub fn start() {
     app.run();
 }
 
-/// Fetching the data: the bundle (from the Cache API when its version is unchanged) and the
-/// basemap, each landing in the state when it arrives.
+/// Fetching the data: the bundle and the basemap, each landing in the state when it arrives.
+/// The shell page has already started them (the basemap with the wasm, the bundle once the wasm
+/// is in), and their URLs are content-hashed, so a repeat visit reads them from the HTTP cache.
 mod load {
     use rune::App;
 
@@ -144,40 +146,42 @@ mod load {
         let own = handle.clone();
         handle.update(move |s: &mut State, _| s.handle = Some(own));
         let map = handle.clone();
+        let basemap_url =
+            platform::mount_data("basemap").unwrap_or_else(|| crate::BASEMAP_URL.into());
+        let bundle_url = platform::mount_data("atlas").unwrap_or_else(|| crate::BUNDLE_URL.into());
         js_sys::futures::spawn_local(async move {
-            match platform::fetch_bytes(crate::BASEMAP_URL).await {
+            match platform::fetch_bytes(&basemap_url).await {
                 Ok(bytes) => {
                     platform::mark("basemap-fetched");
-                    map.update(move |s: &mut State, _| s.land_basemap(&bytes));
+                    map.update(move |s: &mut State, _| {
+                        s.land_basemap(&bytes);
+                        // The shell page lifts its island once the map has drawn this.
+                        platform::mark("atlas-map");
+                    });
                 }
                 Err(e) => platform::log(&format!("basemap: {e}")),
             }
         });
         js_sys::futures::spawn_local(async move {
-            match bundle().await {
+            match bundle(&bundle_url).await {
                 Ok(atlas) => handle.update(move |s: &mut State, _| {
                     s.land(atlas);
                     platform::mark("atlas-interactive");
                 }),
                 Err(e) => handle.update(move |s: &mut State, _| s.fail(e)),
             }
+            platform::drop_legacy_cache();
         });
     }
 
     #[cfg(target_arch = "wasm32")]
-    async fn bundle() -> Result<atlas_core::Atlas, String> {
+    async fn bundle(url: &str) -> Result<atlas_core::Atlas, String> {
         use crate::platform;
-        let version = platform::fetch_text(crate::VERSION_URL).await?;
-        let key = serde_json::from_str::<serde_json::Value>(&version)
-            .ok()
-            .and_then(|v| v.get("sha256").and_then(|s| s.as_str()).map(str::to_owned))
-            .unwrap_or_default();
-        let (bytes, cached) = platform::cached_bytes(crate::BUNDLE_URL, &key).await?;
-        platform::mark(if cached {
-            "atlas-from-cache"
-        } else {
-            "atlas-fetched"
-        });
+        let bytes = platform::fetch_bytes(url).await?;
+        platform::mark("atlas-fetched");
+        // The bundle usually arrives before the GPU is up; decoding it then would hold the
+        // map's first frame back. The places land a moment after the island instead.
+        platform::first_frame().await;
         let atlas = atlas_core::Atlas::from_bytes(&bytes).map_err(|e| e.to_string())?;
         platform::mark("atlas-decoded");
         Ok(atlas)

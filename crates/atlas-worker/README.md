@@ -48,7 +48,7 @@ Without `--features embedded`, the Worker fetches `/data/atlas.bin` from `ASSETS
   "assets": {
     "directory": "dist",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*", "!/api/docs", "!/api/docs.md", "!/api/openapi.json", "!/api/layers/*", "!/api/v1/layers/*", "/mcp", "/mcp/*", "/places/*", "/a2a", "/.well-known/search"]
+    "run_worker_first": ["/api/*", "!/api/docs", "!/api/docs.md", "!/api/openapi.json", "!/api/layers/*", "!/api/v1/layers/*", "/mcp", "/mcp/*", "/places/*", "/a2a", "/.well-known/search", "/app/*.wasm", "/data/*.bin"]
     // not_found_handling: leave it unset ("none"), or "404-page" once dist has a 404.html.
     // Never "single-page-application": /places/* must reach the Worker.
   },
@@ -58,6 +58,8 @@ Without `--features embedded`, the Worker fetches `/data/atlas.bin` from `ASSETS
 ```
 
 A static path under `/api` must be excluded with `!`, or the Worker answers it and the `_headers` rules never apply (`atlas-site/tests/site.rs` checks the list). `!` patterns take precedence over the positive ones, and order does not matter ([Cloudflare docs](https://developers.cloudflare.com/workers/static-assets/binding/#run_worker_first)). `/api/*` does not match a bare `/api`. A path that matches no pattern can still invoke the Worker when no file matches and `not_found_handling` is `"none"`. The Worker then passes it to `ASSETS`, which returns the 404. `dist/data/atlas.bin` must exist before the Worker is built when `embedded` is on.
+
+`/app/*.wasm` and `/data/*.bin` come to the Worker so it can serve their brotli-11 twins (`<path>.br`, written by `atlas-shell`) as they are, with `Content-Encoding: br` and `encodeBody: "manual"`: the edge compresses on the fly at about quality 4, which leaves 25–30% on the table for these files (the wasm is 4.1 MB at quality 11). A client without brotli, or a file without a twin, gets the asset. The Worker sets the headers itself (`_headers` does not apply to its answers): immutable for content-hashed names. The deploy's live smoke test checks that both arrive as brotli and decode to the real files.
 
 ## Tests
 

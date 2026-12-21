@@ -60,23 +60,20 @@ fn page_rules(pattern: &str) -> Vec<Rule> {
     vec![html, md]
 }
 
+const IMMUTABLE: &str = "Cache-Control: public, max-age=31536000, immutable";
+
 fn asset_rules() -> Vec<Rule> {
+    let stable = ["Cache-Control: public, max-age=300"];
     vec![
-        rule(
-            "/assets/*",
-            &["Cache-Control: public, max-age=31536000, immutable"],
-        ),
-        rule(
-            "/fonts/*",
-            &["Cache-Control: public, max-age=31536000, immutable"],
-        ),
+        rule("/assets/*", &[IMMUTABLE]),
+        rule("/fonts/*", &[IMMUTABLE]),
         // The app's JS snippets live in content-addressed folders (`snippets/<crate>-<hash>/`),
-        // so a new build has new paths. `app.js` and `app_bg.wasm` keep their names (the shell
-        // asks for them with `?v=<hash>`) and revalidate.
-        rule(
-            "/app/snippets/*",
-            &["Cache-Control: public, max-age=31536000, immutable"],
-        ),
+        // and atlas-shell names the app's entry points by their hash (`app.<hash>.js`,
+        // `app_bg.<hash>.wasm`), so a new build has new paths. The Worker serves the wasm's
+        // brotli-11 twin with the same header (`atlas-worker` `precompressed`).
+        rule("/app/snippets/*", &[IMMUTABLE]),
+        rule("/app/app.*.js", &[IMMUTABLE]),
+        rule("/app/app_bg.*.wasm", &[IMMUTABLE]),
         rule("/icons/*", &["Cache-Control: public, max-age=86400"]),
         rule(
             "/manifest.webmanifest",
@@ -86,14 +83,13 @@ fn asset_rules() -> Vec<Rule> {
             ],
         ),
         rule("/*.wasm", &["Content-Type: application/wasm"]),
-        // Data packs are not content-hashed, so they revalidate after five minutes.
-        rule(
-            "/data/*",
-            &[
-                "Cache-Control: public, max-age=300",
-                "Access-Control-Allow-Origin: *",
-            ],
-        ),
+        rule("/data/*", &["Access-Control-Allow-Origin: *"]),
+        // The stable data URLs revalidate after five minutes; the hashed copies the app loads
+        // (`atlas.<hash>.bin`, `basemap.<hash>.bin`; only they have two dots) never change.
+        rule("/data/atlas.bin", &stable),
+        rule("/data/basemap.bin", &stable),
+        rule("/data/atlas-version.json", &stable),
+        rule("/data/*.*.bin", &[IMMUTABLE]),
         // Binary packs: Cloudflare compresses only listed types, not
         // application/octet-stream; served as protobuf they travel brotli-compressed.
         rule("/data/*.bin", &["Content-Type: application/x-protobuf"]),

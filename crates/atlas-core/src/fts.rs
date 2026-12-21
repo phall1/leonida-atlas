@@ -167,8 +167,11 @@ impl SearchIndex {
         index
     }
 
-    /// Restores absolute document numbers after decoding.
+    /// Restores absolute document numbers and term offsets after decoding.
     pub(crate) fn undelta(&mut self) {
+        for i in 1..self.offsets.len() {
+            self.offsets[i] += self.offsets[i - 1];
+        }
         for t in 0..self.terms.len() {
             let (start, end) = (self.offsets[t] as usize, self.offsets[t + 1] as usize);
             for i in start + 1..end {
@@ -177,13 +180,17 @@ impl SearchIndex {
         }
     }
 
-    /// Re-applies delta encoding before writing.
+    /// Re-applies delta encoding before writing: document numbers within each term, and the
+    /// term offsets as posting-list lengths.
     pub(crate) fn delta(&mut self) {
         for t in 0..self.terms.len() {
             let (start, end) = (self.offsets[t] as usize, self.offsets[t + 1] as usize);
             for i in (start + 1..end).rev() {
                 self.docs[i] -= self.docs[i - 1];
             }
+        }
+        for i in (1..self.offsets.len()).rev() {
+            self.offsets[i] -= self.offsets[i - 1];
         }
     }
 

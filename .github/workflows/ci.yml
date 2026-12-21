@@ -82,4 +82,16 @@ jobs:
           curl -fsS --retry 5 --retry-delay 5 --retry-all-errors https://gta.phall.io/api/health
           curl -fsS https://gta.phall.io/llms.txt | head -1
           curl -fsS 'https://gta.phall.io/api/v1/entities?type=chapter&limit=1' > /dev/null
-          curl -fsS -o /dev/null https://gta.phall.io/app/app_bg.wasm
+          # The app's hashed wasm and atlas: the Worker's brotli-11 twins must arrive as br
+          # and decode to the real files (a double encoding would break the app).
+          page=$(curl -fsS https://gta.phall.io/)
+          paths=$(grep -oE '/(app/app_bg|data/atlas)\.[0-9a-f]{16}\.(wasm|bin)' <<<"$page" | sort -u)
+          [[ $(grep -c . <<<"$paths") == 2 ]] || { echo "the page names no hashed wasm and atlas: $paths"; exit 1; }
+          for path in $paths; do
+            headers=$(curl -fsS -D - -o /dev/null -H 'Accept-Encoding: br' "https://gta.phall.io$path" | tr -d '\r')
+            grep -qix 'content-encoding: br' <<<"$headers" || { echo "$path is not brotli: $headers"; exit 1; }
+            curl -fsS --compressed -o asset "https://gta.phall.io$path"
+            magic=$(head -c 4 asset | od -An -tx1 | tr -d ' \n')
+            [[ $magic == 0061736d || $magic == 41544c53 ]] || { echo "$path decodes to $magic"; exit 1; }
+            echo "ok $path ($(wc -c < asset) bytes)"
+          done

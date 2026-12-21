@@ -14,6 +14,14 @@ rune-gpu = { git = "https://github.com/anomalyco/rune", rev = "07413d80d420eb400
 wasm-bindgen = "0.2"
 bytemuck = { version = "1", features = ["derive"] }
 
+# atlas-shell compresses the app and data with brotli 11 in a debug build; optimise the codec.
+[profile.dev.package.brotli]
+opt-level = 3
+[profile.dev.package.alloc-no-stdlib]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3
+
 [profile.release]
 opt-level = "z"
 lto = true

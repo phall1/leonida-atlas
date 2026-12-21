@@ -5,12 +5,104 @@ use crate::wire::{FactValue, Num, OrderedMap, Scalar, skip_none};
 use serde::{Deserialize, Serialize};
 
 /// Game world metres: x east, y north, z up.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+///
+/// JSON keeps `{x, y, z?}`. The bundle (any non-human-readable format) writes whole centimetres
+/// as zigzag varints, which is how the data is recorded; anything finer travels as raw `f64`s.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Position {
     pub x: Num,
     pub y: Num,
-    #[serde(default, skip_serializing_if = "skip_none")]
     pub z: Option<Num>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename = "Position")]
+struct PositionJson {
+    x: Num,
+    y: Num,
+    #[serde(default, skip_serializing_if = "skip_none")]
+    z: Option<Num>,
+}
+
+/// A position in the bundle. Centimetres decode to exactly the `f64` they came from.
+#[derive(Serialize, Deserialize)]
+enum PositionBin {
+    Cm(i64, i64),
+    CmZ(i64, i64, i64),
+    Raw(f64, f64, Option<f64>),
+}
+
+/// `v` in whole centimetres, when `cm / 100.0` gives back the very same bits.
+fn centimetres(v: f64) -> Option<i64> {
+    let cm = (v * 100.0).round();
+    if cm.is_nan() || cm.abs() >= 9.0e15 {
+        return None;
+    }
+    let cm = cm as i64;
+    (metres(cm).0.to_bits() == v.to_bits()).then_some(cm)
+}
+
+fn metres(cm: i64) -> Num {
+    Num(cm as f64 / 100.0)
+}
+
+impl From<&Position> for PositionBin {
+    fn from(p: &Position) -> Self {
+        let (x, y) = (centimetres(p.x.0), centimetres(p.y.0));
+        match (x, y, p.z.map(|z| centimetres(z.0))) {
+            (Some(x), Some(y), None) => PositionBin::Cm(x, y),
+            (Some(x), Some(y), Some(Some(z))) => PositionBin::CmZ(x, y, z),
+            _ => PositionBin::Raw(p.x.0, p.y.0, p.z.map(|z| z.0)),
+        }
+    }
+}
+
+impl From<PositionBin> for Position {
+    fn from(p: PositionBin) -> Self {
+        match p {
+            PositionBin::Cm(x, y) => Position {
+                x: metres(x),
+                y: metres(y),
+                z: None,
+            },
+            PositionBin::CmZ(x, y, z) => Position {
+                x: metres(x),
+                y: metres(y),
+                z: Some(metres(z)),
+            },
+            PositionBin::Raw(x, y, z) => Position {
+                x: Num(x),
+                y: Num(y),
+                z: z.map(Num),
+            },
+        }
+    }
+}
+
+impl Serialize for Position {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        if s.is_human_readable() {
+            PositionJson {
+                x: self.x,
+                y: self.y,
+                z: self.z,
+            }
+            .serialize(s)
+        } else {
+            PositionBin::from(self).serialize(s)
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Position {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        if d.is_human_readable() {
+            let PositionJson { x, y, z } = PositionJson::deserialize(d)?;
+            Ok(Position { x, y, z })
+        } else {
+            PositionBin::deserialize(d).map(Position::from)
+        }
+    }
 }
 
 impl Position {

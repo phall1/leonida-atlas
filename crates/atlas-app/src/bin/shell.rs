@@ -1,27 +1,46 @@
 //! Writes the app's shell page, `<dist>/index.html`: the title, description, Open Graph tags and
 //! the links agents read (llms.txt, the Markdown twin, the API), a first paint in the theme's own
-//! colours (the sea and the panel as they will arrive), and the mount:
+//! colours (the sea, the island where the map will frame it, and the panel as they will arrive),
+//! and the mount:
 //!
 //! ```html
-//! <div id="atlas" data-route="/"></div>
-//! <script type="module" src="/app/app.js"></script>  <!-- via the loader below -->
+//! <div id="atlas" data-route="/" data-atlas="/data/atlas.<hash>.bin" data-basemap="…"></div>
+//! <script type="module">import init from '/app/app.<hash>.js'; …</script>
 //! ```
 //!
 //! A prerendered page opens the app at its own record by writing its path into `data-route`.
 //!
-//! Usage: `atlas-shell [--dist dist]`, after `web-build.sh atlas-app --out <dist>/app`, whose
-//! `index.html` carries the cache-busting versions of `app.js` and `app_bg.wasm`.
+//! Before writing the page it fingerprints what the page loads ([`fingerprint`]): `app.js` and
+//! `app_bg.wasm` are renamed to `app.<hash>.js` and `app_bg.<hash>.wasm`, the data packs get
+//! hashed copies beside their stable names (`/data/atlas.bin` stays for API clients and the
+//! Worker), and the wasm and the packs get a brotli-11 `.br` twin that the Worker serves as is.
+//! Every hashed file is immutable, so a repeat visit loads nothing but this page.
+//!
+//! Usage: `atlas-shell [--dist dist]`, after `web-build.sh atlas-app --out <dist>/app` and the
+//! data packs in `<dist>/data`.
 
 use std::fmt::Write as _;
-use std::path::PathBuf;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 
+use atlas_map::basemap::{Basemap, LineClass};
 use atlas_theme::{THEME_KEY, THEME_PARAM, Theme};
+use sha2::{Digest, Sha256};
 
 const TITLE: &str = "Leonida Atlas · GTA VI map, data API and MCP server";
 const DESCRIPTION: &str = "Open GTA VI data for people and AI agents: every known place in Leonida plus vehicles, robbery targets, missions, chapters, properties and characters, each fact with its source and verification status. Interactive map, HTTP API, MCP server and plain pages.";
 const OG_DESCRIPTION: &str =
     "Every known place in GTA VI: fastest cars, biggest scores, collectible hunts and routes.";
 const SITE: &str = "https://gta.phall.io";
+
+/// What the page loads, by URL.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Assets {
+    js: String,
+    wasm: String,
+    atlas: String,
+    basemap: String,
+}
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -31,30 +50,242 @@ fn main() {
             dist = args.next().map(PathBuf::from).unwrap_or(dist);
         }
     }
-    let built = std::fs::read_to_string(dist.join("app/index.html")).unwrap_or_default();
-    let js = version(&built, "app.js?v=");
-    let wasm = version(&built, "app_bg.wasm?v=");
-    let page = page(&js, &wasm);
-    let out = dist.join("index.html");
-    if let Err(e) = std::fs::write(&out, page) {
-        eprintln!("atlas-shell: {}: {e}", out.display());
+    if let Err(e) = run(&dist) {
+        eprintln!("atlas-shell: {e}");
         std::process::exit(1);
     }
+}
+
+fn run(dist: &Path) -> Result<(), String> {
+    let assets = Assets {
+        js: fingerprint(dist, "app/app.js", Keep::Rename, false)?,
+        wasm: fingerprint(dist, "app/app_bg.wasm", Keep::Rename, true)?,
+        atlas: fingerprint(dist, "data/atlas.bin", Keep::Copy, true)?,
+        basemap: fingerprint(dist, "data/basemap.bin", Keep::Copy, true)?,
+    };
+    let island = std::fs::read(dist.join("data/basemap.bin"))
+        .ok()
+        .and_then(|bytes| Basemap::from_bytes(&bytes).ok())
+        .map(|map| island_svg(&map));
+    let page = page(&assets, island.as_deref().unwrap_or(""));
+    let out = dist.join("index.html");
+    std::fs::write(&out, page).map_err(|e| format!("{}: {e}", out.display()))?;
     // The build's own page would shadow nothing, but keep one entry point.
     let _ = std::fs::remove_file(dist.join("app/index.html"));
     println!("atlas-shell: wrote {}", out.display());
+    Ok(())
 }
 
-/// The `?v=` token after `marker` in the build's page, or empty.
-fn version(html: &str, marker: &str) -> String {
-    html.split_once(marker)
-        .map(|(_, rest)| {
-            rest.chars()
-                .take_while(char::is_ascii_alphanumeric)
-                .collect()
-        })
-        .unwrap_or_default()
+// ------------------------------------------------------------------ fingerprinting
+
+/// Whether the unhashed file stays: the app's files go, the data packs keep their stable URLs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Keep {
+    Rename,
+    Copy,
 }
+
+/// `name.ext` → `name.<16 hex of sha256>.ext` in the same folder; returns the URL path. Older
+/// hashed versions are removed. With `compress`, writes a brotli-11 twin, `<hashed>.br`.
+fn fingerprint(dist: &Path, rel: &str, keep: Keep, compress: bool) -> Result<String, String> {
+    let path = dist.join(rel);
+    let dir = path.parent().ok_or("no folder")?.to_path_buf();
+    let file = path.file_name().and_then(|n| n.to_str()).ok_or("no name")?;
+    let (stem, ext) = file.rsplit_once('.').ok_or("no extension")?;
+    let hashed = match std::fs::read(&path) {
+        Ok(bytes) => {
+            let name = format!("{stem}.{}.{ext}", hash16(&bytes));
+            let target = dir.join(&name);
+            if !target.exists() {
+                std::fs::write(&target, &bytes).map_err(|e| format!("{name}: {e}"))?;
+            }
+            if keep == Keep::Rename {
+                let _ = std::fs::remove_file(&path);
+            }
+            name
+        }
+        // Renamed by an earlier run: the one hashed version left is current.
+        Err(_) => hashed_versions(&dir, stem, ext)
+            .into_iter()
+            .next()
+            .ok_or_else(|| format!("{}: missing", path.display()))?,
+    };
+    for old in hashed_versions(&dir, stem, ext) {
+        if old != hashed {
+            let _ = std::fs::remove_file(dir.join(&old));
+            let _ = std::fs::remove_file(dir.join(format!("{old}.br")));
+        }
+    }
+    if compress {
+        let br = dir.join(format!("{hashed}.br"));
+        if !br.exists() {
+            let bytes = std::fs::read(dir.join(&hashed)).map_err(|e| e.to_string())?;
+            std::fs::write(&br, brotli11(&bytes)).map_err(|e| format!("{hashed}.br: {e}"))?;
+        }
+    }
+    let folder = rel.rsplit_once('/').map_or("", |(d, _)| d);
+    Ok(format!("/{folder}/{hashed}"))
+}
+
+fn hash16(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .take(8)
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Whether `name` is `stem.<16 hex>.ext`.
+fn is_hashed(name: &str, stem: &str, ext: &str) -> bool {
+    name.strip_prefix(stem)
+        .and_then(|r| r.strip_prefix('.'))
+        .and_then(|r| r.strip_suffix(ext))
+        .and_then(|r| r.strip_suffix('.'))
+        .is_some_and(|h| h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn hashed_versions(dir: &Path, stem: &str, ext: &str) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|name| is_hashed(name, stem, ext))
+        .collect()
+}
+
+/// Brotli at its best setting, with the largest window: what a CDN's on-the-fly compression
+/// (about quality 4) leaves on the table is 25–30% of these files.
+fn brotli11(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len() / 3);
+    {
+        let mut w = brotli::CompressorWriter::new(&mut out, 1 << 16, 11, 24);
+        w.write_all(bytes).expect("compressing into memory");
+    }
+    out
+}
+
+// ------------------------------------------------------------------ the island
+
+/// The island's outline as the map will first frame it: the coast rings of the basemap,
+/// simplified to [`ISLAND_TOLERANCE`] metres, in one path. The rings keep their GeoJSON winding
+/// (land anticlockwise, lakes clockwise), so the default nonzero fill cuts the lakes and fills
+/// where land polygons touch or overlap without seams.
+fn island_svg(map: &Basemap) -> String {
+    let b = map.bounds;
+    let q = ISLAND_QUANTUM;
+    let mut path = String::new();
+    for ring in map.polylines(LineClass::Coast) {
+        let points: Vec<[f64; 2]> = ring
+            .iter()
+            .map(|p| {
+                [
+                    f64::from(p[0]) + map.origin.0,
+                    f64::from(p[1]) + map.origin.1,
+                ]
+            })
+            .collect();
+        let simple = simplify(&points, ISLAND_TOLERANCE);
+        if simple.len() < 4 || extent(&simple) < 3.0 * ISLAND_TOLERANCE {
+            continue;
+        }
+        // SVG y runs down: north (game +y) is up.
+        let cell = |p: &[f64; 2]| {
+            (
+                ((p[0] - b.min_x) / q).round() as i64,
+                ((b.max_y - p[1]) / q).round() as i64,
+            )
+        };
+        let mut at = cell(&simple[0]);
+        let _ = write!(path, "M{} {}l", at.0, at.1);
+        for next in simple[1..].iter().map(cell) {
+            if next != at {
+                push_pair(&mut path, next.0 - at.0, next.1 - at.1);
+                at = next;
+            }
+        }
+        path.push('z');
+    }
+    let (w, h) = (
+        ((b.max_x - b.min_x) / q).round(),
+        ((b.max_y - b.min_y) / q).round(),
+    );
+    format!(
+        "<svg id=\"isl\" viewBox=\"0 0 {w} {h}\" preserveAspectRatio=\"xMidYMid meet\"><path d=\"{path}\"/></svg>"
+    )
+}
+
+/// The simplification tolerance, in metres: about half a CSS pixel where the island fills a
+/// desktop window, a device pixel or so on a 3x phone. It keeps the outline to ~16 KB on the
+/// wire; 6 m would double that for a difference nobody sees before the map replaces it.
+const ISLAND_TOLERANCE: f64 = 14.0;
+/// The path's grid, in metres.
+const ISLAND_QUANTUM: f64 = 8.0;
+
+/// Appends a relative `dx dy`, with separators only where the next number needs one.
+fn push_pair(path: &mut String, dx: i64, dy: i64) {
+    for v in [dx, dy] {
+        if v >= 0 && path.ends_with(|c: char| c.is_ascii_digit()) {
+            path.push(' ');
+        }
+        let _ = write!(path, "{v}");
+    }
+}
+
+fn extent(points: &[[f64; 2]]) -> f64 {
+    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+    for p in points {
+        for k in 0..2 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    (hi[0] - lo[0]).max(hi[1] - lo[1])
+}
+
+/// Douglas–Peucker: the fewest points within `tolerance` of the line.
+fn simplify(points: &[[f64; 2]], tolerance: f64) -> Vec<[f64; 2]> {
+    if points.len() < 3 {
+        return points.to_vec();
+    }
+    let mut keep = vec![false; points.len()];
+    let (first, last) = (0, points.len() - 1);
+    keep[first] = true;
+    keep[last] = true;
+    let mut stack = vec![(first, last)];
+    while let Some((a, b)) = stack.pop() {
+        let (mut far, mut index) = (0.0, a);
+        for i in a + 1..b {
+            let d = distance_to_segment(points[i], points[a], points[b]);
+            if d > far {
+                (far, index) = (d, i);
+            }
+        }
+        if far > tolerance {
+            keep[index] = true;
+            stack.push((a, index));
+            stack.push((index, b));
+        }
+    }
+    points
+        .iter()
+        .zip(keep)
+        .filter_map(|(p, k)| k.then_some(*p))
+        .collect()
+}
+
+fn distance_to_segment(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let length = dx * dx + dy * dy;
+    let t = if length == 0.0 {
+        0.0
+    } else {
+        (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length).clamp(0.0, 1.0)
+    };
+    (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy)
+}
+
+// ------------------------------------------------------------------ the page
 
 fn hex(c: rune::Color) -> String {
     let h = c.hex();
@@ -81,9 +312,10 @@ fn theme_css() -> String {
         let ui = t.ui();
         let _ = write!(
             css,
-            "html[data-theme=\"{}\"]{{--sea:{};--sheet:{};--raised:{};--rule:{};--text:{};--muted:{};--signal:{};--handle:{};color-scheme:{}}}",
+            "html[data-theme=\"{}\"]{{--sea:{};--land:{};--sheet:{};--raised:{};--rule:{};--text:{};--muted:{};--signal:{};--handle:{};color-scheme:{}}}",
             t.id(),
             linear_hex(t.map().water),
+            linear_hex(t.map().land),
             hex(ui.sheet),
             hex(ui.raised),
             hex(ui.rule),
@@ -116,7 +348,8 @@ fn font_faces() -> String {
     faces().iter().map(|(family, url)| format!("@font-face{{font-family:\"{family}\";src:url({url}) format(\"woff2\");font-display:swap}}")).collect()
 }
 
-/// `Theme::pick` in the page, so the first paint is already in the app's theme.
+/// `Theme::pick` in the page, so the first paint is already in the app's theme. It also drops
+/// the island where the map will not open on it: the 3D world and `?at=` links.
 fn theme_script() -> String {
     let light = Theme::all()
         .iter()
@@ -129,30 +362,38 @@ fn theme_script() -> String {
     format!(
         "(()=>{{const ids=[{ids}];let q=null,s=null;try{{q=new URLSearchParams(location.search).get(\"{THEME_PARAM}\");s=localStorage.getItem(\"{THEME_KEY}\")}}catch(e){{}}\
 const t=ids.includes(q)?q:ids.includes(s)?s:(\"{light}\"&&matchMedia(\"(prefers-color-scheme: light)\").matches?\"{light}\":\"{default}\");\
-document.documentElement.dataset.theme=t;const m=document.querySelector('meta[name=theme-color]');if(m)m.content=getComputedStyle(document.documentElement).getPropertyValue('--sea').trim()}})()",
+const d=document.documentElement;d.dataset.theme=t;if(location.pathname.startsWith(\"/3d\")||/[?&]at=/.test(location.search))d.dataset.away=\"\";\
+const m=document.querySelector('meta[name=theme-color]');if(m)m.content=getComputedStyle(d).getPropertyValue('--sea').trim()}})()",
         ids = ids.join(","),
         default = Theme::fallback().id(),
     )
 }
 
-/// The panel's resting shape, from the app's own constants (`model::PANEL_*`, `sheet::PEEK`).
+/// The panel's resting shape, from the app's own constants (`model::PANEL_*`, `sheet::PEEK`),
+/// and the island in the padded rectangle the map fits it to (`State::padding`).
 fn shell_css() -> String {
     let t = Theme::fallback();
     let r = t.radii();
+    let desk_left = atlas_app::model::PANEL_W + 2.0 * atlas_app::model::PANEL_MARGIN + 16.0;
+    let phone_bottom = atlas_app::sheet::PEEK + 12.0;
     format!(
         "html,body{{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;touch-action:pinch-zoom;background:var(--sea)}}\
-#shell{{position:fixed;inset:0;font:15px/1.3 {text};pointer-events:none;transition:opacity .18s}}\
+#shell{{position:fixed;inset:0;z-index:1;font:15px/1.3 {text};pointer-events:none;transition:opacity .18s}}\
 #shell.gone{{opacity:0}}\
+#isl{{position:absolute;left:{desk_left}px;top:28px;width:calc(100% - {desk_w}px);height:calc(100% - 56px);fill:var(--land)}}\
+html[data-away] #isl{{display:none}}\
 .sp{{position:absolute;left:{m}px;top:{m}px;bottom:{m}px;width:{w}px;background:var(--sheet);border:1px solid var(--rule);border-radius:{panel}px;box-sizing:border-box;padding:12px}}\
 .wm{{display:flex;align-items:center;gap:9px;height:24px;padding:0 4px;color:var(--text);font:600 15px/1 {display};letter-spacing:1.2px}}\
 .wm i{{width:10px;height:10px;border-radius:5px;background:var(--signal)}}\
 .sf{{margin-top:14px;height:44px;border-radius:{plate}px;background:var(--raised);border:1px solid var(--rule);color:var(--muted);display:flex;align-items:center;padding-left:42px;box-sizing:border-box}}\
 .hd{{display:none}}\
-@media (max-width:{phone}px){{.sp{{left:0;right:0;top:auto;bottom:0;width:auto;height:calc({peek}px + env(safe-area-inset-bottom));border-radius:{sheet}px {sheet}px 0 0;border:0;padding:0 12px}}.wm{{display:none}}.hd{{display:block;width:36px;height:5px;border-radius:3px;background:var(--handle);margin:10px auto 11px}}.sf{{margin-top:0;height:48px}}}}\
+@media (max-width:{phone}px){{#isl{{left:6px;top:64px;width:calc(100% - 12px);height:calc(100% - {phone_h}px)}}.sp{{left:0;right:0;top:auto;bottom:0;width:auto;height:calc({peek}px + env(safe-area-inset-bottom));border-radius:{sheet}px {sheet}px 0 0;border:0;padding:0 12px}}.wm{{display:none}}.hd{{display:block;width:36px;height:5px;border-radius:3px;background:var(--handle);margin:10px auto 11px}}.sf{{margin-top:0;height:48px}}}}\
 #atlas{{position:fixed;inset:0}}\
 noscript main{{position:relative;max-width:52rem;margin:0 auto;padding:2rem 1.25rem;color:var(--text);font:16px/1.55 system-ui,sans-serif}}noscript a{{color:var(--signal)}}",
         text = t.typography().text,
         display = t.typography().display,
+        desk_w = desk_left + 28.0,
+        phone_h = 64.0 + phone_bottom,
         m = atlas_app::model::PANEL_MARGIN,
         w = atlas_app::model::PANEL_W,
         panel = r.panel,
@@ -163,18 +404,47 @@ noscript main{{position:relative;max-width:52rem;margin:0 auto;padding:2rem 1.25
     )
 }
 
-/// Loads the app, then lifts the first paint once Rune's canvas has drawn.
-fn loader(js: &str, wasm: &str) -> String {
+/// Loads the app, then lifts the first paint: once the map has drawn the island (the basemap
+/// landed, `atlas-map`, and the GPU's first frame, Rune's `web.handover.drawn`), or as soon as
+/// the canvas is up where the page shows no island, and at the latest 4 s after the canvas.
+///
+/// The atlas download starts the moment the wasm's has finished (its resource timing entry), and
+/// the app's own fetch picks it up. `atlasFirstFrame` resolves at the first GPU frame (or 2.5 s
+/// after the app starts): the app decodes the atlas, a few hundred milliseconds on a phone, only
+/// then, so the map comes first.
+fn loader(a: &Assets) -> String {
     format!(
-        "import init from '/app/app.js?v={js}';\
+        "import init from '{js}';\
 performance.mark('atlas-shell');\
-const lift=()=>{{const s=document.getElementById('shell');if(!s)return;s.classList.add('gone');setTimeout(()=>s.remove(),220)}};\
-new MutationObserver((_,o)=>{{if(document.querySelector('canvas')){{o.disconnect();requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(lift,60)))}}}}).observe(document.body,{{childList:true,subtree:true}});\
-try{{await init({{module_or_path:'/app/app_bg.wasm?v={wasm}'}})}}catch(e){{console.error(e);const s=document.querySelector('#shell .sf');if(s)s.textContent='The atlas needs WebGPU or WebGL2: '+e}}"
+const d=document.documentElement,seen=new Set();let drawn;globalThis.atlasFirstFrame=new Promise(r=>drawn=r);\
+const lift=()=>{{const s=document.getElementById('shell');if(!s||s.classList.contains('gone'))return;s.classList.add('gone');setTimeout(()=>s.remove(),220)}},\
+soon=()=>requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(lift,60)));\
+new PerformanceObserver(l=>{{for(const e of l.getEntries()){{seen.add(e.name);if(e.name==='atlas-start')setTimeout(drawn,2500)}}if(seen.has('web.handover.drawn')){{drawn();if(seen.has('atlas-map'))soon()}}}}).observe({{type:'mark',buffered:true}});\
+new PerformanceObserver((l,o)=>{{if(l.getEntries().some(e=>e.name.endsWith('{wasm}'))){{o.disconnect();const p=document.createElement('link');p.rel='preload';p.as='fetch';p.crossOrigin='';p.href='{atlas}';document.head.append(p)}}}}).observe({{type:'resource',buffered:true}});\
+new MutationObserver((_,o)=>{{if(document.querySelector('canvas')){{o.disconnect();if('away'in d.dataset)soon();setTimeout(lift,4000)}}}}).observe(document.body,{{childList:true,subtree:true}});\
+try{{await init({{module_or_path:'{wasm}'}})}}catch(e){{drawn();console.error(e);const s=document.querySelector('#shell .sf');if(s)s.textContent='The atlas needs WebGPU or WebGL2: '+e}}",
+        js = a.js,
+        wasm = a.wasm,
+        atlas = a.atlas,
     )
 }
 
-fn page(js: &str, wasm: &str) -> String {
+/// What the first view needs starts at once: the wasm and the basemap. The atlas is not needed
+/// for the map's first frame, so it waits for the wasm (see [`loader`]) instead of taking a
+/// share of the bandwidth the wasm needs: on a 4G phone that brings the map seconds earlier,
+/// and the places arrive no later.
+fn preloads(a: &Assets) -> String {
+    format!(
+        "<link rel=\"modulepreload\" href=\"{js}\">\n\
+<link rel=\"preload\" href=\"{wasm}\" as=\"fetch\" type=\"application/wasm\" crossorigin fetchpriority=\"high\">\n\
+<link rel=\"preload\" href=\"{basemap}\" as=\"fetch\" crossorigin fetchpriority=\"high\">\n",
+        js = a.js,
+        wasm = a.wasm,
+        basemap = a.basemap,
+    )
+}
+
+fn page(assets: &Assets, island: &str) -> String {
     let night = Theme::fallback();
     format!(
         r#"<!doctype html>
@@ -198,15 +468,12 @@ fn page(js: &str, wasm: &str) -> String {
 <link rel="sitemap" type="application/xml" href="/sitemap.xml">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
-{fonts}<link rel="preload" href="/app/app_bg.wasm?v={wasm}" as="fetch" type="application/wasm" crossorigin>
-<link rel="preload" href="/data/atlas-version.json" as="fetch" crossorigin>
-<link rel="modulepreload" href="/app/app.js?v={js}">
-<style>{faces}{themes}{shell}</style>
+{preloads}{fonts}<style>{faces}{themes}{shell}</style>
 <script>{pick}</script>
 </head>
 <body>
-<div id="shell" aria-hidden="true"><div class="sp"><div class="hd"></div><div class="wm"><i></i>LEONIDA ATLAS</div><div class="sf">Search Leonida</div></div></div>
-<div id="atlas" data-route=""></div>
+<div id="shell" aria-hidden="true">{island}<div class="sp"><div class="hd"></div><div class="wm"><i></i>LEONIDA ATLAS</div><div class="sf">Search Leonida</div></div></div>
+<div id="atlas" data-route="" data-atlas="{atlas}" data-basemap="{basemap}"></div>
 <noscript><main><h1>Leonida Atlas</h1><p>{DESCRIPTION}</p><p>The map needs JavaScript. Everything in it is also in plain pages and APIs: <a href="/llms.txt">llms.txt</a>, <a href="/index.md">Markdown</a>, <a href="/api/docs">the HTTP API</a>, <a href="/about">about</a>.</p></main></noscript>
 <script type="module">{load}</script>
 </body>
@@ -214,12 +481,15 @@ fn page(js: &str, wasm: &str) -> String {
 "#,
         default = night.id(),
         sea = linear_hex(night.map().water),
+        preloads = preloads(assets),
         fonts = font_preloads(),
         faces = font_faces(),
         themes = theme_css(),
         shell = shell_css(),
         pick = theme_script(),
-        load = loader(js, wasm),
+        atlas = assets.atlas,
+        basemap = assets.basemap,
+        load = loader(assets),
     )
 }
 
@@ -227,17 +497,26 @@ fn page(js: &str, wasm: &str) -> String {
 mod tests {
     use super::*;
 
+    fn assets() -> Assets {
+        Assets {
+            js: "/app/app.84fa2b1d00000000.js".into(),
+            wasm: "/app/app_bg.e5169eb700000000.wasm".into(),
+            atlas: "/data/atlas.0123456789abcdef.bin".into(),
+            basemap: "/data/basemap.fedcba9876543210.bin".into(),
+        }
+    }
+
     #[test]
-    fn the_page_mounts_the_app_with_its_versions() {
-        let built = "import init from './app.js?v=84fa2b1d';\nawait init({ module_or_path: './app_bg.wasm?v=e5169eb7' });";
-        let (js, wasm) = (
-            version(built, "app.js?v="),
-            version(built, "app_bg.wasm?v="),
-        );
-        assert_eq!((js.as_str(), wasm.as_str()), ("84fa2b1d", "e5169eb7"));
-        let html = page(&js, &wasm);
-        assert!(html.contains(r#"<div id="atlas" data-route=""></div>"#));
-        assert!(html.contains("/app/app.js?v=84fa2b1d"));
+    fn the_page_mounts_the_app_with_its_hashed_assets() {
+        let html = page(&assets(), "<svg id=\"isl\"></svg>");
+        assert!(html.contains(r#"<div id="atlas" data-route="" data-atlas="/data/atlas.0123456789abcdef.bin" data-basemap="/data/basemap.fedcba9876543210.bin"></div>"#));
+        assert!(html.contains("import init from '/app/app.84fa2b1d00000000.js'"));
+        assert!(html.contains(r#"<link rel="preload" href="/app/app_bg.e5169eb700000000.wasm" as="fetch" type="application/wasm" crossorigin fetchpriority="high">"#));
+        // The atlas waits for the wasm; the basemap starts with it.
+        assert!(!html.contains(r#"<link rel="preload" href="/data/atlas."#));
+        assert!(html.contains("p.href='/data/atlas.0123456789abcdef.bin'"));
+        assert!(html.contains(r#"<link rel="preload" href="/data/basemap.fedcba9876543210.bin" as="fetch" crossorigin fetchpriority="high">"#));
+        assert!(html.contains(r#"<div id="shell" aria-hidden="true"><svg id="isl"></svg>"#));
         assert!(html.contains(r#"href="/index.md""#) && html.contains(r#"href="/llms.txt""#));
         for t in Theme::all() {
             assert!(html.contains(&format!("html[data-theme=\"{}\"]", t.id())));
@@ -246,5 +525,52 @@ mod tests {
             r#"@font-face{font-family:"Atlas Display";src:url(/fonts/atlas-display-2.woff2)"#
         ));
         assert!(html.contains(r#"<link rel="preload" href="/fonts/atlas-text-2.woff2""#));
+    }
+
+    #[test]
+    fn fingerprints_rename_or_copy_and_compress() {
+        let dist = std::env::temp_dir().join(format!("atlas-shell-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dist);
+        std::fs::create_dir_all(dist.join("app")).unwrap();
+        std::fs::create_dir_all(dist.join("data")).unwrap();
+        std::fs::write(dist.join("app/app.js"), "export default 1").unwrap();
+        std::fs::write(dist.join("data/atlas.bin"), vec![7u8; 5000]).unwrap();
+        std::fs::write(dist.join("data/atlas.00000000deadbeef.bin"), "stale").unwrap();
+        let js = fingerprint(&dist, "app/app.js", Keep::Rename, false).unwrap();
+        let bin = fingerprint(&dist, "data/atlas.bin", Keep::Copy, true).unwrap();
+        assert!(
+            is_hashed(js.trim_start_matches("/app/"), "app", "js"),
+            "{js}"
+        );
+        assert!(!dist.join("app/app.js").exists());
+        assert!(dist.join("data/atlas.bin").exists());
+        assert!(!dist.join("data/atlas.00000000deadbeef.bin").exists());
+        let br = std::fs::read(dist.join(format!("{}.br", bin.trim_start_matches('/')))).unwrap();
+        let mut back = Vec::new();
+        brotli::BrotliDecompress(&mut br.as_slice(), &mut back).unwrap();
+        assert_eq!(back, vec![7u8; 5000]);
+        // A second run finds the renamed file and changes nothing.
+        assert_eq!(
+            fingerprint(&dist, "app/app.js", Keep::Rename, false).unwrap(),
+            js
+        );
+        let _ = std::fs::remove_dir_all(&dist);
+    }
+
+    #[test]
+    fn simplification_keeps_corners_and_drops_wobble() {
+        let line = [[0.0, 0.0], [5.0, 0.5], [10.0, 0.0], [10.0, 10.0]];
+        assert_eq!(
+            simplify(&line, 1.0),
+            vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]]
+        );
+    }
+
+    #[test]
+    fn path_numbers_need_separators_only_before_positives() {
+        let mut p = String::from("M1 2l");
+        push_pair(&mut p, 3, -4);
+        push_pair(&mut p, -5, 6);
+        assert_eq!(p, "M1 2l3-4-5 6");
     }
 }
