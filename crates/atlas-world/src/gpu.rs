@@ -14,9 +14,9 @@ use rune_gpu as g;
 
 use crate::format::TileKey;
 use crate::math::{Aabb, Mat4};
-use crate::shadow::Cascades;
 use crate::mesh::{self, BuildingVertex, RoadVertex, TerrainVertex};
 use crate::palette::PALETTE_SLOTS;
+use crate::shadow::Cascades;
 use crate::trees::{self, Forest, Shapes, TreeInstance, TreeVertex};
 
 /// The offscreen frame's colour format: HDR, tone mapped when painted. Alpha carries the share
@@ -1304,7 +1304,12 @@ impl Gpu {
                 (d.key, ready(d.key)).hash(&mut h);
             }
             if c < 2 {
-                for d in self.lists.ground.iter().filter(|d| d.near && d.cascades & bit != 0) {
+                for d in self
+                    .lists
+                    .ground
+                    .iter()
+                    .filter(|d| d.near && d.cascades & bit != 0)
+                {
                     (d.key, ready(d.key)).hash(&mut h);
                 }
             }
@@ -1571,7 +1576,10 @@ impl Gpu {
 }
 
 /// Draws an indexed mesh, if there is one. Returns the triangles drawn.
-pub fn draw_indexed(pass: &mut g::RenderPass<'_>, mesh: Option<&(g::Buffer, g::Buffer, u32)>) -> u64 {
+pub fn draw_indexed(
+    pass: &mut g::RenderPass<'_>,
+    mesh: Option<&(g::Buffer, g::Buffer, u32)>,
+) -> u64 {
     let Some((vertices, indices, count)) = mesh else {
         return 0;
     };
@@ -1659,7 +1667,10 @@ impl Scaler {
     /// changed.
     pub fn frame(&mut self, now: f64, budget: f64) -> bool {
         let last = self.last.replace(now);
-        let Some(dt) = last.map(|l| now - l).filter(|dt| (0.0..PAUSE_MS).contains(dt)) else {
+        let Some(dt) = last
+            .map(|l| now - l)
+            .filter(|dt| (0.0..PAUSE_MS).contains(dt))
+        else {
             return false;
         };
         if budget <= 0.0 {

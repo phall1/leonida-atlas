@@ -737,7 +737,12 @@ fn record<'a>(
         ..Default::default()
     });
     pass.set_bind_group(0, &gpu.globals_group, &[]);
-    let ground = || gpu.lists.ground.iter().filter_map(|d| Some((buffers(d.key)?, d)));
+    let ground = || {
+        gpu.lists
+            .ground
+            .iter()
+            .filter_map(|d| Some((buffers(d.key)?, d)))
+    };
     let features = || gpu.lists.features.iter().filter_map(|d| buffers(d.key));
     let mut triangles = 0u64;
     pass.set_pipeline(&gpu.building);
