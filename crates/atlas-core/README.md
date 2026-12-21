@@ -85,7 +85,7 @@ The tests use the real `data/`. Ported from TypeScript:
 
 There is no `data-quality.test.ts` in the repo.
 
-`tests/fixtures/parity.json` pins the sha256 of `data/atlas.json` and `data/roads.json`, and of each TypeScript answer. When the data changes, the parity test skips itself. While the TypeScript engine still exists, regenerate the fixture with `bun crates/atlas-core/tests/fixtures/parity.ts`.
+`tests/fixtures/parity.json` pins the sha256 of `data/atlas.json` and `data/roads.json`, and of each TypeScript answer. When the data changes, the parity test skips itself. The TypeScript engine is retired, so the fixture is frozen: it proves parity for the data it was recorded on.
 
 ## Deltas from the TypeScript engine
 
