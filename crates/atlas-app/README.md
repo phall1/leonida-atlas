@@ -25,9 +25,13 @@ browser from `atlas.bin`. It replaces the TS web client (`src/web/`) and the 3D 
 | `/<type>/<key>` (`/vehicles/thrax`) | an entity's card |
 | `/?q=<words>` | search results |
 | `/?intent=cars\|scores\|flamingos\|plan[&chapter=1-5]` | an answer |
+| `/?list=<path>[&q=&f=&sort=&unknown=1&sel=<id>]` | a list with its text, filters (`key:min~max`, `key:yes`, `key:a\|b`, joined by `;`), sort (`-key` descends) and selection |
+| `/?compare=<id>,<id>[,…]` | up to four records side by side |
 
 Opening a card pushes history; Back and Forward reopen what the URL names. Keys: `/` searches,
-Escape goes back (in 3D, back to the map), V flies the drone.
+Escape goes back (in 3D, back to the map), V flies the drone, ⌘K (Ctrl K) opens the command
+palette, F opens a list's filters, and in a list Up/Down move between rows and C picks a row to
+compare.
 
 ## Mounting
 
@@ -79,9 +83,13 @@ cargo gc build -p atlas-app --target wasm32-unknown-unknown
 | `model.rs` | the state and every action (tested natively) |
 | `route.rs` | URLs in and out |
 | `format.rs` | numbers, statuses, fact lines, rankings and planner values |
+| `browse.rs` | the lists: kinds, filters, sorting, unknown handling, the URL codec (tested) |
+| `lists.rs` | list, comparison, palette and hunt actions on the state (tested) |
+| `command.rs` | the palette's actions and ranking (tested) |
+| `fuzzy.rs` | typo-tolerant matching with highlight ranges (tested) |
 | `sheet.rs` | the phone sheet's detents, projection and rubber band |
 | `scene.rs`, `palette.rs` | the map's points and the theme's palettes for map and world |
-| `ui/` | the view: side panel or sheet, cards, lists, HUD |
+| `ui/` | the view: side panel or sheet, cards, HUD; `list.rs` lists and filters, `compare.rs`, `palette.rs` |
 | `compositor.rs` | the map and world painted under the UI |
 | `platform.rs` | browser glue: storage, Cache API, fetch, share, timing marks |
 | `bin/shell.rs` | writes `dist/index.html` |

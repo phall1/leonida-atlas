@@ -7,9 +7,13 @@
 //! - Mounting: a page with `<div id="atlas" data-route="/vehicles/thrax">` and
 //!   `<script type="module" src="/app/app.js">` opens the app at that route (see README).
 
+pub mod browse;
+pub mod command;
 pub mod compositor;
 pub mod format;
+pub mod fuzzy;
 pub mod icons;
+pub mod lists;
 pub mod model;
 pub mod palette;
 pub mod platform;
@@ -89,7 +93,15 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
     }
     match &e.key {
         Key::Text(t) if t == "/" => {
-            tx.focus("search", true);
+            if matches!(s.panel, model::Panel::List(_)) {
+                tx.focus("list/search", true);
+            } else {
+                tx.focus("search", true);
+            }
+            true
+        }
+        Key::Text(t) if t.eq_ignore_ascii_case("f") && matches!(s.panel, model::Panel::List(_)) => {
+            s.filters_open = !s.filters_open;
             true
         }
         Key::Escape if s.mode == Mode::World => {
@@ -104,6 +116,18 @@ fn on_key(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
         }
         _ => false,
     }
+}
+
+/// Keys heard before anything focused: ⌘K (Ctrl K) opens and closes the command palette.
+fn on_key_capture(s: &mut State, e: &KeyEvent, tx: &mut Tx) -> bool {
+    if e.is_command('k') {
+        s.toggle_palette();
+        if s.palette.is_some() {
+            tx.focus("palette/q", false);
+        }
+        return true;
+    }
+    false
 }
 
 /// The browser's back and forward buttons.
@@ -122,6 +146,7 @@ pub fn start() {
     };
     let mut app = App::new(spec)
         .compositor(compositor::Atlas::new(WORLD_BASE.into()))
+        .on_key_capture(on_key_capture)
         .on_url_change(on_url_change);
     for font in FONTS {
         app = app.font_url(font);

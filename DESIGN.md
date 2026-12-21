@@ -40,7 +40,17 @@ Maps and Felt open on the map; so do we.
 
 ## Colour
 
-Solid colours. No gradients on controls, no glass, no glow halos on UI.
+Solid colours. No gradients on controls, no glow halos on UI.
+
+**Glass chrome (the one exception).** The chrome that floats over the map (the
+side panel, the phone sheet, the filters panel, the comparison tray, the HUD
+plates and the command palette) is frosted: a backdrop blur (σ 18–26, slight
+saturation) under the `sheet` token at 80–86 % opacity, a 1 px border from
+`rule_strong` to `rule_soft`, and the `shadow` token. The tint is dense enough
+that every text token keeps WCAG AA against the worst map behind it. Under
+reduced transparency or where blur is not allowed, it falls back to solid
+`sheet`. Nothing inside the chrome is glass: rows, controls and cards stay
+solid.
 
 Colours are never written in UI code. They are semantic tokens of a theme
 (`crates/atlas-theme`, below); the values here are night's, the default. The old
@@ -197,7 +207,9 @@ Radii follow the object, not a single value:
 - Map marks: round (they are points).
 
 No pills except the hunt progress pill on the map (a counter, read at a
-glance). No card grids: lists are rows with hairline rules.
+glance). No card grids: lists are rows with hairline rules. Active filters are
+small removable tags (radius 3, rule border, Text 600 14), never coloured
+chips.
 
 ## Buttons
 
@@ -217,13 +229,35 @@ rating, take) at the right. Rows are separated by rules, not boxed, and every
 row is the same size. Suggestions and recent searches are plain Text 16 rows
 on rules. Nothing is centred except empty states.
 
+### Browsing, filters and comparison
+
+- Every type has a list (`/?list=vehicles`): a filter field, sort plates, the
+  live count ("7 of 441"), and rows with the one value the sort is about. Rows
+  are virtualized and all the same height.
+- Filters come from the record's own facts: ranges (a histogram over a
+  two-thumb track), Any/Yes/No toggles, and choices with live counts. Each
+  facet says how many records are known ("139 of 441 known").
+- Unknown is never zero. A record with no value for a filtered key is held
+  out and named ("12 more with no speed rating on record. Unknown, not zero.")
+  with a switch to show them; sorting puts unknown last; a row shows
+  "Unknown" in faint, never 0 or a dash.
+- Every fact on a card shows its status dot and, under the label, its status
+  and source in Text 12 faint.
+- Comparison: up to four records of one type, columns of numbers with bars
+  against the type's maximum, the best of each row set strong (lower wins for
+  prices), then words. The tray that collects them is a glass plate at the
+  bottom.
+- The command palette (⌘K) searches records, places, lists and actions with
+  typo tolerance, groups them, and sets matched letters in Display weight.
+
 ## Motion
 
 - Direct manipulation follows the finger, then physics (`atlas-map` camera, `atlas-app` sheet):
   decay 0.998/ms, springs with damping 0.86–1. No bounce on anything the user
   did not throw.
-- Transitions: `cubic-bezier(.2, .8, .2, 1)`, 180 ms for small things, 280 ms
-  for sheets and pages. Transform and opacity only; never width, height or top.
+- Transitions: springs without bounce (Rune `Spring`), about 180 ms for small
+  things and 280–420 ms for panels, sheets and the palette. Transform and
+  opacity only; never width, height or top.
 - `prefers-reduced-motion`: no movement, only fades of 120 ms or less.
 
 ## Copy
@@ -254,7 +288,8 @@ headlines.
 - A big wordmark, or a brand mark floating over the map.
 - Sodium on chrome: suggestions, section marks, map controls, the wordmark.
 - Icon-in-a-rounded-square cards, 2×2 tile grids, centred hero plus cards.
-- Gradients on buttons or tiles, glassmorphism, backdrop blur, glow halos.
+- Gradients on buttons or tiles, glow halos; glass anywhere but the floating
+  chrome named under Colour.
 - Indigo, violet, cyan as UI accents; Tailwind slate as the palette.
 - Pills everywhere, uniform radii, every button primary.
 - Eyebrow labels, all-caps labels, emoji, decorative icons doing a word's job.

@@ -18,6 +18,7 @@ use atlas_world::handoff::{self, MapCamera2D};
 use atlas_world::{DOWNTOWN, WorldControls};
 use rune::TextEdit;
 
+use crate::lists::{Compare, ListView, Palette};
 use crate::format::{intent_for, places_of};
 use crate::platform::{self, keys};
 use crate::route::{Intent, Route};
@@ -84,6 +85,10 @@ pub enum Panel {
     Ranking(Box<Ranking>),
     Plan(Box<PlannerResult>),
     Hunt,
+    /// A whole type, filtered and sorted.
+    List(Box<ListView>),
+    /// Records side by side.
+    Compare(Box<Compare>),
 }
 
 impl Panel {
@@ -144,6 +149,24 @@ pub struct State {
     pub framed_for: Option<[f64; 2]>,
     /// Set by actions that move the address bar; the next handler turn pushes or replaces it.
     pub url: Option<(String, bool)>,
+    /// A list's own filter field.
+    pub list_search: TextEdit,
+    /// Whether a list's filters are open (beside the list on desktop, in its place on phones).
+    pub filters_open: bool,
+    /// Records picked to compare (ids, one type).
+    pub picked: Vec<String>,
+    /// The record a list row is hovered or focused on: its places are picked out on the map.
+    pub hover: Option<String>,
+    /// The command palette, when open.
+    pub palette: Option<Box<Palette>>,
+    /// The palette's field.
+    pub palette_edit: TextEdit,
+    /// The palette's recent items, newest first: (title, sub, action key).
+    pub palette_recent: Vec<(String, String, String)>,
+    /// Each list's records and facets, built once.
+    pub records: std::collections::HashMap<String, crate::lists::Records>,
+    /// An action that waits for the player's position ("Route to the nearest ATM").
+    pub after_me: Option<crate::command::Action>,
     #[cfg(target_arch = "wasm32")]
     pub handle: Option<rune::AppHandle<State>>,
 }
@@ -184,6 +207,15 @@ impl State {
             frame_island: true,
             framed_for: None,
             url: None,
+            list_search: TextEdit::new(""),
+            filters_open: false,
+            picked: Vec::new(),
+            hover: None,
+            palette: None,
+            palette_edit: TextEdit::new(""),
+            palette_recent: platform::load_json(keys::PALETTE, Vec::new()),
+            records: std::collections::HashMap::new(),
+            after_me: None,
             #[cfg(target_arch = "wasm32")]
             handle: None,
         };
@@ -194,6 +226,29 @@ impl State {
 
     pub fn is_desktop(&self) -> bool {
         self.window[0] >= DESKTOP_MIN_WIDTH
+    }
+
+    /// The desktop panel's width: wider for a comparison (a column per record), and with the
+    /// filters beside a list, the room they take too (so the map keeps clear of both).
+    pub fn panel_width(&self) -> f32 {
+        match &self.panel {
+            Panel::Compare(c) => (232.0 + 168.0 * c.items.len() as f32)
+                .min(self.window[0] - 2.0 * PANEL_MARGIN - 260.0)
+                .max(PANEL_W),
+            _ => PANEL_W,
+        }
+    }
+
+    /// What the desktop's panels cover from the left, filters included.
+    pub fn covered_width(&self) -> f32 {
+        let filters = matches!(self.panel, Panel::List(_)) && self.filters_open;
+        self.panel_width()
+            + 2.0 * PANEL_MARGIN
+            + if filters {
+                crate::ui::list::FILTERS_W + PANEL_MARGIN
+            } else {
+                0.0
+            }
     }
 
     // ------------------------------------------------------------ data
@@ -259,7 +314,7 @@ impl State {
         self.load = Load::Failed(why);
     }
 
-    fn atlas(&self) -> Option<Arc<Atlas>> {
+    pub(crate) fn atlas(&self) -> Option<Arc<Atlas>> {
         self.atlas.clone()
     }
 
@@ -312,6 +367,16 @@ impl State {
                 }
                 self.pick_intent(intent);
             }
+            Route::List { query, sel } => {
+                self.open_list(query);
+                if let Some(id) = sel {
+                    self.open_entity(&id);
+                }
+            }
+            Route::Compare { ids } => {
+                self.picked = ids;
+                self.open_compare();
+            }
         }
         self.url = None;
     }
@@ -327,8 +392,21 @@ impl State {
             Panel::Place(p) => Route::Place {
                 id: p.detail.hit.place.id.clone(),
             },
-            Panel::Entity(e) => Route::Entity {
-                id: e.entity.id.clone(),
+            Panel::Entity(e) => match self.back.last() {
+                Some(Panel::List(l)) => Route::List {
+                    query: l.query.clone(),
+                    sel: Some(e.entity.id.clone()),
+                },
+                _ => Route::Entity {
+                    id: e.entity.id.clone(),
+                },
+            },
+            Panel::List(l) => Route::List {
+                query: l.query.clone(),
+                sel: None,
+            },
+            Panel::Compare(c) => Route::Compare {
+                ids: c.items.iter().map(|d| d.entity.id.clone()).collect(),
             },
             Panel::Ranking(r) => Route::Intent {
                 intent: r.intent,
@@ -347,13 +425,13 @@ impl State {
         }
     }
 
-    fn mark_url(&mut self, push: bool) {
+    pub(crate) fn mark_url(&mut self, push: bool) {
         self.url = Some((self.current_route().to_url(), push));
     }
 
     // ------------------------------------------------------------ the panel
 
-    fn show(&mut self, panel: Panel) {
+    pub(crate) fn show(&mut self, panel: Panel) {
         let previous = std::mem::replace(&mut self.panel, panel);
         if !matches!(previous, Panel::Home) {
             self.back.push(previous);
@@ -367,6 +445,7 @@ impl State {
 
     pub fn home(&mut self) {
         self.panel = Panel::Home;
+        self.hover = None;
         self.back.clear();
         self.live = None;
         self.search = TextEdit::new("");
@@ -382,12 +461,17 @@ impl State {
 
     /// Escape, the edge swipe, a card's close: one step back.
     pub fn go_back(&mut self) -> bool {
+        if self.palette.is_some() {
+            self.palette = None;
+            return true;
+        }
         if self.picking_me {
             self.picking_me = false;
             return true;
         }
         if let Some(previous) = self.back.pop() {
             self.panel = previous;
+            self.hover = None;
             self.sync_map();
             self.mark_url(false);
             return true;
@@ -607,6 +691,7 @@ impl State {
             if self.hunt_target.as_deref() == Some(id) {
                 self.hunt_target = None;
                 self.route = None;
+                self.next_after_found(id);
             }
         }
         platform::save_json(keys::FOUND, &self.found);
@@ -645,6 +730,9 @@ impl State {
         platform::save_json(keys::ME, &self.me);
         if let Some(category) = self.hunt.clone() {
             self.start_hunt(&category);
+        }
+        if let Some(action) = self.after_me.take() {
+            self.run_action(action);
         }
         if let Some(live) = &self.live
             && live.near_me
@@ -801,12 +889,7 @@ impl State {
     /// The map's padding for the panel as it stands: the side panel, or the sheet up to half.
     fn padding(&self) -> Padding {
         if self.is_desktop() {
-            return Padding::new(
-                28.0,
-                28.0,
-                28.0,
-                f64::from(PANEL_W + 2.0 * PANEL_MARGIN + 16.0),
-            );
+            return Padding::new(28.0, 28.0, 28.0, f64::from(self.covered_width() + 16.0));
         }
         let snap = if self.sheet == Snap::Peek {
             Snap::Peek
@@ -849,7 +932,7 @@ impl State {
             !markers.is_empty() || self.route.is_some() || matches!(self.panel, Panel::Plan(_));
         self.map.scene.selected = match &self.panel {
             Panel::Place(p) => self.index_of(&p.detail.hit.place.id),
-            _ => None,
+            _ => self.hover_place(),
         };
         self.map.scene.markers = markers.into();
         let routes = self.route_lines();
@@ -869,11 +952,11 @@ impl State {
         )]
     }
 
-    fn index_of(&self, id: &str) -> Option<u32> {
+    pub(crate) fn index_of(&self, id: &str) -> Option<u32> {
         self.map_data.as_ref()?.index.get(id).copied()
     }
 
-    fn marker(&self, id: &str, name: &str, x: f64, y: f64, label: bool) -> Option<Marker> {
+    pub(crate) fn marker(&self, id: &str, name: &str, x: f64, y: f64, label: bool) -> Option<Marker> {
         let id = self.index_of(id)?;
         Some(Marker {
             id,
@@ -926,6 +1009,19 @@ impl State {
                 .iter()
                 .filter(|h| !self.is_found(&h.place.id))
                 .filter_map(|h| self.hit_marker(h))
+                .collect(),
+            Panel::List(l) => self.list_markers(l),
+            Panel::Compare(c) => c
+                .items
+                .iter()
+                .flat_map(|d| {
+                    places_of(d)
+                        .into_iter()
+                        .take(12)
+                        .enumerate()
+                        .map(move |(i, p)| (d.entity.name.clone(), p, i == 0))
+                })
+                .filter_map(|(name, p, label)| self.marker(&p.id, &name, p.x, p.y, label))
                 .collect(),
             Panel::Plan(_) | Panel::Home => Vec::new(),
         };
@@ -1013,7 +1109,7 @@ fn same_view(a: &Camera, b: &Camera) -> bool {
     (a.x - b.x).abs() < 1.0 && (a.y - b.y).abs() < 1.0 && (a.zoom - b.zoom).abs() < 1e-3
 }
 
-fn dist(a: Point, b: Point) -> f64 {
+pub(crate) fn dist(a: Point, b: Point) -> f64 {
     (a.x - b.x).hypot(a.y - b.y)
 }
 
@@ -1021,7 +1117,7 @@ pub fn distance_from(me: Option<Point>, p: Point) -> Option<f64> {
     me.map(|m| dist(m, p))
 }
 
-fn bounds_of(points: impl Iterator<Item = Point>) -> Bounds {
+pub(crate) fn bounds_of(points: impl Iterator<Item = Point>) -> Bounds {
     let mut b = Bounds {
         min_x: f64::INFINITY,
         min_y: f64::INFINITY,
@@ -1342,10 +1438,14 @@ mod tests {
         assert_eq!(s.map.scene.routes.len(), 1);
         let target = s.hunt_target.clone().unwrap();
         s.toggle_found(&target, FLAMINGOS);
-        assert!(
-            s.map.scene.routes.is_empty(),
-            "finding the target ends its route"
+        assert_ne!(
+            s.hunt_target.as_deref(),
+            Some(target.as_str()),
+            "finding the target routes on to the next"
         );
+        assert_eq!(s.map.scene.routes.len(), 1);
+        s.end_route();
+        assert!(s.map.scene.routes.is_empty());
     }
 
     #[test]

@@ -328,6 +328,24 @@ pub const RATINGS: [(&str, &str); 6] = [
     ("offRoadHandlingRating", "Off-road"),
 ];
 
+/// 0–10 ratings worth a bar on a weapon card.
+pub const WEAPON_RATINGS: [(&str, &str); 5] = [
+    ("damageRating", "Damage"),
+    ("accuracyRating", "Accuracy"),
+    ("rangeRating", "Range"),
+    ("handlingRating", "Handling"),
+    ("overallRating", "Overall"),
+];
+
+/// The rating keys a type draws as bars.
+pub fn rating_keys(kind: &str) -> &'static [(&'static str, &'static str)] {
+    match kind {
+        "vehicle" => &RATINGS,
+        "weapon" => &WEAPON_RATINGS,
+        _ => &[],
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rating {
     pub key: &'static str,
@@ -337,7 +355,7 @@ pub struct Rating {
 }
 
 pub fn ratings(e: &Entity) -> Vec<Rating> {
-    RATINGS
+    rating_keys(&e.kind)
         .iter()
         .filter_map(|&(key, label)| {
             let f = fact(e, key)?;

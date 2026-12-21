@@ -2,7 +2,7 @@
 //! the progress rule. No colour literals: every colour is an atlas-theme token or tone.
 
 use atlas_theme::{Theme, Tone, UiColors, Weight};
-use rune::{El, Family, Icon, Spring, TextStyle, el, icon, row, text};
+use rune::{BackdropBlur, El, Family, Icon, Span, Spring, TextStyle, el, icon, row, text};
 
 use crate::format;
 use crate::model::State;
@@ -12,6 +12,21 @@ pub fn spring(theme: &Theme) -> Spring {
     Spring::new(theme.motion().page_ms / 1000.0 + 0.1, 0.05)
 }
 
+/// A quick spring for small things (a toggle, a highlight), barely bouncing.
+pub fn snappy(theme: &Theme) -> Spring {
+    Spring::new(theme.motion().small_ms / 1000.0 + 0.12, 0.08)
+}
+
+thread_local! {
+    /// The system's (reduced motion, blur allowed), read from the view's context each frame.
+    static PREFS: std::cell::Cell<(bool, bool)> = const { std::cell::Cell::new((false, true)) };
+}
+
+/// Records the system's motion and transparency preferences for this frame's view.
+pub fn set_prefs(reduced_motion: bool, blur: bool) {
+    PREFS.with(|p| p.set((reduced_motion, blur)));
+}
+
 /// The theme as the view reads it.
 #[derive(Clone, Copy)]
 pub struct K {
@@ -19,6 +34,10 @@ pub struct K {
     pub ui: &'static UiColors,
     text: Family,
     display: Family,
+    /// Whether movement is off (`prefers-reduced-motion`): springs jump, only fades remain.
+    pub still: bool,
+    /// Whether glass may blur what is under it (off under `prefers-reduced-transparency`).
+    pub blur: bool,
 }
 
 impl K {
@@ -29,7 +48,18 @@ impl K {
             ui: s.theme.ui(),
             text: ty.text_family(),
             display: ty.display_family(),
+            still: PREFS.with(|p| p.get().0),
+            blur: PREFS.with(|p| p.get().1),
         }
+    }
+
+    /// The panel's spring, or none when movement is off.
+    pub fn spring(&self) -> Spring {
+        if self.still { Spring::NONE } else { spring(self.t) }
+    }
+
+    pub fn snappy(&self) -> Spring {
+        if self.still { Spring::NONE } else { snappy(self.t) }
     }
 
     pub fn style(&self, step: usize, weight: Weight) -> TextStyle {
@@ -87,6 +117,66 @@ impl K {
     pub fn radii(&self) -> atlas_theme::Radii {
         self.t.radii()
     }
+}
+
+/// Frosted glass over the map: the map blurred and a little more saturated under a tint of the
+/// sheet, so text on it reads as on the sheet (the tint carries the contrast; the blur only
+/// softens what shows through). A top-lit hairline rim and a soft shadow lift it. Without blur
+/// (reduced transparency) it is the plain sheet.
+pub fn glass(e: El, k: K, radius: f32) -> El {
+    let e = e
+        .radius(radius)
+        .border_gradient(1.0, k.ui.rule_strong, k.ui.rule_soft)
+        .shadow(18.0, 48.0, k.ui.shadow);
+    if k.blur {
+        e.backdrop_blur(BackdropBlur::new(26.0).saturate(1.35))
+            .fill(k.ui.sheet.alpha(0.84))
+    } else {
+        e.fill(k.ui.sheet)
+    }
+}
+
+/// A lighter glass for small plates over the map (HUD buttons, the compare tray, hints).
+pub fn glass_plate(e: El, k: K, radius: f32) -> El {
+    let e = e
+        .radius(radius)
+        .border(1.0, k.ui.rule)
+        .shadow(6.0, 18.0, k.ui.shadow);
+    if k.blur {
+        e.backdrop_blur(BackdropBlur::new(18.0).saturate(1.3))
+            .fill(k.ui.sheet.alpha(0.8))
+    } else {
+        e.fill(k.ui.sheet)
+    }
+}
+
+/// Text with the letters a search matched set strong (`ranges` are byte ranges of `s`).
+pub fn marked(k: K, s: &str, ranges: &[(usize, usize)], style: TextStyle, color: rune::Color) -> El {
+    let spans: Vec<Span> = ranges
+        .iter()
+        .filter(|(a, b)| a < b && *b <= s.len() && s.is_char_boundary(*a) && s.is_char_boundary(*b))
+        .map(|&(a, b)| {
+            Span::new(a, b)
+                .weight(k.t.typography().weight(Weight::Display))
+                .color(k.ui.text_strong)
+        })
+        .collect();
+    text(s.to_owned()).font(style).color(color).spans(spans)
+}
+
+/// A 0..1 bar on a track: `share` of the width filled with `color`.
+pub fn bar(k: K, share: f32, color: rune::Color, height: f32) -> El {
+    el().w_full()
+        .h(height)
+        .radius(height / 2.0)
+        .fill(k.ui.track)
+        .child(
+            el().w_frac(share.clamp(0.0, 1.0))
+                .h_full()
+                .radius(height / 2.0)
+                .fill(color)
+                .motion(k.spring()),
+        )
 }
 
 /// A glyph in a colour.

@@ -30,6 +30,8 @@ pub fn body(s: &State) -> El {
         Panel::Ranking(r) => ranking(s, k, r),
         Panel::Plan(p) => planner(s, k, p),
         Panel::Hunt => hunt(s, k),
+        Panel::List(_) => el(),
+        Panel::Compare(c) => super::compare::compare(s, k, c),
     }
 }
 
@@ -47,6 +49,7 @@ fn home(s: &State, k: K) -> El {
         .w_full()
         .gap(24.0)
         .child(suggestions(s, k))
+        .child(browse(s, k))
         .child(collectibles(s, k))
         .child(layers(s, k))
         .child(themes(s, k))
@@ -118,6 +121,56 @@ fn suggestions(s: &State, k: K) -> El {
         .child(c)
 }
 
+/// Every list, with how many records it holds.
+fn browse(s: &State, k: K) -> El {
+    let Some(atlas) = &s.atlas else {
+        return el();
+    };
+    let mut list = col().w_full().px(4.0).gap(0.0);
+    for l in crate::browse::LISTS {
+        let n = if l.kind == crate::browse::CATEGORY {
+            s.categories().len()
+        } else {
+            atlas.entities_of(Some(l.kind)).len()
+        };
+        if n == 0 {
+            continue;
+        }
+        let kind = l.kind;
+        let icon = match kind {
+            "vehicle" => &icons::CAR,
+            "weapon" => &icons::CROSSHAIR,
+            "robbery" => &icons::SAFE,
+            "mission" => &icons::FLAG,
+            "property" => &icons::HOUSE,
+            "business" => &icons::SKULL,
+            "character" => &icons::PIN,
+            "collectible" | "reward" => &icons::STAR,
+            "species" => &icons::PAW,
+            _ => &icons::LAYERS,
+        };
+        list = list.child(
+            press_row(k, format!("browse/{kind}"), format!("{}, {n}", l.title))
+                .min_h(42.0)
+                .on_press(move |s: &mut State| s.open_list_kind(kind))
+                .child(glyph(icon, 18.0, k.tone(l.tone)))
+                .child(
+                    text(l.title)
+                        .font(k.body())
+                        .color(k.ui.text)
+                        .grow(1.0)
+                        .truncate(),
+                )
+                .child(trailing(k, format::thousands(n as f64)))
+                .child(glyph(&icons::CHEVRON, 14.0, k.ui.faint)),
+        );
+    }
+    col()
+        .w_full()
+        .child(section_head(k, "Browse", Some("⌘K finds anything".into())))
+        .child(list)
+}
+
 fn collectibles(s: &State, k: K) -> El {
     let mut sets: Vec<(&atlas_core::model::Category, usize)> = s
         .categories()
@@ -177,10 +230,19 @@ fn collectibles(s: &State, k: K) -> El {
             s.all_sets = !s.all_sets
         })
     });
+    let (all_found, all_total) = s.completion();
+    let aside = (all_total > 0).then(|| {
+        format!(
+            "{} of {} · {}%",
+            format::thousands(all_found as f64),
+            format::thousands(all_total as f64),
+            (all_found * 100 / all_total.max(1))
+        )
+    });
     let mut head = row()
         .w_full()
         .items_center()
-        .child(section_head(k, "Collectibles", None).grow(1.0));
+        .child(section_head(k, "Collectibles", aside).grow(1.0));
     if let Some(m) = more {
         head = head.child(m.mr(16.0));
     }
@@ -522,27 +584,39 @@ fn facts(k: K, lines: Vec<format::FactLine>) -> El {
         return el();
     }
     let mut grid = col().w_full().px(16.0).gap(0.0);
-    for f in lines.into_iter().take(14) {
-        let source = f.source.clone().map_or_else(
-            || format::status_name(&f.status).to_owned(),
-            |src| format!("{}, {src}", format::status_name(&f.status)),
-        );
+    for f in lines.into_iter().take(16) {
+        // How it is known, quietly under the label: the status, then the source.
+        let provenance = match &f.source {
+            Some(src) => format!("{} · {src}", short_status(&f.status)),
+            None => short_status(&f.status).to_owned(),
+        };
         grid = grid.child(
             row()
                 .key(format!("fact/{}", f.key))
                 .w_full()
-                .py(9.0)
+                .py(8.0)
                 .gap(12.0)
-                .items_center()
+                .items_start()
                 .border_sides([0.0, 0.0, 1.0, 0.0], k.ui.rule_soft)
-                .help(source)
+                .help(format!("{}. Source: {}", format::status_name(&f.status), f.source.clone().unwrap_or_else(|| "not recorded".into())))
                 .child(
-                    row()
-                        .gap(7.0)
-                        .items_center()
-                        .w_frac(0.42)
-                        .child(status_dot(k, &f.status))
-                        .child(text(f.label).font(k.label()).color(k.ui.muted).truncate()),
+                    col()
+                        .w_frac(0.44)
+                        .gap(2.0)
+                        .child(
+                            row()
+                                .gap(7.0)
+                                .items_center()
+                                .child(status_dot(k, &f.status))
+                                .child(text(f.label).font(k.label()).color(k.ui.muted).truncate()),
+                        )
+                        .child(
+                            text(provenance)
+                                .font(k.tiny())
+                                .color(k.ui.faint)
+                                .truncate()
+                                .pl(14.0),
+                        ),
                 )
                 .child(
                     text(f.value)
@@ -555,6 +629,17 @@ fn facts(k: K, lines: Vec<format::FactLine>) -> El {
         );
     }
     grid
+}
+
+/// The status in one word for the line under a fact's label.
+fn short_status(status: &str) -> &'static str {
+    match status {
+        "confirmed" => "Confirmed",
+        "community-reported" => "Community",
+        "estimated" => "Estimated",
+        "speculative" => "Unconfirmed",
+        _ => "Unknown",
+    }
 }
 
 /// The type's facts nobody has a source for: listed as unknown, never filled.
@@ -854,9 +939,7 @@ fn entity_card(s: &State, k: K, d: &atlas_core::queries::entities::EntityDetail)
     if chapter.is_some() {
         c = c.child(row().px(16.0).child(chapter_pill(k, chapter, &status)));
     }
-    if is_vehicle {
-        c = c.child(rating_bars(k, e));
-    }
+    c = c.child(rating_bars(k, e));
     if !e.summary.is_empty() {
         c = c.child(
             text(e.summary.clone())
@@ -868,7 +951,7 @@ fn entity_card(s: &State, k: K, d: &atlas_core::queries::entities::EntityDetail)
     }
     let lines = fact_lines(e)
         .into_iter()
-        .filter(|f| !(is_vehicle && format::RATINGS.iter().any(|(key, _)| *key == f.key)))
+        .filter(|f| !format::rating_keys(&e.kind).iter().any(|(key, _)| *key == f.key))
         .collect();
     c = c
         .child(facts(k, lines))
@@ -916,6 +999,7 @@ fn entity_card(s: &State, k: K, d: &atlas_core::queries::entities::EntityDetail)
                 .child(list),
         );
     }
+    c = c.child(similar(s, k, e));
     let cites: Vec<&str> = d.citations.iter().map(|c| c.name.as_str()).collect();
     c.child(footer(
         k,
@@ -963,12 +1047,76 @@ fn entity_actions(
                 .on_press(move |s: &mut State| s.start_hunt(&set)),
         );
     }
+    if super::compare::comparable(d) {
+        let picked = s.is_picked(&e.id);
+        let id = e.id.clone();
+        r = r.child(
+            button(
+                k,
+                "entity/compare",
+                if picked { "Comparing" } else { "Compare" },
+                false,
+            )
+            .checked(picked)
+            .help("Add it to a side-by-side comparison")
+            .on_press(move |s: &mut State| s.toggle_pick(&id)),
+        );
+    }
     r.child(share_button(
         k,
         "entity/share",
         e.name.clone(),
         crate::route::local_path(&e.url),
     ))
+}
+
+/// Records like this one: the same class, the closest on its headline rating.
+fn similar(s: &State, k: K, e: &atlas_core::model::Entity) -> El {
+    let (class_key, rating_key) = match e.kind.as_str() {
+        "vehicle" => ("vehicleClass", "speedRating"),
+        "weapon" => ("weaponClass", "damageRating"),
+        "robbery" => ("targetKind", "payoutMax"),
+        _ => return el(),
+    };
+    let Some(atlas) = &s.atlas else { return el() };
+    use atlas_core::queries::facets::{fact_of, number_of};
+    let class = crate::browse::value_text(e, class_key);
+    let Some(class) = class else { return el() };
+    let mine = fact_of(e, rating_key).and_then(|v| number_of(&v));
+    let mut peers: Vec<(&atlas_core::model::Entity, Option<f64>)> = atlas
+        .entities_of(Some(&e.kind))
+        .into_iter()
+        .filter(|o| o.id != e.id && o.name != e.name)
+        .filter(|o| crate::browse::value_text(o, class_key).as_deref() == Some(class.as_str()))
+        .map(|o| (o, fact_of(o, rating_key).and_then(|v| number_of(&v))))
+        .collect();
+    peers.sort_by(|a, b| match (a.1, b.1, mine) {
+        (Some(x), Some(y), Some(m)) => (x - m).abs().total_cmp(&(y - m).abs()),
+        (Some(x), Some(y), None) => y.total_cmp(&x),
+        (Some(_), None, _) => std::cmp::Ordering::Less,
+        (None, Some(_), _) => std::cmp::Ordering::Greater,
+        _ => std::cmp::Ordering::Equal,
+    });
+    if peers.is_empty() {
+        return el();
+    }
+    let mut list = col().w_full().px(4.0);
+    for (o, n) in peers.into_iter().take(5) {
+        let id = o.id.clone();
+        let mut r = press_row(k, format!("similar/{id}"), o.name.clone())
+            .on_press(move |s: &mut State| s.open_entity(&id))
+            .child(text(o.name.clone()).font(k.body()).color(k.ui.text).grow(1.0).truncate());
+        r = r.child(match n {
+            Some(n) if rating_key == "payoutMax" => trailing(k, format::money(n)),
+            Some(n) => trailing(k, format!("{n:.1}")),
+            None => text("Unknown").font(k.small()).color(k.ui.faint),
+        });
+        list = list.child(r);
+    }
+    col()
+        .w_full()
+        .child(section_head(k, "Similar", Some(class)))
+        .child(list)
 }
 
 fn rating_bars(k: K, e: &atlas_core::model::Entity) -> El {
@@ -1267,6 +1415,7 @@ fn hunt(s: &State, k: K) -> El {
     let tone = k.tone(s.layer(&cat.layer).map_or("bone", |l| l.tone.as_str()));
     let total = cat.total.unwrap_or(cat.count).get() as usize;
     let found = s.found_in(&cat.id);
+    let collectible = cat.collectible;
     let mut open: Vec<&PlaceHit> = s
         .hunt_hits
         .iter()
@@ -1301,11 +1450,15 @@ fn hunt(s: &State, k: K) -> El {
                         .role("heading"),
                 )
                 .child(
-                    text(format!("{found} of {total} found"))
-                        .font(k.label().features("'tnum' 1"))
-                        .color(k.ui.muted),
+                    text(if collectible {
+                        format!("{found} of {total} found · {}%", found * 100 / total.max(1))
+                    } else {
+                        format!("{} on the map, nearest first", format::thousands(s.hunt_hits.len() as f64))
+                    })
+                    .font(k.label().features("'tnum' 1"))
+                    .color(k.ui.muted),
                 )
-                .child(progress(k, found, total, tone)),
+                .child(if collectible { progress(k, found, total, tone) } else { el() }),
         )
         .child(
             icon_button(k, "hunt/close", &icons::CLOSE, "Stop hunting").on_press(
@@ -1333,8 +1486,8 @@ fn hunt(s: &State, k: K) -> El {
         );
     }
     let mut list = col().w_full().px(4.0);
-    for h in open.iter().take(60) {
-        list = list.child(hunt_row(s, k, h));
+    for h in open.iter().take(80) {
+        list = list.child(if collectible { hunt_row(s, k, h) } else { hit_row(s, k, h, 0) });
     }
     c = c.child(list);
     if !done.is_empty() {
