@@ -80,8 +80,11 @@ fn word_end(chars: &[char], start: usize) -> usize {
 
 /// A linking word starting at `i` that is not the name's first word.
 fn is_linking(chars: &[char], i: usize) -> bool {
-    let word: String = chars[i..word_end(chars, i)].iter().collect();
-    i > 0 && LINKING.contains(&word.as_str())
+    let word = &chars[i..word_end(chars, i)];
+    i > 0
+        && LINKING
+            .iter()
+            .any(|l| l.len() == word.len() && l.chars().zip(word).all(|(a, b)| a == *b))
 }
 
 /// Optimal string alignment distance (Damerau–Levenshtein without repeated edits), stopping
@@ -90,6 +93,11 @@ fn edits(a: &[char], b: &[char], max: usize) -> Option<usize> {
     let (n, m) = (a.len(), b.len());
     if n.abs_diff(m) > max {
         return None;
+    }
+    // Typed words and the name's words are short: three rows on the stack, no allocation.
+    const ROW: usize = 32;
+    if m < ROW {
+        return edits_in::<ROW>(a, b, max);
     }
     let mut prev2 = vec![0usize; m + 1];
     let mut prev: Vec<usize> = (0..=m).collect();
@@ -115,16 +123,45 @@ fn edits(a: &[char], b: &[char], max: usize) -> Option<usize> {
     (prev[m] <= max).then_some(prev[m])
 }
 
+/// [`edits`] with its rows on the stack (`b` shorter than `N`).
+fn edits_in<const N: usize>(a: &[char], b: &[char], max: usize) -> Option<usize> {
+    let (n, m) = (a.len(), b.len());
+    let mut prev2 = [0usize; N];
+    let mut prev = [0usize; N];
+    let mut cur = [0usize; N];
+    for (j, v) in prev.iter_mut().enumerate().take(m + 1) {
+        *v = j;
+    }
+    for i in 1..=n {
+        cur[0] = i;
+        let mut best = cur[0];
+        for j in 1..=m {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let mut v = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                v = v.min(prev2[j - 2] + 1);
+            }
+            cur[j] = v;
+            best = best.min(v);
+        }
+        if best > max {
+            return None;
+        }
+        prev2 = prev;
+        prev = cur;
+    }
+    (prev[m] <= max).then_some(prev[m])
+}
+
 /// Score and folded ranges of one typed word.
 type WordHit = (i32, Vec<(usize, usize)>);
 
 /// One typed word in the folded name, best kind of match first.
-fn word_match(word: &[char], text: &[Ch], starts: &[usize], alone: bool) -> Option<WordHit> {
-    let chars: Vec<char> = text.iter().map(|c| c.c).collect();
-    at_word_start(word, &chars, starts)
-        .or_else(|| inside(word, &chars))
-        .or_else(|| with_typos(word, &chars, starts, alone))
-        .or_else(|| in_order(word, &chars, starts))
+fn word_match(word: &[char], chars: &[char], starts: &[usize], alone: bool) -> Option<WordHit> {
+    at_word_start(word, chars, starts)
+        .or_else(|| inside(word, chars))
+        .or_else(|| with_typos(word, chars, starts, alone))
+        .or_else(|| in_order(word, chars, starts))
 }
 
 /// The typed word starts a word of the name: the best, the earlier the better, more when it is
@@ -207,24 +244,71 @@ fn next_letter(chars: &[char], starts: &[usize], last: usize, c: char) -> Option
     near.or_else(|| starts.iter().copied().find(|&s| s > last && chars[s] == c))
 }
 
+/// A name folded once (lower case, accents off) with its word starts, so a list or the palette
+/// matches every keystroke against its names without folding each name again.
+#[derive(Clone)]
+pub struct Name {
+    text: Vec<Ch>,
+    chars: Vec<char>,
+    starts: Vec<usize>,
+}
+
+impl Name {
+    pub fn new(name: &str) -> Name {
+        let text = fold(name);
+        let chars = text.iter().map(|c| c.c).collect();
+        let starts = word_starts(&text);
+        Name {
+            text,
+            chars,
+            starts,
+        }
+    }
+}
+
+impl std::fmt::Debug for Name {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Name")
+            .field(&self.chars.iter().collect::<String>())
+            .finish()
+    }
+}
+
+/// What was typed, split into folded words once per keystroke.
+#[derive(Clone, Debug)]
+pub struct Typed {
+    words: Vec<Vec<char>>,
+}
+
+impl Typed {
+    pub fn new(query: &str) -> Typed {
+        Typed {
+            words: query
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|w| !w.is_empty())
+                .map(|w| fold(w).into_iter().map(|c| c.c).collect())
+                .collect(),
+        }
+    }
+}
+
 /// Matches what was typed against a name. Every word must match; `None` when one does not.
 /// An empty query matches everything with score 0.
 pub fn find(query: &str, name: &str) -> Option<Match> {
-    let text = fold(name);
-    let starts = word_starts(&text);
+    find_in(&Typed::new(query), &Name::new(name))
+}
+
+/// [`find`] over a query and a name folded beforehand.
+pub fn find_in(typed: &Typed, name: &Name) -> Option<Match> {
     let mut score = 0;
     let mut folded: Vec<(usize, usize)> = Vec::new();
-    let words: Vec<&str> = query
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect();
-    let alone = words.len() == 1;
-    for word in words {
-        let word: Vec<char> = fold(word).into_iter().map(|c| c.c).collect();
-        let (s, r) = word_match(&word, &text, &starts, alone)?;
+    let alone = typed.words.len() == 1;
+    for word in &typed.words {
+        let (s, r) = word_match(word, &name.chars, &name.starts, alone)?;
         score += s;
         folded.extend(r);
     }
+    let text = &name.text;
     // Shorter names rank first among equals.
     score -= (text.len() as i32 / 8).min(10);
     let mut ranges: Vec<(usize, usize)> = folded

@@ -237,6 +237,30 @@ fn land_and_water_differ_and_places_draw() {
         stats.draws,
         times[times.len() - 1]
     );
+    a_resting_map_is_not_drawn_again(&mut rig);
+}
+
+/// Once the map rests (no motion, every fade done), a frame with nothing new for the map
+/// reuses the last offscreen frame: no draws. Moving the camera draws again.
+fn a_resting_map_is_not_drawn_again(rig: &mut Rig) {
+    let mut t = 0.0;
+    let mut frame = |rig: &mut Rig| {
+        // The app steps the model every frame (its fades and glides); so does this.
+        t += 1.0 / 60.0;
+        let busy = rig.rt.state.map.step(t);
+        rig.rt.invalidate();
+        rig.frame(1.0 / 60.0);
+        busy
+    };
+    let rested = (0..240).any(|_| !frame(rig) && rig.map.renderer.stats.draws == 0);
+    assert!(rested, "a resting map stops drawing");
+    frame(rig);
+    assert_eq!(rig.map.renderer.stats.draws, 0, "and stays at rest");
+    let moved = rig.rt.state.map.camera.pan_by(40.0, 0.0);
+    rig.rt.state.map.jump(moved);
+    rig.rt.invalidate();
+    rig.frame(1.0 / 60.0);
+    assert!(rig.map.renderer.stats.draws > 0, "a moved camera draws");
 }
 
 /// A test block (one 40 m square, 30 m tall) in the middle of the view: flat it draws a roof,

@@ -56,7 +56,85 @@ pub struct MapRenderer {
     visible: Option<[f32; 4]>,
     paint_pipelines: HashMap<(rune_gpu::TextureFormat, bool), rune_gpu::RenderPipeline>,
     moving: bool,
+    /// What the offscreen frame holds: a frame with the same inputs is not drawn again.
+    drawn: Option<Drawn>,
     pub stats: FrameStats,
+}
+
+/// Everything the offscreen frame was drawn from. While the map rests (no gesture, flight,
+/// fade or mark animation), a frame whose inputs all match the last one reuses its texture:
+/// hovering a list row or typing in the search redraws the UI, not the map.
+#[derive(Clone, Debug)]
+struct Drawn {
+    slot: Slot,
+    target: (u32, u32),
+    camera: crate::camera::Camera,
+    basemap: Option<std::sync::Arc<crate::basemap::Basemap>>,
+    points: std::sync::Arc<[crate::scene::MapPoint]>,
+    glyphs: std::sync::Arc<[&'static rune::Icon]>,
+    routes: std::sync::Arc<[crate::scene::MapLine]>,
+    markers: std::sync::Arc<[crate::scene::Marker]>,
+    selected: Option<u32>,
+    layers: u32,
+    early: u32,
+    dim: bool,
+    palette: crate::palette::MapPalette,
+    hovered: Option<crate::layout::Hit>,
+    layout: crate::layout::FrameLayout,
+}
+
+impl Drawn {
+    fn of(
+        model: &MapModel,
+        camera: crate::camera::Camera,
+        slot: Slot,
+        target: (u32, u32),
+        layout: crate::layout::FrameLayout,
+    ) -> Drawn {
+        let s = &model.scene;
+        Drawn {
+            slot,
+            target,
+            camera,
+            basemap: s.basemap.clone(),
+            points: std::sync::Arc::clone(&s.points),
+            glyphs: std::sync::Arc::clone(&s.glyphs),
+            routes: std::sync::Arc::clone(&s.routes),
+            markers: std::sync::Arc::clone(&s.markers),
+            selected: s.selected,
+            layers: s.layers,
+            early: s.early,
+            dim: s.dim,
+            palette: s.palette,
+            hovered: model.hovered.clone(),
+            layout,
+        }
+    }
+
+    fn same(&self, o: &Drawn) -> bool {
+        use std::sync::Arc;
+        let basemap = match (&self.basemap, &o.basemap) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        basemap
+            && self.slot == o.slot
+            && self.target == o.target
+            && self.camera == o.camera
+            && Arc::ptr_eq(&self.points, &o.points)
+            && Arc::ptr_eq(&self.glyphs, &o.glyphs)
+            && (Arc::ptr_eq(&self.routes, &o.routes) || self.routes == o.routes)
+            && (Arc::ptr_eq(&self.markers, &o.markers) || self.markers == o.markers)
+            && self.selected == o.selected
+            && self.layers == o.layers
+            && self.early == o.early
+            && self.dim == o.dim
+            && self.palette == o.palette
+            && self.hovered == o.hovered
+            && self.layout.marks == o.layout.marks
+            && self.layout.markers == o.layout.markers
+    }
 }
 
 impl MapRenderer {
@@ -105,15 +183,25 @@ impl MapRenderer {
         ];
         if self.target.as_ref().is_none_or(|t| t.size != size) {
             self.target = Some(make_target(device, engine, size));
+            self.drawn = None;
         }
         let target = self.target.as_ref().expect("made above");
-        self.scene.sync(device, queue, model);
-        engine.bind_textures(device, &self.scene);
         let camera = model.camera.sized(
             f64::from(slot.rect[2] / slot.scale),
             f64::from(slot.rect[3] / slot.scale),
         );
         let layout = model.layout();
+        let drawn = Drawn::of(model, camera, slot, target_size, layout.clone());
+        let resting = !self.moving && !model.is_moving() && model.marks_settled();
+        if resting && self.visible.is_some() && self.drawn.as_ref().is_some_and(|d| d.same(&drawn))
+        {
+            self.stats.encode_ms = now_ms() - start;
+            self.stats.draws = 0;
+            return;
+        }
+        self.drawn = Some(drawn);
+        self.scene.sync(device, queue, model);
+        engine.bind_textures(device, &self.scene);
         let now = start / 1000.0;
         self.scene
             .write_frame(device, queue, model, &camera, &layout, now);

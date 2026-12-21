@@ -264,6 +264,48 @@ pub struct MapModel {
     labels: RefCell<LabelFades>,
     /// How each place drew last frame and how far its mark has faded.
     places: RefCell<PlaceFades>,
+    /// The last layout and what it was placed from.
+    layout_memo: RefCell<Option<LayoutMemo>>,
+}
+
+/// Everything [`MapModel::layout`] reads besides last frame's marks.
+#[derive(Clone, Debug)]
+struct LayoutKey {
+    camera: Camera,
+    points: Arc<[crate::scene::MapPoint]>,
+    markers: Arc<[crate::scene::Marker]>,
+    selected: Option<u32>,
+    layers: u32,
+    early: u32,
+}
+
+impl LayoutKey {
+    fn of(scene: &MapScene, camera: &Camera) -> LayoutKey {
+        LayoutKey {
+            camera: *camera,
+            points: Arc::clone(&scene.points),
+            markers: Arc::clone(&scene.markers),
+            selected: scene.selected,
+            layers: scene.layers,
+            early: scene.early,
+        }
+    }
+
+    fn same(&self, o: &LayoutKey) -> bool {
+        self.camera == o.camera
+            && Arc::ptr_eq(&self.points, &o.points)
+            && (Arc::ptr_eq(&self.markers, &o.markers) || self.markers == o.markers)
+            && self.selected == o.selected
+            && self.layers == o.layers
+            && self.early == o.early
+    }
+}
+
+/// A layout and what it was placed from.
+#[derive(Clone, Debug)]
+struct LayoutMemo {
+    key: LayoutKey,
+    layout: FrameLayout,
 }
 
 impl Default for MapModel {
@@ -294,6 +336,7 @@ impl MapModel {
             index: RefCell::new(None),
             labels: RefCell::default(),
             places: RefCell::default(),
+            layout_memo: RefCell::default(),
         }
     }
 
@@ -319,9 +362,22 @@ impl MapModel {
 
     /// This view's results discs and each place's mark (blip, dot or none), placed keeping
     /// last frame's blips where they still fit; the marks then fade toward it.
+    ///
+    /// Places are placed once per view: the view, the renderer and picking all ask for the
+    /// layout, often several times a frame, and most frames (a hovered row, a typed key, an idle
+    /// redraw) leave the map as it was. Asking again with the same inputs answers the same
+    /// layout. Placing again from its own marks would let a crowd's blips trade places on every
+    /// call (a newcomer needs more room than a blip that showed), and the marks would fade back
+    /// and forth for as long as the map stood still.
     pub fn layout(&self) -> FrameLayout {
-        let markers = markers(&self.scene, &self.camera);
+        let key = LayoutKey::of(&self.scene, &self.camera);
+        if let Some(memo) = self.layout_memo.borrow().as_ref()
+            && memo.key.same(&key)
+        {
+            return memo.layout.clone();
+        }
         let mut fades = self.places.borrow_mut();
+        let markers = markers(&self.scene, &self.camera);
         let marks = places::place(
             &self.scene,
             &self.camera,
@@ -329,7 +385,17 @@ impl MapModel {
             fades.targets(&self.scene.points),
         );
         fades.update(&self.scene.points, marks.clone());
-        FrameLayout { markers, marks }
+        let layout = FrameLayout { markers, marks };
+        *self.layout_memo.borrow_mut() = Some(LayoutMemo {
+            key,
+            layout: layout.clone(),
+        });
+        layout
+    }
+
+    /// Whether every place's mark has finished fading (nothing about the places is moving).
+    pub fn marks_settled(&self) -> bool {
+        !self.places.borrow().fading()
     }
 
     /// How place `i` draws now (its mark and how far it has faded in).
@@ -1278,5 +1344,54 @@ mod tests {
             t += 0.05;
         }
         assert_eq!(m.camera.x, 5600.0, "clamped to the island and its margin");
+    }
+
+    #[test]
+    fn a_layout_is_placed_once_per_view_and_its_marks_settle() {
+        let mut m = model();
+        // A crowd, so last frame's marks matter (blips keep their room ahead of newcomers).
+        m.scene.points = (0..400)
+            .map(|n| MapPoint {
+                id: n,
+                x: f64::from(n % 20) * 3.0 - 30.0,
+                y: f64::from(n / 20) * 3.0 - 30.0,
+                color: Rgba::hex(0xffffff),
+                layer: 0,
+                priority: (n % 3) as u8,
+                label: format!("p{n}").into(),
+                glyph: crate::scene::NO_GLYPH,
+            })
+            .collect::<Vec<_>>()
+            .into();
+        let first = m.layout();
+        let mut t = 0.0;
+        for _ in 0..60 {
+            assert_eq!(
+                m.layout().marks,
+                first.marks,
+                "the same view, the same marks"
+            );
+            t += 1.0 / 60.0;
+            m.step(t);
+        }
+        assert!(m.marks_settled(), "a still map's marks finish fading");
+        // A move places again.
+        m.camera.x += 7.0;
+        let moved = m.layout();
+        assert_eq!(moved.marks, m.places.borrow().targets(&m.scene.points));
+        m.camera.x -= 7.0;
+        m.scene.selected = Some(5);
+        let picked = m.layout();
+        assert_ne!(
+            picked.marks[5],
+            places::PlaceMark::None,
+            "the selection always shows"
+        );
+        assert!(
+            m.layout_memo
+                .borrow()
+                .as_ref()
+                .is_some_and(|l| l.key.selected == Some(5))
+        );
     }
 }

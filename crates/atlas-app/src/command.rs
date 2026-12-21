@@ -340,6 +340,8 @@ pub struct Sources<'a> {
     pub offers: &'a [Offer],
     /// Every record, matched by name.
     pub records: &'a [Entity],
+    /// The records' names folded beforehand (`records`' order), when the caller keeps them.
+    pub names: Option<&'a [fuzzy::Name]>,
     /// The atlas's record search for the words: records that matched by something other than
     /// their name, which a line then explains ("Mission with the Truffade Thrax").
     pub hidden: &'a [Entity],
@@ -380,7 +382,7 @@ pub fn rank(query: &str, src: &Sources) -> Vec<Item> {
     }
     let mut items: Vec<Item> = Vec::new();
     items.extend(src.offers.iter().filter_map(|o| offer_item(q, o)));
-    let mut records = record_items(q, src.records, src.hidden);
+    let mut records = record_items(q, src.records, src.names, src.hidden);
     let mut places = place_items(q, src.places);
     merge_spawns(&mut records, &mut places, src.records);
     items.extend(records);
@@ -486,22 +488,35 @@ fn offer_item(q: &str, o: &Offer) -> Option<Item> {
 /// scattered one.
 const HIDDEN: i32 = 25;
 
-fn record_items(q: &str, all: &[Entity], hidden: &[Entity]) -> Vec<Item> {
+fn record_items(
+    q: &str,
+    all: &[Entity],
+    names: Option<&[fuzzy::Name]>,
+    hidden: &[Entity],
+) -> Vec<Item> {
     let record = |e: &Entity, sub: String| {
         let mut item = Item::new(Group::Records, &e.name, sub, Action::Entity(e.id.clone()));
         item.chapter = chapter_of(e).0;
         item
     };
+    let typed = fuzzy::Typed::new(q);
+    let found = |i: usize, e: &Entity| match names.filter(|n| n.len() == all.len()) {
+        Some(names) => fuzzy::find_in(&typed, &names[i]),
+        None => fuzzy::find_in(&typed, &fuzzy::Name::new(&e.name)),
+    };
     let mut out: Vec<Item> = all
         .iter()
-        .filter_map(|e| {
-            Some(record(e, type_name(&e.kind).to_owned()).scored(fuzzy::find(q, &e.name)?))
+        .enumerate()
+        .filter_map(|(i, e)| {
+            // Match first: a line is made only for a record whose name matched.
+            let m = found(i, e)?;
+            Some(record(e, type_name(&e.kind).to_owned()).scored(m))
         })
         .collect();
     for (i, e) in hidden.iter().enumerate() {
         if out
             .iter()
-            .any(|it| it.action == Action::Entity(e.id.clone()))
+            .any(|it| matches!(&it.action, Action::Entity(id) if *id == e.id))
         {
             continue;
         }
@@ -612,11 +627,28 @@ fn place_items(q: &str, hits: &[PlaceHit]) -> Vec<Item> {
 /// A record and its places read as one line ("Truffade Thrax · 4 spawns"): the place group
 /// leaves the places when one of its places is the record's, or it has the record's name.
 fn merge_spawns(records: &mut [Item], places: &mut Vec<Item>, all: &[Entity]) {
+    if places.is_empty() {
+        return;
+    }
+    // The records' entities by id, in one pass over every record (not one per line).
+    let wanted: std::collections::HashSet<&str> = records
+        .iter()
+        .filter_map(|r| match &r.action {
+            Action::Entity(id) => Some(id.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut by_id: std::collections::HashMap<&str, &Entity> = std::collections::HashMap::new();
+    for e in all {
+        if wanted.contains(e.id.as_str()) {
+            by_id.entry(e.id.as_str()).or_insert(e);
+        }
+    }
     for r in records.iter_mut() {
         let Action::Entity(id) = &r.action else {
             continue;
         };
-        let Some(e) = all.iter().find(|e| &e.id == id) else {
+        let Some(e) = by_id.get(id.as_str()).copied() else {
             continue;
         };
         let own = |p: &Item| match &p.action {
@@ -697,6 +729,7 @@ pub fn hidden_records(atlas: &Atlas, q: &str) -> Vec<Entity> {
 /// words keeps the places in distance order.
 pub fn live_items(
     atlas: &Atlas,
+    names: Option<&[fuzzy::Name]>,
     q: &str,
     search: &SearchResult,
     suggest: &SuggestResult,
@@ -717,6 +750,7 @@ pub fn live_items(
         &Sources {
             offers: &[],
             records: &atlas.data().entities,
+            names,
             hidden: &hidden,
             places: &places,
             recent: &[],
@@ -832,6 +866,7 @@ mod tests {
         let src = Sources {
             offers: &offers,
             records: &[],
+            names: None,
             hidden: &[],
             places: &[],
             recent: &[],
@@ -862,6 +897,7 @@ mod tests {
         let src = Sources {
             offers: &offers,
             records: &records,
+            names: None,
             hidden: &[],
             places: &[],
             recent: &[],
@@ -887,6 +923,7 @@ mod tests {
         let src = Sources {
             offers: &offers,
             records: &[],
+            names: None,
             hidden: &[],
             places: &[],
             recent: &recent,
@@ -933,6 +970,7 @@ mod tests {
         Sources {
             offers,
             records,
+            names: None,
             hidden: &[],
             places,
             recent: &[],

@@ -122,6 +122,8 @@ pub struct State {
     pub load: Load,
     pub atlas: Option<Arc<Atlas>>,
     pub map_data: Option<Arc<MapData>>,
+    /// Every record's name, folded once (the first search) for matching what is typed.
+    pub entity_names: std::cell::OnceCell<Arc<[crate::fuzzy::Name]>>,
     pub map: MapModel,
     pub world: WorldControls,
     pub mode: Mode,
@@ -193,6 +195,7 @@ impl State {
             load: Load::Loading("Loading the atlas"),
             atlas: None,
             map_data: None,
+            entity_names: std::cell::OnceCell::new(),
             map: MapModel::default(),
             world: WorldControls::new(DOWNTOWN, handoff::DEFAULT_HOURS, Default::default()),
             mode: Mode::Map,
@@ -281,6 +284,7 @@ impl State {
         self.map.scene.early = self.early_mask();
         self.map_data = Some(Arc::new(data));
         self.atlas = Some(Arc::new(atlas));
+        self.entity_names = std::cell::OnceCell::new();
         self.load = Load::Ready;
         if let Some(route) = self.pending.take() {
             self.open_route(route);
@@ -515,6 +519,22 @@ impl State {
 
     // ------------------------------------------------------------ search
 
+    /// Every record's name, folded for matching (made the first time something is typed).
+    pub(crate) fn entity_names(&self) -> &Arc<[crate::fuzzy::Name]> {
+        self.entity_names.get_or_init(|| {
+            self.atlas.as_ref().map_or_else(
+                || Arc::from([]),
+                |a| {
+                    a.data()
+                        .entities
+                        .iter()
+                        .map(|e| crate::fuzzy::Name::new(&e.name))
+                        .collect()
+                },
+            )
+        })
+    }
+
     pub fn query(&self) -> String {
         self.search.text.trim().to_owned()
     }
@@ -534,7 +554,8 @@ impl State {
             return;
         }
         let Some(atlas) = self.atlas() else { return };
-        self.live = Some(live(&atlas, &raw, self.me));
+        let names = Arc::clone(self.entity_names());
+        self.live = Some(live(&atlas, Some(&names), &raw, self.me));
         if !matches!(self.panel, Panel::Results) {
             self.back.clear();
             self.panel = Panel::Results;
@@ -1231,7 +1252,12 @@ pub fn is_near_me(q: &str) -> bool {
 }
 
 /// Everything a few typed words answer: the places, the goal behind them, the records.
-pub fn live(atlas: &Atlas, raw: &str, me: Option<Point>) -> Live {
+pub fn live(
+    atlas: &Atlas,
+    names: Option<&[crate::fuzzy::Name]>,
+    raw: &str,
+    me: Option<Point>,
+) -> Live {
     let near_me = is_near_me(raw) && me.is_some();
     let q = if near_me {
         raw.to_lowercase().replace("near me", " ").trim().to_owned()
@@ -1278,7 +1304,7 @@ pub fn live(atlas: &Atlas, raw: &str, me: Option<Point>) -> Live {
     Live {
         query: raw.to_owned(),
         intent: intent_for(raw),
-        items: crate::command::live_items(atlas, &q, &search, &suggest),
+        items: crate::command::live_items(atlas, names, &q, &search, &suggest),
         search,
         suggest,
         things,
