@@ -769,6 +769,11 @@ fn documented_errors_cover_missing_records_and_unreachable_routes() {
 
 /// `tests/golden` holds pages and documents the TypeScript server returned for
 /// this data (`DATA_SHA256`). Once the data changes, they no longer apply.
+/// The pages diverge from the TypeScript output on purpose since the themed
+/// redesign (December 2026: atlas theme CSS, "See on the map", values written
+/// as the app writes them); those pages and `llms-full.txt` were re-recorded
+/// from this generator then. The other documents are still the TypeScript
+/// server's.
 #[test]
 fn matches_the_typescript_output_byte_for_byte() {
     let golden = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden");

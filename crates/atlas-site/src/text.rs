@@ -78,17 +78,83 @@ pub fn locale_number(n: f64) -> String {
     }
 }
 
-/// A fact's value for people: `unknown`, a list joined with `; `, or the value with its unit.
+/// Keys whose numbers are names, not quantities: no thousands separators
+/// ("Model year 2019", "Chapter 3"). The app's `browse::PLAIN_NUMBERS`.
+const PLAIN_NUMBERS: &[&str] = &["year", "order", "number", "chapter", "code"];
+
+/// Whether `key` (camelCase) names a plain number: it is one of
+/// [`PLAIN_NUMBERS`] or ends with one ("availableFromChapter").
+pub fn plain_number(key: &str) -> bool {
+    PLAIN_NUMBERS.iter().any(|p| {
+        key == *p
+            || key.len() > p.len()
+                && key.is_char_boundary(key.len() - p.len())
+                && key[key.len() - p.len()..].eq_ignore_ascii_case(p)
+                && key.as_bytes()[key.len() - p.len()].is_ascii_uppercase()
+    })
+}
+
+/// First letter up ("car" → "Car"), as the data keeps some values lower case.
+/// Links and identifiers with a scheme stay as they are.
+pub fn capitalise(s: &str) -> String {
+    if s.contains("://") {
+        return s.to_owned();
+    }
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// A camelCase key as words ("vehicleClass" → "Vehicle class").
+pub fn humanise_key(key: &str) -> String {
+    let mut out = String::with_capacity(key.len() + 4);
+    for (i, c) in key.chars().enumerate() {
+        if i == 0 {
+            out.extend(c.to_uppercase());
+        } else if c.is_ascii_uppercase() {
+            out.push(' ');
+            out.push(c.to_ascii_lowercase());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// A verification status for people ("community-reported" → "Community reported").
+pub fn status_text(status: &str) -> String {
+    capitalise(&status.replace('-', " "))
+}
+
+/// A number for a key: plain for years, chapters and codes, grouped otherwise.
+pub fn number_text(key: &str, n: f64) -> String {
+    if plain_number(key) {
+        js_number_string(n)
+    } else {
+        locale_number(n)
+    }
+}
+
+/// A fact's value for people: `unknown`, Yes or No, a list joined with `; `,
+/// or the value with its unit ("$1,200,000", "8/10", "2019").
 pub fn format_value(fact: &Fact) -> String {
     let value = match &fact.value {
         FactValue::Null => return "unknown".into(),
-        FactValue::List(items) => items.join("; "),
-        FactValue::Num(n) => locale_number(*n),
-        other => other.js_string(),
+        FactValue::Bool(b) => return (if *b { "Yes" } else { "No" }).into(),
+        FactValue::List(items) => items
+            .iter()
+            .map(|i| capitalise(i))
+            .collect::<Vec<_>>()
+            .join("; "),
+        FactValue::Num(n) => number_text(&fact.key, *n),
+        FactValue::Str(s) => capitalise(s),
     };
     match fact.unit.as_deref() {
         None | Some("") => value,
         Some("$") => format!("${value}"),
+        Some(unit) if unit.starts_with('/') => format!("{value}{unit}"),
         Some(unit) => format!("{value} {unit}"),
     }
 }
@@ -114,6 +180,53 @@ mod tests {
         assert_eq!(locale_number(-12.5), "-12.5");
         assert_eq!(locale_number(999.9999), "1,000");
         assert_eq!(locale_number(7.0), "7");
+    }
+
+    #[test]
+    fn values_read_like_the_app() {
+        let fact = |key: &str, value: FactValue, unit: Option<&str>| Fact {
+            key: key.into(),
+            label: key.into(),
+            value,
+            unit: unit.map(Into::into),
+            status: "confirmed".into(),
+            source: None,
+            note: None,
+            corroborated_by: None,
+            alternatives: None,
+        };
+        assert_eq!(
+            format_value(&fact("year", FactValue::Num(2019.0), None)),
+            "2019"
+        );
+        assert_eq!(
+            format_value(&fact("availableFromChapter", FactValue::Num(3.0), None)),
+            "3"
+        );
+        assert_eq!(
+            format_value(&fact("price", FactValue::Num(1_250_000.0), Some("$"))),
+            "$1,250,000"
+        );
+        assert_eq!(
+            format_value(&fact("speedRating", FactValue::Num(8.7), Some("/10"))),
+            "8.7/10"
+        );
+        assert_eq!(
+            format_value(&fact("magazineSize", FactValue::Num(30.0), Some("rounds"))),
+            "30 rounds"
+        );
+        assert_eq!(
+            format_value(&fact("storyDependent", FactValue::Bool(true), None)),
+            "Yes"
+        );
+        assert_eq!(
+            format_value(&fact("type", FactValue::Str("car".into()), None)),
+            "Car"
+        );
+        assert!(!plain_number("encoder"));
+        assert!(!plain_number("yearly"));
+        assert_eq!(humanise_key("vehicleClass"), "Vehicle class");
+        assert_eq!(status_text("community-reported"), "Community reported");
     }
 
     #[test]

@@ -12,9 +12,7 @@ agent:
 
 Canonical: https://gta.phall.io/missions/adventures-in-babysitting
 
-- Id: `mission:adventures-in-babysitting` · type [Mission](/missions) · JSON: [/api/entities/mission:adventures-in-babysitting](/api/entities/mission%3Aadventures-in-babysitting)
-- Verification: **community-reported** · Sources: `atlasgta`, `gtabase-vi` · Updated: 2026-12-07 · Game version: unknown
-- Available from chapter: 4
+[See on the map](/?list=missions&sel=mission%3Aadventures-in-babysitting)
 
 ## Facts
 
@@ -32,16 +30,27 @@ No source this atlas uses records: Prerequisites, Rewards, Base cash reward, Nam
 
 | Relation | Target | Status | Note |
 | --- | --- | --- | --- |
-| part-of | [Chapter 4: Vice City, Baby](/chapters/4) | community-reported |  |
-| follows | [Too Much Baggage](/missions/too-much-baggage) | community-reported | Published story order (GTA Atlas, after PC Gamer); not a confirmed prerequisite. |
-| precedes | [Fresh Evidence](/missions/fresh-evidence) | community-reported | Published story order (GTA Atlas, after PC Gamer); not a confirmed prerequisite. |
-| given-by | [Andrés de León](/characters/andres-de-leon) | community-reported | https://www.gtabase.com/gta-6/missions/adventures-in-babysitting |
+| Part of | [Chapter 4: Vice City, Baby](/chapters/4) | community-reported |  |
+| Follows | [Too Much Baggage](/missions/too-much-baggage) | community-reported | Published story order (GTA Atlas, after PC Gamer); not a confirmed prerequisite. |
+| Precedes | [Fresh Evidence](/missions/fresh-evidence) | community-reported | Published story order (GTA Atlas, after PC Gamer); not a confirmed prerequisite. |
+| Given by | [Andrés de León](/characters/andres-de-leon) | community-reported | https://www.gtabase.com/gta-6/missions/adventures-in-babysitting |
 
 ## Referenced by
 
 - [Chapter 4: Vice City, Baby](/chapters/4) (chapter) includes this
 - [Fresh Evidence](/missions/fresh-evidence) (mission) follows this
 - [Too Much Baggage](/missions/too-much-baggage) (mission) precedes this
+
+## Record
+
+- Type: [Mission](/missions)
+- Verification: Community reported
+- Available from chapter: 4
+- Sources: `atlasgta`, `gtabase-vi`
+- Updated: 2026-12-07
+- Game version: Unknown
+- Id: `mission:adventures-in-babysitting`
+- Data: [JSON](/api/entities/mission%3Aadventures-in-babysitting) · [Markdown](/missions/adventures-in-babysitting.md)
 
 ## Citations
 
