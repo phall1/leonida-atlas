@@ -12,6 +12,9 @@ pub enum Target {
     Mcp,
     /// `/places/<id>`, `/a2a`, `/.well-known/search`: see [`crate::site`].
     Site,
+    /// The app's wasm and data packs (`/app/*.wasm`, `/data/*.bin`): their brotli-11 twin
+    /// (`<path>.br`) passed through as is when the client takes brotli, else the asset.
+    Precompressed,
     /// Anything else, including `/mcp/*`: the static assets (a 404 if none).
     Assets,
     /// A write (`POST`, `PUT`, ...) to a static asset path: 405.
@@ -27,8 +30,33 @@ pub fn target(request: &Incoming) -> Target {
         path if path.starts_with("/api/") => Target::Api,
         path if crate::site::owns(path) => Target::Site,
         _ if !request.is_read() => Target::WrongMethod,
+        path if precompressed(path) => Target::Precompressed,
         _ => Target::Assets,
     }
+}
+
+/// The files `atlas-shell` writes a `.br` twin for (`wrangler.jsonc` sends them here first).
+fn precompressed(path: &str) -> bool {
+    (path.starts_with("/app/") && path.ends_with(".wasm"))
+        || (path.starts_with("/data/") && path.ends_with(".bin"))
+}
+
+/// Whether an `Accept-Encoding` takes brotli (`gzip, br`; `br;q=0` refuses it).
+pub fn takes_brotli(accept: &str) -> bool {
+    accept.split(',').any(|coding| {
+        let mut parts = coding.split(';').map(str::trim);
+        parts.next().is_some_and(|c| c.eq_ignore_ascii_case("br"))
+            && parts.all(|p| p.replace(' ', "") != "q=0")
+    })
+}
+
+/// A content-hashed name (`app_bg.0123456789abcdef.wasm`): immutable.
+pub fn is_hashed(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let mut parts = name.rsplit('.');
+    let (_ext, hash) = (parts.next(), parts.next());
+    parts.next().is_some()
+        && hash.is_some_and(|h| h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// Whether the answer needs the request body: POSTs to MCP, A2A and the planner.
@@ -78,6 +106,32 @@ mod tests {
             target(&request("GET", "/.well-known/mcp.json")),
             Target::Assets
         );
+        assert_eq!(
+            target(&request("GET", "/app/app_bg.0123456789abcdef.wasm")),
+            Target::Precompressed
+        );
+        assert_eq!(
+            target(&request("HEAD", "/data/atlas.bin")),
+            Target::Precompressed
+        );
+        assert_eq!(target(&request("GET", "/app/app.js")), Target::Assets);
+        assert_eq!(
+            target(&request("POST", "/data/atlas.bin")),
+            Target::WrongMethod
+        );
+    }
+
+    #[test]
+    fn brotli_and_hashed_names() {
+        assert!(takes_brotli("gzip, deflate, br, zstd"));
+        assert!(takes_brotli("br;q=0.5"));
+        assert!(!takes_brotli("gzip, br;q=0"));
+        assert!(!takes_brotli("gzip, brotli"));
+        assert!(!takes_brotli(""));
+        assert!(is_hashed("/app/app_bg.0123456789abcdef.wasm"));
+        assert!(is_hashed("/data/atlas.fedcba9876543210.bin"));
+        assert!(!is_hashed("/data/atlas.bin"));
+        assert!(!is_hashed("/data/0123456789abcdef.bin"));
     }
 
     #[test]

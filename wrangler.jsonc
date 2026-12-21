@@ -1,5 +1,6 @@
 // Leonida Atlas on Cloudflare: dist/ is served as static assets (free, unmetered).
-// The Worker runs only for the routes below: the API, MCP, place pages, A2A and agent search.
+// The Worker runs only for the routes below: the API, MCP, place pages, A2A and agent search,
+// plus the app's wasm and data packs (precompressed).
 // Build dist/ first (`just dist`); `just deploy` does both.
 {
   "name": "leonida-atlas",
@@ -26,7 +27,11 @@
       "/mcp/*",
       "/places/*",
       "/a2a",
-      "/.well-known/search"
+      "/.well-known/search",
+      // The wasm and the data packs: the Worker passes their brotli-11 twins (`<path>.br`,
+      // written by atlas-shell) through untouched; the edge compresses at about quality 4.
+      "/app/*.wasm",
+      "/data/*.bin"
     ]
   },
   "workers_dev": false,

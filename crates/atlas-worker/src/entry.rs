@@ -11,7 +11,7 @@ use atlas_core::Atlas;
 use futures_util::StreamExt;
 use std::sync::OnceLock;
 use worker::{
-    Cache, Context, Env, Fetcher, Headers, Request, Response, Result, event, js_sys,
+    Cache, Context, EncodeBody, Env, Fetcher, Headers, Request, Response, Result, event, js_sys,
     wasm_bindgen::JsValue,
 };
 
@@ -67,6 +67,7 @@ async fn fetch(mut req: Request, env: Env, ctx: Context) -> Result<Response> {
         Target::Mcp => answer_mcp(&request, &assets).await,
         Target::Api => return answer_api(req, &request, &assets, &ctx).await,
         Target::Site => return answer_site(&request, &assets, &ctx).await,
+        Target::Precompressed => return precompressed(req, &request, &assets).await,
         Target::Assets => return assets.fetch_request(req).await,
         Target::WrongMethod => http::method_not_allowed("GET, HEAD, OPTIONS"),
     };
@@ -152,6 +153,64 @@ async fn answer_site(request: &Incoming, assets: &Fetcher, ctx: &Context) -> Res
             .await
         }
     }
+}
+
+/// The `.br` twin `atlas-shell` wrote, passed through untouched (`encodeBody: "manual"`): brotli
+/// 11 is 25–30% smaller than what the edge compresses on the fly. Static asset rules
+/// (`_headers`) do not apply to a Worker's answer, so the headers are set here. Anything else,
+/// or a client without brotli, gets the asset itself.
+async fn precompressed(req: Request, request: &Incoming, assets: &Fetcher) -> Result<Response> {
+    let accept = client_accept_encoding(&req)
+        .or_else(|| request.header("accept-encoding").map(str::to_owned))
+        .unwrap_or_default();
+    if !route::takes_brotli(&accept) {
+        return assets.fetch_request(req).await;
+    }
+    let twin = assets
+        .fetch(format!("{ASSET_ORIGIN}{}.br", request.path), None)
+        .await?;
+    if twin.status_code() != 200 {
+        return assets.fetch_request(req).await;
+    }
+    let headers = Headers::new();
+    let kind = if request.path.ends_with(".wasm") {
+        "application/wasm"
+    } else {
+        "application/x-protobuf"
+    };
+    headers.set("content-type", kind)?;
+    headers.set("content-encoding", "br")?;
+    headers.set("vary", "accept-encoding")?;
+    headers.set("access-control-allow-origin", "*")?;
+    headers.set(
+        "cache-control",
+        if route::is_hashed(&request.path) {
+            "public, max-age=31536000, immutable"
+        } else {
+            "public, max-age=300"
+        },
+    )?;
+    if let Some(length) = twin.headers().get("content-length")? {
+        headers.set("content-length", &length)?;
+    }
+    let (_, body) = twin.into_parts();
+    let builder = Response::builder()
+        .with_headers(headers)
+        .with_encode_body(EncodeBody::Manual);
+    Ok(if request.method == "HEAD" {
+        builder.empty()
+    } else {
+        builder.body(body)
+    })
+}
+
+/// What the client itself sent as `Accept-Encoding` (`request.cf.clientAcceptEncoding`): the
+/// header the Worker sees is rewritten to a canonical value on the way in.
+fn client_accept_encoding(req: &Request) -> Option<String> {
+    let cf = js_sys::Reflect::get(req.inner(), &JsValue::from_str("cf")).ok()?;
+    js_sys::Reflect::get(&cf, &JsValue::from_str("clientAcceptEncoding"))
+        .ok()?
+        .as_string()
 }
 
 /// A prerendered file under `/api` (openapi.json, docs), else the JSON 404.
