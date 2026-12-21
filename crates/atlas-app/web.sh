@@ -13,7 +13,9 @@ dist=dist
 # raw, 15% bigger brotli). --opt keeps wasm-opt -Oz only when it shrinks the brotli size; on this
 # app it cuts raw bytes 11% but grows brotli ~2.5%, so the unoptimized module usually wins.
 # esbuild on PATH (mise.toml) minifies app.js and its snippets.
-mode=(--size --opt)
+# --opt runs wasm-opt -Oz and keeps it only if the transfer shrinks; skip it where wasm-opt is absent.
+mode=(--size)
+command -v wasm-opt >/dev/null && mode+=(--opt)
 data=0
 for arg in "$@"; do
   case $arg in
