@@ -79,7 +79,7 @@ pub(super) fn facts(k: K, lines: Vec<format::FactLine>) -> El {
                         )
                         .child(
                             text(provenance)
-                                .font(k.tiny())
+                                .font(k.small())
                                 .color(k.ui.faint)
                                 .truncate()
                                 .pl(14.0),
@@ -348,8 +348,8 @@ pub(super) fn linked_chips(k: K, links: Vec<(String, String, String)>) -> El {
                 .focusable(true)
                 .on_press(move |s: &mut State| s.open_entity(&id2))
                 .child(
-                    text(type_name(&kind).to_uppercase())
-                        .font(k.tiny())
+                    text(type_name(&kind).to_owned())
+                        .font(k.small())
                         .color(k.ui.subtle),
                 )
                 .child(text(name).font(k.label()).color(k.ui.text)),

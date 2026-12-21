@@ -85,14 +85,6 @@ impl K {
         self.style(0, Weight::Body)
     }
 
-    /// 10 px caps, for kind tags.
-    pub fn tiny(&self) -> TextStyle {
-        TextStyle {
-            size: 10.0,
-            ..self.style(0, Weight::Emphasis)
-        }
-    }
-
     pub fn label(&self) -> TextStyle {
         self.style(1, Weight::Body)
     }
@@ -114,8 +106,9 @@ impl K {
         self.display(3)
     }
 
+    /// A section's quiet head: Text 600 12 in the third tier, sentence case.
     pub fn eyebrow(&self) -> TextStyle {
-        self.style(0, Weight::Emphasis).tracking(0.6)
+        self.style(0, Weight::Emphasis)
     }
 
     pub fn tone(&self, tone: &str) -> rune::Color {
@@ -207,9 +200,9 @@ pub fn section_head(k: K, title: &str, aside: Option<String>) -> El {
         .gap(8.0)
         .items_center()
         .child(
-            text(title.to_uppercase())
-                .font(k.eyebrow())
-                .color(k.ui.subtle)
+            text(title.to_owned())
+                .font(k.style(0, Weight::Emphasis))
+                .color(k.ui.text3)
                 .role("heading"),
         );
     if let Some(aside) = aside {
@@ -257,18 +250,9 @@ pub fn trailing(k: K, value: String) -> El {
         .color(k.ui.muted)
 }
 
-/// A small caps tag naming a kind ("Vehicle").
+/// A quiet word naming a kind ("Vehicle"): sentence case in the third text tier, no box.
 pub fn tag(k: K, label: &str) -> El {
-    el().px(6.0)
-        .py(2.0)
-        .radius(k.radii().tag)
-        .fill(k.ui.raised)
-        .border(1.0, k.ui.rule)
-        .child(
-            text(label.to_uppercase())
-                .font(k.tiny().tracking(0.5))
-                .color(k.ui.text3),
-        )
+    text(label.to_owned()).font(k.small()).color(k.ui.text3)
 }
 
 /// The dot that says how a fact is known; unknown stays grey.
@@ -278,7 +262,6 @@ pub fn status_dot(k: K, status: &str) -> El {
         .radius(3.5)
         .fill(color)
         .label(format::status_name(status))
-        .help(format::status_name(status))
 }
 
 /// A button: `primary` in the signal colour (one per card), otherwise a quiet plate.
@@ -294,7 +277,7 @@ pub fn button(k: K, key: &str, label: &str, primary: bool) -> El {
         .px(18.0)
         .gap(8.0)
         .center()
-        .radius(k.radii().plate + 4.0)
+        .radius(k.radii().plate)
         .fill(fill)
         .hover_fill(hover)
         .press_scale(0.97)
@@ -312,12 +295,12 @@ pub fn button(k: K, key: &str, label: &str, primary: bool) -> El {
     b
 }
 
-/// A round icon button (close, share).
+/// A square icon plate (close, share).
 pub fn icon_button(k: K, key: &str, i: &'static Icon, label: &str) -> El {
     el().key(key.to_owned())
         .size(36.0, 36.0)
         .center()
-        .radius(18.0)
+        .radius(k.radii().plate)
         .fill(k.ui.raised)
         .hover_fill(k.ui.raised_hover)
         .press_scale(0.94)
