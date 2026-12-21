@@ -3,7 +3,7 @@
 use crate::atlas::Atlas;
 use crate::geo::{bearing, compass_point, distance};
 use crate::model::Point;
-use crate::queries::{num, QueryError, AVERAGE_SPEED};
+use crate::queries::{check_point, num, QueryError, AVERAGE_SPEED};
 use crate::roads::simplify;
 use crate::wire::{js_round, to_fixed1};
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,13 @@ use serde::{Deserialize, Serialize};
 pub struct RouteParams {
     pub from: Point,
     pub to: Point,
+}
+
+impl RouteParams {
+    pub fn validate(&self) -> Result<(), String> {
+        check_point("from", self.from)?;
+        check_point("to", self.to)
+    }
 }
 
 /// A path vertex, `[x, y]` in metres.

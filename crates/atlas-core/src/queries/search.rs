@@ -6,7 +6,7 @@ use crate::atlas::Atlas;
 use crate::fts::FtsQuery;
 use crate::geo::distance_sq;
 use crate::model::{Category, Point, Region};
-use crate::queries::{check_range, PlaceHit};
+use crate::queries::{check_range, check_text, check_words, PlaceHit};
 use crate::text::{contained_names, match_token, plain, search_plan, stem, stemmed_tokens, unique};
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +27,9 @@ pub struct SearchParams {
 
 impl SearchParams {
     pub fn validate(&self) -> Result<(), String> {
+        check_words("q", Some(&self.q))?;
+        check_text("layer", self.layer.as_deref())?;
+        check_text("category", self.category.as_deref())?;
         check_range("limit", self.limit, 1.0, 200.0, true)
     }
 }

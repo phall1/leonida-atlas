@@ -12,7 +12,7 @@ use crate::queries::route::RouteParams;
 use crate::queries::search::SearchParams;
 use crate::queries::suggest::SuggestParams;
 use crate::queries::things::{SpeciesParams, VehicleParams, WeaponParams};
-use crate::queries::{parse, QueryError};
+use crate::queries::{check_words, parse, QueryError};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -124,10 +124,6 @@ fn same(object: Map<String, Value>) -> Map<String, Value> {
     object
 }
 
-fn no_check<T>(_: &T) -> Result<(), String> {
-    Ok(())
-}
-
 use Kind::{Bool, Number, Text};
 
 const SEARCH: &[(&str, Kind)] = &[("q", Text), ("layer", Text), ("category", Text), ("limit", Number), ("x", Number), ("y", Number)];
@@ -178,6 +174,13 @@ fn body_json(body: Option<&str>) -> Result<Value, Response> {
     serde_json::from_str(body.unwrap_or("")).map_err(|e| bad_request("Payload", e.to_string()))
 }
 
+/// `q` for `/regions`, checked like every other text input.
+fn regions_query(query: &[(String, String)]) -> Result<Option<&str>, Response> {
+    let q = query.iter().find(|(k, _)| k == "q").map(|(_, v)| v.as_str());
+    check_words("q", q).map_err(|m| bad_request("Query", m))?;
+    Ok(q)
+}
+
 fn tour_query(query: &[(String, String)]) -> Result<TourParams, Response> {
     let raw = query.iter().find(|(k, _)| k == "request").map(|(_, v)| v.as_str());
     let raw = raw.ok_or_else(|| bad_request("Query", "request: is missing"))?;
@@ -222,11 +225,11 @@ fn get(atlas: &Atlas, path: &str, q: &[(String, String)]) -> Result<Response, Re
         "/nearby" => ok(atlas.nearby(&from_query::<NearbyParams>(q, NEARBY, &["x", "y"], same, NearbyParams::validate)?)),
         "/suggest" => ok(atlas.suggest(&from_query::<SuggestParams>(q, SUGGEST, &["goal"], nest_near, SuggestParams::validate)?)),
         "/vehicles" => ok(atlas.vehicles(&from_query::<VehicleParams>(q, VEHICLES, &[], nest_near, VehicleParams::validate)?)),
-        "/weapons" => ok(atlas.weapons(&from_query::<WeaponParams>(q, WEAPONS, &[], nest_near, no_check)?)),
+        "/weapons" => ok(atlas.weapons(&from_query::<WeaponParams>(q, WEAPONS, &[], nest_near, WeaponParams::validate)?)),
         "/wildlife" => ok(atlas.wildlife(&from_query::<SpeciesParams>(q, WILDLIFE, &[], nest_near, SpeciesParams::validate)?)),
         "/area" => ok(atlas.area(&from_query::<AreaParams>(q, AREA, &["x", "y"], same, AreaParams::validate)?)),
-        "/regions" => ok(atlas.regions(q.iter().find(|(k, _)| k == "q").map(|(_, v)| v.as_str()))),
-        "/route" => answer(atlas.route(&from_query::<RouteParams>(q, ROUTE, &["fromX", "fromY", "toX", "toY"], route_shape, no_check)?)),
+        "/regions" => ok(atlas.regions(regions_query(q)?)),
+        "/route" => answer(atlas.route(&from_query::<RouteParams>(q, ROUTE, &["fromX", "fromY", "toX", "toY"], route_shape, RouteParams::validate)?)),
         "/entities" => ok(atlas.entities(&from_query::<EntityQuery>(q, ENTITIES, &[], same, EntityQuery::validate)?)),
         "/plan" => ok(atlas.plan(&from_query::<PlannerParams>(q, PLAN, &["goal"], plan_shape, PlannerParams::validate)?)),
         "/plan/tour" => answer(atlas.tour(&tour_query(q)?)),

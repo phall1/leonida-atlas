@@ -6,7 +6,7 @@ use crate::catalogue::{decode_component, parse_entity_id, place_url, type_by_pat
 use crate::collate::locale_compare;
 use crate::knowledge::{Backlink, RelatedEntity, TypesResult};
 use crate::model::{Entity, Fact};
-use crate::queries::check_range;
+use crate::queries::{check_range, check_text, check_words, MAX_OFFSET};
 use crate::text::stemmed_tokens;
 use crate::wire::FactValue;
 use regex_lite::Regex;
@@ -72,7 +72,20 @@ impl EntityQuery {
         check_range("chapter", self.chapter, 1.0, 20.0, true)?;
         check_range("inChapter", self.in_chapter, 1.0, 20.0, true)?;
         check_range("limit", self.limit, 1.0, 100.0, true)?;
-        check_range("offset", self.offset, 0.0, f64::MAX, true)
+        check_range("offset", self.offset, 0.0, MAX_OFFSET, true)?;
+        self.check_texts()
+    }
+
+    fn check_texts(&self) -> Result<(), String> {
+        check_words("q", self.q.as_deref())?;
+        let texts = [
+            ("completedMission", &self.completed_mission),
+            ("has", &self.has),
+            ("where", &self.where_),
+            ("sort", &self.sort),
+            ("fields", &self.fields),
+        ];
+        texts.into_iter().try_for_each(|(name, value)| check_text(name, value.as_deref()))
     }
 }
 
@@ -411,7 +424,7 @@ impl Atlas {
             total: list.len() as u64,
             offset: offset as u64,
             limit: limit as u64,
-            next_offset: (offset + limit < list.len()).then_some((offset + limit) as u64),
+            next_offset: next_offset(offset, limit, list.len()),
             coverage,
             items,
         }
@@ -566,6 +579,12 @@ fn mission_coverage(mission: &str, chapter: Option<f64>) -> Coverage {
             }
         }
     }
+}
+
+/// Where the next page starts, or `None` on the last page. Saturates, so no offset wraps.
+fn next_offset(offset: usize, limit: usize, total: usize) -> Option<u64> {
+    let next = offset.saturating_add(limit);
+    (next < total).then_some(next as u64)
 }
 
 #[cfg(test)]

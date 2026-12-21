@@ -3,7 +3,7 @@
 
 use crate::atlas::Atlas;
 use crate::model::{Place, Point, Species, Vehicle, Weapon};
-use crate::queries::{check_range, PlaceHit};
+use crate::queries::{check_range, check_text, check_words, PlaceHit};
 use crate::text::{match_token, stemmed_tokens};
 use crate::wire::Scalar;
 use serde::{Deserialize, Serialize};
@@ -28,6 +28,8 @@ pub struct VehicleParams {
 
 impl VehicleParams {
     pub fn validate(&self) -> Result<(), String> {
+        check_words("q", self.q.as_deref())?;
+        check_text("vehicleClass", self.vehicle_class.as_deref())?;
         check_range("minSwankness", self.min_swankness, 0.0, 5.0, true)?;
         check_range("limit", self.limit, 1.0, 100.0, true)
     }
@@ -65,6 +67,13 @@ pub struct WeaponParams {
     pub near: Option<Point>,
 }
 
+impl WeaponParams {
+    pub fn validate(&self) -> Result<(), String> {
+        check_words("q", self.q.as_deref())?;
+        check_text("weaponClass", self.weapon_class.as_deref())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WeaponResult {
@@ -86,6 +95,7 @@ pub struct SpeciesParams {
 
 impl SpeciesParams {
     pub fn validate(&self) -> Result<(), String> {
+        check_words("q", self.q.as_deref())?;
         check_range("limit", self.limit, 1.0, 50.0, true)
     }
 }

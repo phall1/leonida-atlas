@@ -156,3 +156,42 @@ pub(crate) fn check_range(name: &str, value: Option<f64>, min: f64, max: f64, in
 pub(crate) fn check_finite(name: &str, value: f64) -> Result<(), String> {
     if value.is_finite() { Ok(()) } else { Err(format!("{name}: expected a finite number")) }
 }
+
+/// The longest text input. Real queries are under 40 characters; text
+/// matching costs grow with the input, so longer ones are refused.
+pub const MAX_TEXT: usize = 200;
+/// The most meaningful words in a free-text query (`q`, `goal`).
+pub const MAX_WORDS: usize = 8;
+/// The farthest coordinate accepted, in metres. Leonida spans about ±10 km.
+pub const MAX_COORDINATE: f64 = 100_000.0;
+/// The largest page offset (the planner's bound too).
+pub const MAX_OFFSET: f64 = 1_000_000.0;
+
+/// An optional text input of at most [`MAX_TEXT`] characters.
+pub(crate) fn check_text(name: &str, value: Option<&str>) -> Result<(), String> {
+    match value {
+        Some(text) if text.chars().count() > MAX_TEXT => Err(format!("{name}: expected at most {MAX_TEXT} characters")),
+        _ => Ok(()),
+    }
+}
+
+/// Free text to match: at most [`MAX_TEXT`] characters and [`MAX_WORDS`] meaningful words.
+pub(crate) fn check_words(name: &str, value: Option<&str>) -> Result<(), String> {
+    check_text(name, value)?;
+    match value {
+        Some(text) if crate::text::query_tokens(text).len() > MAX_WORDS => Err(format!("{name}: expected at most {MAX_WORDS} words")),
+        _ => Ok(()),
+    }
+}
+
+/// A finite coordinate within [`MAX_COORDINATE`] of the origin.
+pub(crate) fn check_coordinate(name: &str, value: f64) -> Result<(), String> {
+    check_finite(name, value)?;
+    check_range(name, Some(value), -MAX_COORDINATE, MAX_COORDINATE, false)
+}
+
+/// Both coordinates of a point; `name` prefixes them (`from` gives `from.x`).
+pub(crate) fn check_point(name: &str, point: Point) -> Result<(), String> {
+    check_coordinate(&format!("{name}.x"), point.x)?;
+    check_coordinate(&format!("{name}.y"), point.y)
+}

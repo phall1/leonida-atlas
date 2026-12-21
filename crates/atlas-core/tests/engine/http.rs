@@ -39,6 +39,50 @@ fn a_bad_query_is_a_json_400_naming_the_problem() {
     assert!(bad.body["message"].as_str().unwrap_or("").contains("limit"));
 }
 
+fn rejects(path: &str, query: &[(&str, &str)], field: &str) {
+    let reply = get(path, query);
+    assert_eq!((reply.status, &reply.body["_tag"]), (400, &json!("BadRequest")), "{path} {field}");
+    assert!(reply.body["message"].as_str().unwrap_or("").starts_with(field), "{path}: {}", reply.body["message"]);
+}
+
+#[test]
+fn long_text_is_refused_before_any_matching() {
+    let long = "a".repeat(201);
+    let wordy = "fast red car boat plane bike gun store bank";
+    for (path, field) in [("/search", "q"), ("/suggest", "goal"), ("/vehicles", "q"), ("/weapons", "q"), ("/wildlife", "q"), ("/regions", "q"), ("/entities", "q")] {
+        rejects(path, &[(field, &long)], field);
+        rejects(path, &[(field, wordy)], field);
+    }
+    for field in ["where", "fields", "has", "sort", "completedMission"] {
+        rejects("/entities", &[(field, &long)], field);
+    }
+    assert_eq!(get("/entities", &[("q", &"a".repeat(200))]).status, 200);
+    assert_eq!(get("/search", &[("q", "where is the bank in vice city")]).status, 200);
+    assert!(matches!(call(atlas(), "search_places", json!({ "q": long })), Err(ToolError::InvalidArguments(_))));
+    assert!(matches!(call(atlas(), "find_regions", json!({ "q": long })), Err(ToolError::InvalidArguments(_))));
+}
+
+#[test]
+fn offsets_are_bounded_and_never_wrap() {
+    rejects("/entities", &[("offset", "1000001")], "offset");
+    let page = get("/entities", &[("offset", "1000000"), ("limit", "100")]);
+    assert_eq!(page.status, 200);
+    assert_eq!(page.body["items"], json!([]));
+    assert!(page.body.get("nextOffset").is_none());
+}
+
+#[test]
+fn coordinates_must_be_finite_and_near_leonida() {
+    rejects("/nearby", &[("x", "1e300"), ("y", "0")], "x");
+    rejects("/area", &[("x", "0"), ("y", "-100001")], "y");
+    rejects("/route", &[("fromX", "0"), ("fromY", "0"), ("toX", "1e300"), ("toY", "0")], "to.x");
+    let far = json!({ "from": { "x": 0, "y": 0 }, "to": { "x": 1e300, "y": 1e300 } });
+    assert!(matches!(call(atlas(), "plan_route", far), Err(ToolError::InvalidArguments(_))));
+    // Inside the bound but off every road: a typed failure, not a panic.
+    let off = get("/route", &[("fromX", "0"), ("fromY", "0"), ("toX", "99000"), ("toY", "99000")]);
+    assert_eq!(off.status, 422);
+}
+
 fn sum(plan: &Value, key: &str) -> f64 {
     let activities = plan["sections"].as_array().unwrap().iter().find(|s| s["kind"] == "gross-takes").unwrap()["candidates"].as_array().unwrap();
     plan["campaign"]["stages"]

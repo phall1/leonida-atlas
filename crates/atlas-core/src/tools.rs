@@ -90,6 +90,12 @@ struct Query {
     q: Option<String>,
 }
 
+impl Query {
+    fn validate(&self) -> Result<(), String> {
+        crate::queries::check_words("q", self.q.as_deref())
+    }
+}
+
 /// Runs a tool. The result is the tool's structured content.
 pub fn call(atlas: &Atlas, name: &str, arguments: Value) -> Result<Value, ToolError> {
     match name {
@@ -103,11 +109,11 @@ pub fn call(atlas: &Atlas, name: &str, arguments: Value) -> Result<Value, ToolEr
         "nearby" => json(atlas.nearby(&checked(arguments, NearbyParams::validate)?)),
         "get_place" => json(atlas.place(&args::<Id>(arguments)?.id)?),
         "find_vehicles" => json(atlas.vehicles(&checked(arguments, VehicleParams::validate)?)),
-        "find_weapons" => json(atlas.weapons(&args::<WeaponParams>(arguments)?)),
+        "find_weapons" => json(atlas.weapons(&checked(arguments, WeaponParams::validate)?)),
         "find_wildlife" => json(atlas.wildlife(&checked(arguments, SpeciesParams::validate)?)),
         "describe_area" => json(atlas.area(&checked(arguments, AreaParams::validate)?)),
-        "find_regions" => json(atlas.regions(args::<Query>(arguments)?.q.as_deref())),
-        "plan_route" => json(atlas.route(&args::<RouteParams>(arguments)?)?),
+        "find_regions" => json(atlas.regions(checked(arguments, Query::validate)?.q.as_deref())),
+        "plan_route" => json(atlas.route(&checked(arguments, RouteParams::validate)?)?),
         "overview" => json(atlas.overview()),
         "list_categories" => json(atlas.catalog()),
         _ => Err(ToolError::UnknownTool(name.to_owned())),

@@ -2,7 +2,7 @@
 
 use crate::atlas::Atlas;
 use crate::model::{Category, Point, Source, Vehicle};
-use crate::queries::{check_finite, check_range, finite, PlaceHit, QueryError};
+use crate::queries::{check_coordinate, check_range, finite, PlaceHit, QueryError};
 use serde::{Deserialize, Serialize};
 
 /// `GET /api/nearby`, MCP `nearby`.
@@ -23,8 +23,8 @@ pub struct NearbyParams {
 
 impl NearbyParams {
     pub fn validate(&self) -> Result<(), String> {
-        check_finite("x", self.x)?;
-        check_finite("y", self.y)?;
+        check_coordinate("x", self.x)?;
+        check_coordinate("y", self.y)?;
         check_range("radius", self.radius, f64::MIN, f64::MAX, false)?;
         check_range("limit", self.limit, 1.0, 200.0, true)
     }

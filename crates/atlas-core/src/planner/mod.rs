@@ -84,7 +84,7 @@ impl PlannerParams {
         if self.target.as_ref().is_some_and(|t| t.is_empty() || t.chars().count() > 256) {
             return Err("target: expected 1 to 256 characters".into());
         }
-        check_range("offset", self.offset, 0.0, 1_000_000.0, true)?;
+        check_range("offset", self.offset, 0.0, crate::queries::MAX_OFFSET, true)?;
         check_range("limit", self.limit, 1.0, 20.0, true)?;
         let Some(state) = &self.state else { return Ok(()) };
         check_range("chapter", state.chapter, 1.0, 5.0, true)?;

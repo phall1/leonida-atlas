@@ -4,7 +4,7 @@
 use crate::atlas::{display_area, Atlas};
 use crate::geo::{distance, distance_sq};
 use crate::model::{Point, Region};
-use crate::queries::{check_finite, check_range, finite, PlaceHit};
+use crate::queries::{check_coordinate, check_range, finite, PlaceHit};
 use crate::wire::js_round;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -21,8 +21,8 @@ pub struct AreaParams {
 
 impl AreaParams {
     pub fn validate(&self) -> Result<(), String> {
-        check_finite("x", self.x)?;
-        check_finite("y", self.y)?;
+        check_coordinate("x", self.x)?;
+        check_coordinate("y", self.y)?;
         check_range("radius", self.radius, f64::MIN, f64::MAX, false)
     }
 }

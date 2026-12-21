@@ -92,8 +92,9 @@ pub struct Roads {
     scratch: Mutex<Scratch>,
 }
 
+/// The grid cell of a coordinate, clamped so that ring offsets never overflow.
 fn cell(v: f64) -> i32 {
-    (v / CELL).floor() as i32
+    (v / CELL).floor().clamp(-1e6, 1e6) as i32
 }
 
 impl Roads {
@@ -125,7 +126,7 @@ impl Roads {
                     if i.abs().max(j.abs()) != ring {
                         continue;
                     }
-                    self.scan_cell((cx + i, cy + j), px, py, &mut best);
+                    self.scan_cell((cx.saturating_add(i), cy.saturating_add(j)), px, py, &mut best);
                 }
             }
             // Anything in a further ring is at least ring * CELL away.
@@ -294,5 +295,16 @@ mod tests {
     fn simplify_keeps_corners_and_drops_collinear_points() {
         let line = [[0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [2.0, 5.0]];
         assert_eq!(simplify(&line, 0.5), vec![[0.0, 0.0], [2.0, 0.0], [2.0, 5.0]]);
+    }
+
+    #[test]
+    fn far_off_points_find_no_node_without_overflowing() {
+        let graph = RoadGraphData { xy: vec![0, 0, 100, 0], offsets: vec![0, 1, 1], targets: vec![1], ..RoadGraphData::default() };
+        let roads = Roads::new(&graph);
+        assert_eq!(roads.nearest_node(1.0, 0.0).map(|(node, _)| node), Some(0));
+        for far in [f64::MAX, f64::MIN, 1e300, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(roads.nearest_node(far, far), None, "{far}");
+            assert_eq!(roads.nearest_node(far, 0.0), None, "{far}");
+        }
     }
 }

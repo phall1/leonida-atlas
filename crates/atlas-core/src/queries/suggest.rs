@@ -3,7 +3,7 @@
 use crate::atlas::Atlas;
 use crate::model::{Category, Point};
 use crate::queries::things::{VehicleHit, VehicleParams, STOP_VEHICLE};
-use crate::queries::{check_range, PlaceHit};
+use crate::queries::{check_range, check_words, PlaceHit};
 use crate::text::{query_tokens, stem, tokenize, INTENTS};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -21,6 +21,7 @@ pub struct SuggestParams {
 
 impl SuggestParams {
     pub fn validate(&self) -> Result<(), String> {
+        check_words("goal", Some(&self.goal))?;
         check_range("limit", self.limit, 1.0, 20.0, true)
     }
 }
