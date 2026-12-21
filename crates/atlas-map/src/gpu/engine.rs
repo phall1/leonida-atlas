@@ -276,6 +276,12 @@ impl Engine {
                 pass.set_vertex_buffer(0, map.segments.slice(..));
                 pass.draw(0..6, first..first + count);
             }
+            Cmd::Route { first, count } => {
+                let Some(routes) = scene.route_buffers() else { return };
+                pass.set_pipeline(&self.line);
+                pass.set_vertex_buffer(0, routes.segments.slice(..));
+                pass.draw(0..6, first..first + count);
+            }
             Cmd::Points => {
                 let Some(points) = scene.point_buffers() else { return };
                 pass.set_pipeline(&self.point);

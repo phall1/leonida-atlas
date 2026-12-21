@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::basemap::Basemap;
 use crate::camera::Bounds;
 use crate::color::Rgba;
-use crate::palette::MapPalette;
+use crate::palette::{MapPalette, RoadPaint};
 
 /// A place on the map.
 #[derive(Clone, Debug, PartialEq)]
@@ -83,6 +83,27 @@ pub struct Marker {
     pub color: Option<Rgba>,
 }
 
+/// A line drawn over the roads and under the places: a planned route, or a tour's leg.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapLine {
+    /// Game metres, in travel order.
+    pub points: Arc<[[f64; 2]]>,
+    /// Its fill and casing; `None` paints it in the palette's route colours.
+    pub paint: Option<RoadPaint>,
+}
+
+impl MapLine {
+    /// A route in the palette's route colours.
+    pub fn route(points: impl Into<Arc<[[f64; 2]]>>) -> MapLine {
+        MapLine { points: points.into(), paint: None }
+    }
+
+    /// The box around its points; None when it has none.
+    pub fn bounds(&self) -> Option<Bounds> {
+        Bounds::around(self.points.iter().map(|p| (p[0], p[1])))
+    }
+}
+
 /// Everything the map draws.
 #[derive(Clone, Debug)]
 pub struct MapScene {
@@ -90,6 +111,8 @@ pub struct MapScene {
     pub points: Arc<[MapPoint]>,
     pub regions: Arc<[MapRegion]>,
     pub markers: Arc<[Marker]>,
+    /// Routes, drawn above the roads and below the places, in order (the last on top).
+    pub routes: Arc<[MapLine]>,
     /// The opened place's id: it gets a ring.
     pub selected: Option<u32>,
     /// Visible layers, a bit per `MapPoint::layer`.
@@ -109,6 +132,7 @@ impl Default for MapScene {
             points: Arc::from([]),
             regions: Arc::from([]),
             markers: Arc::from([]),
+            routes: Arc::from([]),
             selected: None,
             layers: u32::MAX,
             early: 0,
@@ -126,6 +150,11 @@ impl MapScene {
 
     pub fn is_early(&self, layer: u8) -> bool {
         layer < 32 && self.early >> layer & 1 == 1
+    }
+
+    /// The box around every route's points, for framing them; None when there are none.
+    pub fn route_bounds(&self) -> Option<Bounds> {
+        Bounds::around(self.routes.iter().flat_map(|l| l.points.iter().map(|p| (p[0], p[1]))))
     }
 
     /// The camera's limits: the basemap's island with a margin of sea.
@@ -177,5 +206,19 @@ impl PointIndex {
         let span = i64::from(x1 - x0 + 1) * i64::from(y1 - y0 + 1);
         let (x1, y1) = if span > 4000 { (x0 - 1, y0 - 1) } else { (x1, y1) };
         (x0..=x1).flat_map(move |x| (y0..=y1).filter_map(move |y| self.cells.get(&(x, y)))).flatten().copied()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn route_bounds_cover_every_route() {
+        let mut scene = MapScene::default();
+        assert_eq!(scene.route_bounds(), None);
+        scene.routes = vec![MapLine::route(vec![[0.0, 5.0], [10.0, -2.0]]), MapLine::route(vec![[-4.0, 1.0]])].into();
+        assert_eq!(scene.route_bounds(), Some(Bounds::new(-4.0, -2.0, 10.0, 5.0)));
+        assert_eq!(scene.routes[0].bounds(), Some(Bounds::new(0.0, -2.0, 10.0, 5.0)));
     }
 }

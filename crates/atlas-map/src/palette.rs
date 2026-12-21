@@ -52,6 +52,8 @@ pub struct MapPalette {
     pub minor: RoadPaint,
     pub track: Rgba,
     pub path: Rgba,
+    /// A route: the signal, with a casing that parts it from the roads.
+    pub route: RoadPaint,
     pub labels: LabelPalette,
     /// A blip's plate, a dot's edge, a marker's rim and shadow, and the selection ring.
     pub plate: Rgba,
@@ -92,6 +94,7 @@ impl MapPalette {
             minor: RoadPaint { color: Rgba::hex(0x3e4a45), casing: Rgba::hex(0x11171f) },
             track: Rgba::hex(0x4a4936).over(0.9, land),
             path: Rgba::hex(0x34403b).over(0.9, land),
+            route: RoadPaint { color: Rgba::hex(0xffae1a), casing: Rgba::hex(0x05090c) },
             labels: LabelPalette {
                 city: LabelPaint { color: Rgba::hex(0xf1eadc), halo: halo(0.85) },
                 area: LabelPaint { color: Rgba::hex(0xd9d3c5), halo: halo(0.8) },
@@ -130,6 +133,7 @@ impl MapPalette {
             minor: RoadPaint { color: Rgba::hex(0xffffff), casing: Rgba::hex(0xcbc2ae) },
             track: Rgba::hex(0xc2b48f).over(0.9, land),
             path: Rgba::hex(0xcdc3ae).over(0.9, land),
+            route: RoadPaint { color: Rgba::hex(0xa14f00), casing: Rgba::hex(0xffffff) },
             labels: LabelPalette {
                 city: LabelPaint { color: Rgba::hex(0x141a17), halo: halo(0.9) },
                 area: LabelPaint { color: Rgba::hex(0x2b332e), halo: halo(0.85) },

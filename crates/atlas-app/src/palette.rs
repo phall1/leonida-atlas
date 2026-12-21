@@ -33,6 +33,7 @@ pub fn map_palette(theme: &Theme) -> MapPalette {
         minor: RoadPaint { color: srgb(m.roads.minor.fill), casing: srgb(m.roads.minor.casing) },
         track: srgb(m.roads.track),
         path: srgb(m.roads.path),
+        route: RoadPaint { color: srgb(m.route.fill), casing: srgb(m.route.casing) },
         labels: LabelPalette {
             city: label(m.labels.city),
             area: label(m.labels.area),
@@ -98,6 +99,7 @@ mod tests {
         assert!(close(ours.land, theirs.land));
         assert!(close(ours.major.color, theirs.major.color));
         assert!(close(ours.signal, theirs.signal));
+        assert!(close(ours.route.color, theirs.route.color) && close(ours.route.casing, theirs.route.casing));
         assert!(ours.dark);
         assert!(!map_palette(Theme::by_id("day").unwrap()).dark);
     }

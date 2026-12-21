@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use atlas_map::build::{Sources, basemap};
 use atlas_map::sample::Sample;
-use atlas_map::{Basemap, MapCompositor, MapModel, map_view};
+use atlas_map::{Basemap, MapCompositor, MapLine, MapModel, map_view};
 use rune::compose::{Compositor, Frame};
 use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
 use rune::{Cx, El, Env, Runtime};
@@ -146,6 +146,7 @@ fn land_and_water_differ_and_places_draw() {
     assert_eq!(stats.points as usize, count, "every place is uploaded");
     assert!(stats.segments > 70_000, "every road segment is uploaded: {}", stats.segments);
 
+    route_draws_over_the_roads(&mut rig, &map, w, h);
 
     // Frame cost with every place and road at the street zoom where most of them show.
     rig.rt.state.map.jump(atlas_map::Camera::new(-1200.0, 1500.0, 14.5, f64::from(w), f64::from(h)));
@@ -176,4 +177,46 @@ fn land_and_water_differ_and_places_draw() {
         stats.draws,
         times[times.len() - 1]
     );
+}
+
+/// A route along the longest major road, framed: its fill shows in the route colour along it,
+/// over the road and under nothing (places are hidden so they can't cover it).
+fn route_draws_over_the_roads(rig: &mut Rig, map: &Basemap, w: u32, h: u32) {
+    let road = map.polylines(atlas_map::LineClass::Major).max_by_key(|r| r.len()).expect("a major road");
+    let points: Vec<[f64; 2]> = road.iter().map(|p| [f64::from(p[0]) + map.origin.0, f64::from(p[1]) + map.origin.1]).collect();
+    let state = &mut rig.rt.state.map;
+    state.scene.routes = vec![MapLine::route(points.clone())].into();
+    state.scene.layers = 0;
+    let bounds = state.scene.route_bounds().expect("route bounds");
+    let camera = state.camera.fit(&bounds.grow(200.0), state.padding, 16.0);
+    state.jump(camera);
+    rig.rt.invalidate();
+    rig.frame(1.0 / 60.0);
+    let px = rig.frame(1.0 / 60.0);
+    let out = std::env::temp_dir().join("atlas-map-headless-route.png");
+    std::fs::write(&out, rune::image::encode_png_rgba8(w, h, &px).expect("png")).expect("write png");
+    eprintln!("wrote {} ({} route points, {} draws)", out.display(), points.len(), rig.map.renderer.stats.draws);
+
+    let want = rig.rt.state.map.scene.palette.route.color.bytes();
+    let camera = rig.rt.state.map.camera;
+    let (mut on, mut sampled) = (0, 0);
+    let along = points.windows(2).flat_map(|s| (1..10).map(move |k| f64::from(k) / 10.0).map(move |t| [s[0][0] + (s[1][0] - s[0][0]) * t, s[0][1] + (s[1][1] - s[0][1]) * t]));
+    for at in along {
+        let Some([sx, sy]) = camera.project(at[0], at[1]) else { continue };
+        if sx < 2.0 || sy < 2.0 || sx > f64::from(w) - 2.0 || sy > f64::from(h) - 2.0 {
+            continue;
+        }
+        let i = ((sy as u32 * w + sx as u32) * 4) as usize;
+        let got = &px[i..i + 3];
+        sampled += 1;
+        if got.iter().zip(want).all(|(a, b)| (i32::from(*a) - i32::from(b)).abs() <= 24) {
+            on += 1;
+        }
+    }
+    eprintln!("route: {on} of {sampled} points along it in the route colour {want:?}");
+    assert!(sampled > 20, "the framed route is on screen: {sampled}");
+    assert!(on * 10 >= sampled * 8, "the route draws along its path: {on} of {sampled}");
+    let state = &mut rig.rt.state.map;
+    state.scene.routes = std::sync::Arc::from([]);
+    state.scene.layers = u32::MAX;
 }

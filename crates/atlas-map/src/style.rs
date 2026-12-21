@@ -63,6 +63,16 @@ pub const MAJOR: LineStyle = LineStyle {
     glow: Some((2.8, 11.5)),
 };
 
+/// A route: wider than a major road at every zoom so it reads over them, with a casing
+/// (the web map drew 5 px over 9 px; this grows with the zoom like the roads).
+pub const ROUTE: LineStyle = LineStyle {
+    widths: &[(9.0, 2.6), (12.0, 3.6), (15.0, 5.0), (18.0, 9.0), (19.5, 15.0)],
+    min_zoom: 0.0,
+    dash: 0.0,
+    casing: Some((3.0, 0.0)),
+    glow: None,
+};
+
 impl LineStyle {
     pub fn width(&self, zoom: f64) -> f64 {
         width_at(self.widths, zoom)
@@ -111,6 +121,15 @@ mod tests {
         assert!((MAJOR.width(12.0) - 0.95).abs() < 1e-9);
         let mid = MAJOR.width(13.5);
         assert!(mid > 0.95 && mid < 2.4);
+    }
+
+    #[test]
+    fn a_route_is_wider_than_a_major_road_and_grows_with_the_zoom() {
+        for zoom in [8.0, 11.0, 14.0, 17.0, 20.0] {
+            assert!(ROUTE.width(zoom) > MAJOR.width(zoom), "at {zoom}");
+        }
+        assert!(ROUTE.width(16.0) > ROUTE.width(12.0));
+        assert_eq!(ROUTE.casing_fade(9.0), 1.0, "the casing shows from the island view");
     }
 
     #[test]
