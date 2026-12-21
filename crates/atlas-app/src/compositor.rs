@@ -45,7 +45,7 @@ impl Atlas {
                 palette: crate::palette::world_palette(theme),
                 ..WorldConfig::default()
             };
-            WorldRenderer::new(config, Default::default())
+            WorldRenderer::with_manifest(config, Default::default(), self.prefetch.manifest())
         });
         if self.world_theme != theme.id() {
             world.set_palette(crate::palette::world_palette(theme));

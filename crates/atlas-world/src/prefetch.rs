@@ -8,6 +8,7 @@
 //! natively.
 
 use crate::camera::{self, MapView};
+use crate::format::Manifest;
 use crate::handoff::{self, MapCamera2D};
 
 /// Bytes a prefetch may fetch for one view (the whole-island pack and manifest come first).
@@ -61,6 +62,17 @@ impl Prefetch {
         }
     }
 
+    /// The manifest a prefetch fetched, for the renderer to start from
+    /// ([`crate::WorldRenderer::with_manifest`]).
+    pub fn manifest(&self) -> Option<Manifest> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.state.borrow().manifest.clone()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        None
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn start(&mut self, _: MapView) -> bool {
         let _ = &self.base;
@@ -92,7 +104,7 @@ mod web {
     #[derive(Default)]
     pub struct State {
         busy: bool,
-        manifest: Option<Manifest>,
+        pub manifest: Option<Manifest>,
         /// Packs already warmed.
         done: std::collections::HashSet<String>,
     }

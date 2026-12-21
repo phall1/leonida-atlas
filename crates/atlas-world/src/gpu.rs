@@ -87,6 +87,8 @@ pub struct Profiler {
     resolve: g::Buffer,
     read: g::Buffer,
     labels: std::cell::RefCell<Vec<&'static str>>,
+    /// Nanoseconds per tick (read natively only).
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     period: f32,
 }
 

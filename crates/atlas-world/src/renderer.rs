@@ -236,9 +236,23 @@ fn smooth(old: f64, new: f64) -> f64 {
 impl WorldRenderer {
     /// A renderer that starts fetching the manifest at once; `ground` is shared with the controls.
     pub fn new(config: WorldConfig, ground: Ground) -> WorldRenderer {
+        WorldRenderer::with_manifest(config, ground, None)
+    }
+
+    /// A renderer that starts from `manifest` when one was fetched already (a [`Prefetch`]'s:
+    /// its packs are in the cache), saving the manifest's round trip; else as [`Self::new`].
+    ///
+    /// [`Prefetch`]: crate::Prefetch
+    pub fn with_manifest(
+        config: WorldConfig,
+        ground: Ground,
+        manifest: Option<Manifest>,
+    ) -> WorldRenderer {
         let mut fetcher = Fetcher::new(config.base.clone());
-        fetcher.start_manifest();
-        WorldRenderer {
+        if manifest.is_none() {
+            fetcher.start_manifest();
+        }
+        let mut renderer = WorldRenderer {
             config,
             fetcher,
             manifest: None,
@@ -258,7 +272,11 @@ impl WorldRenderer {
             error: None,
             marked: [false; 2],
             changed: false,
+        };
+        if let Some(m) = manifest {
+            renderer.adopt(m);
         }
+        renderer
     }
 
     pub fn config(&self) -> &WorldConfig {
@@ -412,14 +430,16 @@ impl WorldRenderer {
             .map_err(|e| e.to_string())
             .and_then(Manifest::parse);
         match parsed {
-            Ok(m) => {
-                let mut tree = Quadtree::new(&m);
-                tree.detail = self.config.detail;
-                self.tree = Some(tree);
-                self.manifest = Some(m);
-            }
+            Ok(m) => self.adopt(m),
             Err(e) => self.error = Some(format!("world.json: {e}")),
         }
+    }
+
+    fn adopt(&mut self, m: Manifest) {
+        let mut tree = Quadtree::new(&m);
+        tree.detail = self.config.detail;
+        self.tree = Some(tree);
+        self.manifest = Some(m);
     }
 
     fn fail(&mut self, key: TileKey) {
