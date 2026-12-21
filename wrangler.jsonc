@@ -8,7 +8,8 @@
   "build": {
     // The bundle is compiled into the Worker and decoded at isolate startup, so no request pays
     // for it (crates/atlas-worker/README.md). opt-level s decodes ~1.7x faster than z.
-    "command": "ATLAS_BUNDLE_DIR=$PWD/dist/data CARGO_PROFILE_RELEASE_OPT_LEVEL=s ATLAS_WORKER_REVISION=$(git rev-parse --short HEAD) worker-build --release crates/atlas-worker --features embedded"
+    // The revision (in every ETag) hashes the Worker's sources, so uncommitted changes count.
+    "command": "ATLAS_BUNDLE_DIR=$PWD/dist/data CARGO_PROFILE_RELEASE_OPT_LEVEL=s ATLAS_WORKER_REVISION=$(crates/atlas-worker/revision.sh) worker-build --release crates/atlas-worker --features embedded"
   },
   "assets": {
     "directory": "dist",

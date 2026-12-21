@@ -43,6 +43,8 @@ dev:
 serve: dist
     bunx wrangler dev --port 8792
 
-# Build and deploy to gta.phall.io.
+# Build and deploy to gta.phall.io. The dry run builds the Worker so its size is checked before upload.
 deploy: dist
+    bunx wrangler deploy --dry-run
+    crates/atlas-worker/size-check.sh
     bunx wrangler deploy
