@@ -88,7 +88,12 @@ jobs:
           paths=$(grep -oE '/(app/app_bg|data/atlas)\.[0-9a-f]{16}\.(wasm|bin)' <<<"$page" | sort -u)
           [[ $(grep -c . <<<"$paths") == 2 ]] || { echo "the page names no hashed wasm and atlas: $paths"; exit 1; }
           for path in $paths; do
-            headers=$(curl -fsS -D - -o /dev/null -H 'Accept-Encoding: br' "https://gta.phall.io$path" | tr -d '\r')
+            # New assets can take a few seconds to reach the edge after a deploy.
+            for try in 1 2 3 4 5 6 7 8 9 10 11 12; do
+              headers=$(curl -sS -D - -o /dev/null -H 'Accept-Encoding: br' "https://gta.phall.io$path" | tr -d '\r')
+              grep -q '^HTTP/[0-9.]* 200' <<<"$headers" && break
+              sleep 10
+            done
             grep -qix 'content-encoding: br' <<<"$headers" || { echo "$path is not brotli: $headers"; exit 1; }
             curl -fsS --compressed -o asset "https://gta.phall.io$path"
             magic=$(head -c 4 asset | od -An -tx1 | tr -d ' \n')
