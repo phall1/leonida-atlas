@@ -15,12 +15,11 @@ set -euo pipefail
 
 dist=dist
 # --size: opt-level z, fat LTO, one codegen unit, panic=abort (opt-level s measured 21% bigger
-# raw, 15% bigger brotli). --opt keeps wasm-opt -Oz only when it shrinks the brotli size; on this
-# app it cuts raw bytes 11% but grows brotli ~2.5%, so the unoptimized module usually wins.
-# esbuild on PATH (mise.toml) minifies app.js and its snippets.
-# --opt runs wasm-opt -Oz and keeps it only if the transfer shrinks; skip it where wasm-opt is absent.
-mode=(--size)
-command -v wasm-opt >/dev/null && mode+=(--opt)
+# raw, 15% bigger brotli). esbuild on PATH (mise.toml) minifies app.js and its snippets.
+# --opt-level none: every wasm-opt -O level shrinks raw bytes but grows the brotli transfer on
+# this app (-Oz +2.5%, -Os +2.2%, -O3 +2.5%), so web-build.sh skips them; `shrink_wasm` below
+# runs the passes that do shrink it.
+mode=(--size --opt-level none)
 data=0
 shell=()
 for arg in "$@"; do
@@ -43,6 +42,36 @@ if [[ $data == 1 || ! -f $dist/data/basemap.bin ]]; then
 fi
 
 bash "$rune_root/scripts/web-build.sh" atlas-app "${mode[@]}" --out "$dist/app"
+
+# Binaryen's duplicate-function elimination, run to a fixed point (--shrink-level 1 lifts its
+# one-round limit), folds the identical bodies that generics leave behind, and --reorder-locals
+# lays the locals out as brotli likes; together they cut the brotli-11 wasm by 2% (90 KB). They are
+# the only passes measured to shrink it here. wasm-opt reads the wasm features from the module's
+# target_features section. On failure the module ships as built. assets.json keeps the wasm's new
+# size and hash.
+shrink_wasm() {
+  local wasm=$dist/app/app_bg.wasm
+  if ! wasm-opt --shrink-level 1 --duplicate-function-elimination --reorder-locals "$wasm" -o "$wasm.shrunk"; then
+    rm -f "$wasm.shrunk"
+    echo "warning: wasm-opt failed; app_bg.wasm ships unshrunk" >&2
+    return
+  fi
+  mv -f "$wasm.shrunk" "$wasm"
+  python3 - "$dist/app" <<'PY'
+import hashlib, json, os, sys
+root = sys.argv[1]
+path = os.path.join(root, "assets.json")
+manifest = json.load(open(path))
+wasm = open(os.path.join(root, "app_bg.wasm"), "rb").read()
+for entry in manifest["files"]:
+    if entry["path"] == "app_bg.wasm":
+        entry["bytes"], entry["sha256"] = len(wasm), hashlib.sha256(wasm).hexdigest()
+json.dump(manifest, open(path, "w"), indent=2)
+PY
+}
+if [[ ${mode[0]} == --size ]] && command -v wasm-opt >/dev/null; then
+  shrink_wasm
+fi
 # Hand-made static files (fonts, icons, manifest, about) go in as they are.
 cp -R static/. "$dist/"
 # The 3D world: its tiles (atlas-shell writes its page, /3d/).

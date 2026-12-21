@@ -68,6 +68,11 @@ jobs:
           # wasm-bindgen must equal the version in Cargo.lock.
           tool: wasm-bindgen@0.2.130,worker-build@0.9.0
       - run: npm install -g esbuild@0.28.2
+      # wasm-opt for web.sh's shrink_wasm (duplicate-function elimination, 2% off the brotli wasm).
+      - name: binaryen
+        run: |
+          curl -fsSL https://github.com/WebAssembly/binaryen/releases/download/version_134.a/binaryen-version_134.a-x86_64-linux.tar.gz | tar xz -C "$HOME"
+          echo "$HOME/binaryen-version_134.a/bin" >> "$GITHUB_PATH"
       # The recipes run Cargo through cargo-gc (a local build-cache tool); on CI plain Cargo does.
       - name: cargo gc shim
         run: |
