@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the web app into dist/: the wasm app (dist/app), the shell page (dist/index.html), the
-# theme's fonts, the data bundle and basemap (dist/data, built when missing) and the 3D world
-# (dist/3d, a link to data/world/3d). Run from the repository root.
+# static/ files, the data bundle and basemap (dist/data, built when missing) and the 3D world
+# (dist/3d, copied from data/world/3d). Run from the repository root.
 #
 #   crates/atlas-app/web.sh            release build, size preset
 #   crates/atlas-app/web.sh --dev      fast unoptimized build
@@ -31,6 +31,9 @@ if [[ $data == 1 || ! -f $dist/data/basemap.bin ]]; then
 fi
 
 bash "$rune_root/scripts/web-build.sh" atlas-app "${mode[@]}" --out "$dist/app"
-rm -rf "$dist/fonts" && cp -R public/fonts "$dist/fonts"
-ln -sfn ../data/world/3d "$dist/3d"
+# Hand-made static files (fonts, icons, manifest, about) go in as they are.
+cp -R static/. "$dist/"
+# The 3D world: its tiles, and the shell page at /3d/ so the app opens there.
+rm -rf "$dist/3d" && cp -R data/world/3d "$dist/3d"
 cargo gc run -q -p atlas-app --bin atlas-shell -- --dist "$dist"
+cp "$dist/index.html" "$dist/3d/index.html"

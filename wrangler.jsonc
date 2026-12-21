@@ -1,0 +1,22 @@
+// Leonida Atlas on Cloudflare: dist/ is served as static assets (free, unmetered).
+// The Worker runs only for the routes below: the API, MCP, place pages, A2A and agent search.
+// Build dist/ first (`just dist`); `just deploy` does both.
+{
+  "name": "leonida-atlas",
+  "main": "crates/atlas-worker/build/index.js",
+  "compatibility_date": "2026-12-01",
+  "build": {
+    // The bundle is compiled into the Worker and decoded at isolate startup, so no request pays
+    // for it (crates/atlas-worker/README.md). opt-level s decodes ~1.7x faster than z.
+    "command": "ATLAS_BUNDLE_DIR=$PWD/dist/data CARGO_PROFILE_RELEASE_OPT_LEVEL=s ATLAS_WORKER_REVISION=$(git rev-parse --short HEAD) worker-build --release crates/atlas-worker --features embedded"
+  },
+  "assets": {
+    "directory": "dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "!/api/docs", "!/api/openapi.json", "/mcp", "/mcp/*", "/places/*", "/a2a", "/.well-known/search"]
+  },
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "gta.phall.io", "custom_domain": true }],
+  "observability": { "enabled": true }
+}
