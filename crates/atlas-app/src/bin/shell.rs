@@ -33,6 +33,11 @@ const OG_DESCRIPTION: &str =
     "Every known place in GTA VI: fastest cars, biggest scores, collectible hunts and routes.";
 const SITE: &str = "https://gta.phall.io";
 
+/// The service worker that answers a repeat visit to the app's page from the copy it kept, when
+/// everything that copy loads is still in the HTTP cache (see the file). Registered once the app
+/// is interactive and the page idle ([`loader`]).
+const SERVICE_WORKER: &str = include_str!("sw.js");
+
 /// What the page loads, by URL.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Assets {
@@ -40,6 +45,8 @@ struct Assets {
     wasm: String,
     atlas: String,
     basemap: String,
+    /// The JS snippets `app.js` imports (`/app/snippets/<crate>-<hash>/…`), in its order.
+    snippets: Vec<String>,
 }
 
 fn main() {
@@ -61,8 +68,12 @@ fn main() {
 }
 
 fn run(dist: &Path, compress: bool) -> Result<(), String> {
+    let js = fingerprint(dist, "app/app.js", Keep::Rename, false)?;
+    let source = std::fs::read_to_string(dist.join(js.trim_start_matches('/')))
+        .map_err(|e| format!("{js}: {e}"))?;
     let assets = Assets {
-        js: fingerprint(dist, "app/app.js", Keep::Rename, false)?,
+        snippets: snippet_imports(&source),
+        js,
         wasm: fingerprint(dist, "app/app_bg.wasm", Keep::Rename, compress)?,
         atlas: fingerprint(dist, "data/atlas.bin", Keep::Copy, compress)?,
         basemap: fingerprint(dist, "data/basemap.bin", Keep::Copy, compress)?,
@@ -74,6 +85,8 @@ fn run(dist: &Path, compress: bool) -> Result<(), String> {
     let page = page(&assets, island.as_deref().unwrap_or(""));
     let out = dist.join("index.html");
     std::fs::write(&out, page).map_err(|e| format!("{}: {e}", out.display()))?;
+    let worker = dist.join("sw.js");
+    std::fs::write(&worker, SERVICE_WORKER).map_err(|e| format!("{}: {e}", worker.display()))?;
     // The build's own page would shadow nothing, but keep one entry point.
     let _ = std::fs::remove_file(dist.join("app/index.html"));
     println!("atlas-shell: wrote {}", out.display());
@@ -129,6 +142,22 @@ fn fingerprint(dist: &Path, rel: &str, keep: Keep, compress: bool) -> Result<Str
     }
     let folder = rel.rsplit_once('/').map_or("", |(d, _)| d);
     Ok(format!("/{folder}/{hashed}"))
+}
+
+/// The snippet modules `app.js` imports statically (`from"./snippets/…js"`), as site paths.
+fn snippet_imports(source: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for (at, _) in source.match_indices("./snippets/") {
+        let rest = &source[at + 2..];
+        let Some(end) = rest.find(['"', '\'']) else {
+            continue;
+        };
+        let path = format!("/app/{}", &rest[..end]);
+        if path.ends_with(".js") && !found.contains(&path) {
+            found.push(path);
+        }
+    }
+    found
 }
 
 fn hash16(bytes: &[u8]) -> String {
@@ -527,6 +556,9 @@ else if(q.get('place')||q.get('compare')||seg[0]==='places'||(seg.length===2&&se
 /// as before (the panel works; the map needs WebGPU), and its first frame is `web.first.presented`
 /// too; on the GPU path the map's first frame is that mark, on the CPU path the hand-over.
 ///
+/// Once the app is interactive and the page idle, it registers the service worker that answers
+/// the next visit from the page kept this time ([`SERVICE_WORKER`]).
+///
 /// The atlas download starts the moment the wasm's has finished (its resource timing entry), and
 /// the app's own fetch picks it up. `atlasFirstFrame` resolves at the first frame on screen (or
 /// 2.5 s after the app starts): the app decodes the atlas, a few hundred milliseconds on a phone,
@@ -540,7 +572,8 @@ const gpu=await globalThis.atlasGpu;if(gpu&&globalThis.RUNE_CPU_FIRST===undefine
 const shown=globalThis.RUNE_CPU_FIRST==='off'?'web.first.presented':'web.handover.drawn';\
 const lift=()=>{{const s=document.getElementById('shell');if(!s||s.classList.contains('gone'))return;s.classList.add('gone');setTimeout(()=>s.remove(),220)}},\
 soon=()=>requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(lift,60)));\
-new PerformanceObserver(l=>{{for(const e of l.getEntries()){{seen.add(e.name);if(e.name==='atlas-start')setTimeout(drawn,2500)}}if(seen.has('web.first.presented'))drawn();if(seen.has(shown)&&seen.has('atlas-map'))soon()}}).observe({{type:'mark',buffered:true}});\
+const sw=()=>{{if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{{}})}};\
+new PerformanceObserver(l=>{{for(const e of l.getEntries()){{seen.add(e.name);if(e.name==='atlas-start')setTimeout(drawn,2500);if(e.name==='atlas-interactive')(globalThis.requestIdleCallback||setTimeout)(sw)}}if(seen.has('web.first.presented'))drawn();if(seen.has(shown)&&seen.has('atlas-map'))soon()}}).observe({{type:'mark',buffered:true}});\
 new PerformanceObserver((l,o)=>{{if(l.getEntries().some(e=>e.name.endsWith('{wasm}'))){{o.disconnect();const p=document.createElement('link');p.rel='preload';p.as='fetch';p.crossOrigin='';p.href='{atlas}';document.head.append(p)}}}}).observe({{type:'resource',buffered:true}});\
 new MutationObserver((_,o)=>{{if(document.querySelector('canvas')){{o.disconnect();if('away'in d.dataset)soon();setTimeout(lift,4000)}}}}).observe(document.body,{{childList:true,subtree:true}});\
 try{{await init({{module_or_path:'{wasm}'}})}}catch(e){{drawn();console.error(e);const s=document.querySelector('#shell .sf');if(s)s.textContent='The atlas needs WebGPU or WebGL2: '+e}}",
@@ -563,6 +596,14 @@ fn preloads(a: &Assets) -> String {
         wasm = a.wasm,
         basemap = a.basemap,
     )
+}
+
+/// The JS snippets `app.js` imports, named in a comment for the service worker, which serves a
+/// kept page only when every hashed file it loads is still cached. Not `modulepreload`: on a
+/// repeat visit that compiled them ahead of the first paint (+20 ms), and on a first visit the
+/// module graph's second round trip hides behind the wasm's download.
+fn snippet_list(a: &Assets) -> String {
+    format!("<!-- snippets: {} -->\n", a.snippets.join(" "))
 }
 
 fn page(assets: &Assets, island: &str) -> String {
@@ -591,7 +632,7 @@ fn page(assets: &Assets, island: &str) -> String {
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 {preloads}{fonts}<style>{faces}{themes}{shell}</style>
 <script>{pick};{gpu}</script>
-</head>
+{snippets}</head>
 <body>
 <div id="shell" aria-hidden="true">{island}{markup}</div>
 <script>{placeholder}</script>
@@ -604,6 +645,7 @@ fn page(assets: &Assets, island: &str) -> String {
         default = night.id(),
         sea = linear_hex(night.map().water),
         preloads = preloads(assets),
+        snippets = snippet_list(assets),
         fonts = font_preloads(),
         faces = font_faces(),
         themes = theme_css(),
@@ -628,6 +670,7 @@ mod tests {
             wasm: "/app/app_bg.e5169eb700000000.wasm".into(),
             atlas: "/data/atlas.0123456789abcdef.bin".into(),
             basemap: "/data/basemap.fedcba9876543210.bin".into(),
+            snippets: vec!["/app/snippets/rune-ec7d7e57e0c90cfe/src/platform/web/bridge.js".into()],
         }
     }
 
@@ -692,6 +735,22 @@ mod tests {
             js
         );
         let _ = std::fs::remove_dir_all(&dist);
+    }
+
+    #[test]
+    fn snippet_imports_are_read_from_the_app_script() {
+        let source = r#"import{a as b}from"./snippets/rune-ec7d7e57e0c90cfe/src/web/bridge.js";import{c}from'./snippets/rune-gpu-31d0099a100a2399/hot.js';import{d}from"./snippets/rune-ec7d7e57e0c90cfe/src/web/bridge.js";"#;
+        assert_eq!(
+            snippet_imports(source),
+            vec![
+                "/app/snippets/rune-ec7d7e57e0c90cfe/src/web/bridge.js",
+                "/app/snippets/rune-gpu-31d0099a100a2399/hot.js",
+            ]
+        );
+        let html = page(&assets(), "");
+        assert!(html.contains(
+            "<!-- snippets: /app/snippets/rune-ec7d7e57e0c90cfe/src/platform/web/bridge.js -->"
+        ));
     }
 
     #[test]
