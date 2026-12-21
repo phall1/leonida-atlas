@@ -49,5 +49,6 @@ fn place_xy(h: &PlaceHit) -> Point {
 
 pub use answers::*;
 pub use cards::*;
+pub use home::intent_label;
 use home::*;
 use results::*;

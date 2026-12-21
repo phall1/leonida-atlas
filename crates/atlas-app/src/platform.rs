@@ -10,6 +10,8 @@ pub mod keys {
     pub const HIDDEN: &str = "leonida-atlas:hidden";
     /// The command palette's recent items: (title, sub, action key).
     pub const PALETTE: &str = "leonida-atlas:palette-recent";
+    /// Whether the 3D world's touch hint has been seen.
+    pub const TOUCH_HINT: &str = "leonida-atlas:touch-hint";
     pub use atlas_theme::THEME_KEY as THEME;
 }
 

@@ -27,6 +27,14 @@ pub fn set_prefs(reduced_motion: bool, blur: bool) {
     PREFS.with(|p| p.set((reduced_motion, blur)));
 }
 
+/// The wordmark's weight (DESIGN.md, Type): between the theme's emphasis and display.
+const WORDMARK_WEIGHT: f32 = 700.0;
+
+/// Whether movement is off (`prefers-reduced-motion`), as the last frame read it.
+pub fn reduced_motion() -> bool {
+    PREFS.with(|p| p.get().0)
+}
+
 /// The theme as the view reads it.
 #[derive(Clone, Copy)]
 pub struct K {
@@ -42,10 +50,11 @@ pub struct K {
 
 impl K {
     pub fn of(s: &State) -> K {
-        let ty = s.theme.typography();
+        let theme = s.ui_theme();
+        let ty = theme.typography();
         K {
-            t: s.theme,
-            ui: s.theme.ui(),
+            t: theme,
+            ui: theme.ui(),
             text: ty.text_family(),
             display: ty.display_family(),
             still: PREFS.with(|p| p.get().0),
@@ -79,6 +88,11 @@ impl K {
     pub fn display(&self, step: usize) -> TextStyle {
         let ty = self.t.typography();
         TextStyle::new(ty.size(step), ty.weight(Weight::Display)).family(self.display)
+    }
+
+    /// The wordmark: Text 700 at 14.
+    pub fn wordmark(&self) -> TextStyle {
+        TextStyle::new(self.t.typography().size(1), WORDMARK_WEIGHT).family(self.text)
     }
 
     pub fn small(&self) -> TextStyle {

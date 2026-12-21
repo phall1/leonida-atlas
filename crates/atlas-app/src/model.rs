@@ -167,6 +167,8 @@ pub struct State {
     pub records: std::collections::HashMap<String, crate::lists::Records>,
     /// An action that waits for the player's position ("Route to the nearest ATM").
     pub after_me: Option<crate::command::Action>,
+    /// The chrome's own state (`ui::chrome`).
+    pub chrome: crate::ui::chrome::Chrome,
     #[cfg(target_arch = "wasm32")]
     pub handle: Option<rune::AppHandle<State>>,
 }
@@ -216,6 +218,7 @@ impl State {
             palette_recent: platform::load_json(keys::PALETTE, Vec::new()),
             records: std::collections::HashMap::new(),
             after_me: None,
+            chrome: crate::ui::chrome::Chrome::default(),
             #[cfg(target_arch = "wasm32")]
             handle: None,
         };
@@ -818,6 +821,7 @@ impl State {
             return;
         };
         self.theme = theme;
+        self.chrome.theme_explicit = true;
         platform::save(keys::THEME, id);
         self.map.scene.palette = crate::palette::map_palette(theme);
         self.map.scene.fonts = crate::palette::map_fonts(theme);

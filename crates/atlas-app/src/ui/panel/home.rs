@@ -13,7 +13,7 @@ pub(super) fn home(s: &State, k: K) -> El {
         .child(themes(s, k))
 }
 
-pub(super) fn intent_label(s: &State, intent: Intent) -> String {
+pub fn intent_label(s: &State, intent: Intent) -> String {
     if intent != Intent::Flamingos {
         return intent.title().to_owned();
     }
@@ -42,7 +42,7 @@ pub(super) fn intent_row(s: &State, k: K, intent: Intent) -> El {
     };
     press_row(k, format!("intent/{}", intent.id()), label.clone())
         .on_press(move |s: &mut State| s.pick_intent(intent))
-        .child(glyph(glyph_icon, 20.0, k.tone(intent_tone(intent))))
+        .child(glyph(glyph_icon, 20.0, k.ui.muted))
         .child(
             text(label)
                 .font(k.body())
@@ -75,7 +75,7 @@ pub(super) fn suggestions(s: &State, k: K) -> El {
     }
     col()
         .w_full()
-        .child(section_head(k, "Ask the atlas", None))
+        .child(section_head(k, "Answers", None))
         .child(c)
 }
 
@@ -111,7 +111,7 @@ pub(super) fn browse(s: &State, k: K) -> El {
             press_row(k, format!("browse/{kind}"), format!("{}, {n}", l.title))
                 .min_h(42.0)
                 .on_press(move |s: &mut State| s.open_list_kind(kind))
-                .child(glyph(icon, 18.0, k.tone(l.tone)))
+                .child(glyph(icon, 18.0, k.ui.muted))
                 .child(
                     text(l.title)
                         .font(k.body())
@@ -218,7 +218,7 @@ pub(super) fn text_link(k: K, key: &str, label: &str, on: fn(&mut State)) -> El 
         .child(
             text(label.to_owned())
                 .font(k.style(0, Weight::Emphasis))
-                .color(k.ui.signal_text_soft),
+                .color(k.ui.muted),
         )
 }
 
@@ -242,6 +242,7 @@ pub(super) fn layers(s: &State, k: K) -> El {
                 .role("switch")
                 .checked(on)
                 .help(layer.description.clone())
+                .help_side(rune::Side::Right)
                 .on_press(move |s: &mut State| s.toggle_layer(&id))
                 .child(glyph(
                     layer_glyph(&layer.id),
@@ -276,7 +277,7 @@ pub(super) fn layers(s: &State, k: K) -> El {
                 .child(
                     text(toggle_all)
                         .font(k.style(0, Weight::Emphasis))
-                        .color(k.ui.signal_text_soft),
+                        .color(k.ui.muted),
                 ),
         );
     col().w_full().child(head).child(list)
@@ -303,7 +304,7 @@ pub(super) fn themes(s: &State, k: K) -> El {
         .w_full()
         .padding(3.0)
         .gap(2.0)
-        .radius(k.radii().plate + 4.0)
+        .radius(k.radii().plate)
         .fill(k.ui.raised)
         .border(1.0, k.ui.rule)
         .role("radiogroup")
@@ -316,7 +317,7 @@ pub(super) fn themes(s: &State, k: K) -> El {
                 .grow(1.0)
                 .h(32.0)
                 .center()
-                .radius(k.radii().plate + 2.0)
+                .radius(k.radii().plate - 2.0)
                 .fill(if on {
                     k.ui.raised_hover
                 } else {

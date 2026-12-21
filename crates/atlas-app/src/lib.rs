@@ -60,11 +60,20 @@ fn first_route(url: &str) -> Route {
 
 fn init() -> State {
     let url = platform::href();
-    State::new(pick_theme(&url), first_route(&url))
+    let mut s = State::new(pick_theme(&url), first_route(&url));
+    s.chrome = ui::chrome::Chrome::load(theme_is_explicit(&url));
+    s
+}
+
+/// Whether the page or the player chose the theme (else the 3D chrome follows the scene).
+fn theme_is_explicit(url: &str) -> bool {
+    url.contains(&format!("{}=", atlas_theme::THEME_PARAM))
+        || platform::load(platform::keys::THEME).is_some()
 }
 
 /// Every frame: the map's motion and taps, the toast's clock, and the address bar.
 fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
+    s.map.reduce_motion = ui::kit::reduced_motion();
     let mut changed = s.map.step(now) || s.map.is_moving();
     changed |= s.frame();
     let events = s.map.take_events();

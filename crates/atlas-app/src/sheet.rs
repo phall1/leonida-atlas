@@ -15,8 +15,10 @@ pub const SNAPS: [Snap; 3] = [Snap::Peek, Snap::Half, Snap::Full];
 pub const TOP_GAP: f32 = 56.0;
 /// The half detent, as a share of the window.
 pub const HALF: f32 = 0.56;
-/// The visible height at peek: the handle and the search row.
-pub const PEEK: f32 = 92.0;
+/// The visible height at peek: the handle, the search row and one row of suggestions.
+pub const PEEK: f32 = 136.0;
+/// The peek row's height inside [`PEEK`].
+pub const PEEK_ROW: f32 = 44.0;
 /// UIScrollView's normal deceleration rate, per millisecond.
 const DECELERATION: f32 = 0.998;
 
