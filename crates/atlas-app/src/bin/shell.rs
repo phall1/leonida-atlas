@@ -16,7 +16,7 @@
 //! Worker), and the wasm and the packs get a brotli-11 `.br` twin that the Worker serves as is.
 //! Every hashed file is immutable, so a repeat visit loads nothing but this page.
 //!
-//! Usage: `atlas-shell [--dist dist]`, after `web-build.sh atlas-app --out <dist>/app` and the
+//! Usage: `atlas-shell [--dist dist] [--no-compress]`, after `web-build.sh atlas-app --out <dist>/app` and the
 //! data packs in `<dist>/data`.
 
 use std::fmt::Write as _;
@@ -45,23 +45,27 @@ struct Assets {
 fn main() {
     let mut args = std::env::args().skip(1);
     let mut dist = PathBuf::from("dist");
+    let mut compress = true;
     while let Some(arg) = args.next() {
-        if arg == "--dist" {
-            dist = args.next().map(PathBuf::from).unwrap_or(dist);
+        match arg.as_str() {
+            "--dist" => dist = args.next().map(PathBuf::from).unwrap_or(dist),
+            // A dev build is served by a static server that ignores `.br`: skip minutes of brotli.
+            "--no-compress" => compress = false,
+            _ => {}
         }
     }
-    if let Err(e) = run(&dist) {
+    if let Err(e) = run(&dist, compress) {
         eprintln!("atlas-shell: {e}");
         std::process::exit(1);
     }
 }
 
-fn run(dist: &Path) -> Result<(), String> {
+fn run(dist: &Path, compress: bool) -> Result<(), String> {
     let assets = Assets {
         js: fingerprint(dist, "app/app.js", Keep::Rename, false)?,
-        wasm: fingerprint(dist, "app/app_bg.wasm", Keep::Rename, true)?,
-        atlas: fingerprint(dist, "data/atlas.bin", Keep::Copy, true)?,
-        basemap: fingerprint(dist, "data/basemap.bin", Keep::Copy, true)?,
+        wasm: fingerprint(dist, "app/app_bg.wasm", Keep::Rename, compress)?,
+        atlas: fingerprint(dist, "data/atlas.bin", Keep::Copy, compress)?,
+        basemap: fingerprint(dist, "data/basemap.bin", Keep::Copy, compress)?,
     };
     let island = std::fs::read(dist.join("data/basemap.bin"))
         .ok()

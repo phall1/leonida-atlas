@@ -9,7 +9,7 @@
 # Brotli 11 takes a few minutes on the first build; unchanged files keep their twins.
 #
 #   crates/atlas-app/web.sh            release build, size preset
-#   crates/atlas-app/web.sh --dev      fast unoptimized build
+#   crates/atlas-app/web.sh --dev      fast unoptimized build, no brotli twins
 #   crates/atlas-app/web.sh --data     rebuild atlas.bin and basemap.bin too
 set -euo pipefail
 
@@ -22,9 +22,10 @@ dist=dist
 mode=(--size)
 command -v wasm-opt >/dev/null && mode+=(--opt)
 data=0
+shell=()
 for arg in "$@"; do
   case $arg in
-    --dev) mode=(--dev) ;;
+    --dev) mode=(--dev); shell=(--no-compress) ;;
     --data) data=1 ;;
     *) echo "unknown option $arg" >&2; exit 2 ;;
   esac
@@ -46,5 +47,5 @@ bash "$rune_root/scripts/web-build.sh" atlas-app "${mode[@]}" --out "$dist/app"
 cp -R static/. "$dist/"
 # The 3D world: its tiles, and the shell page at /3d/ so the app opens there.
 rm -rf "$dist/3d" && cp -R data/world/3d "$dist/3d"
-cargo gc run -q -p atlas-app --bin atlas-shell -- --dist "$dist"
+cargo gc run -q -p atlas-app --bin atlas-shell -- --dist "$dist" ${shell[@]+"${shell[@]}"}
 cp "$dist/index.html" "$dist/3d/index.html"
