@@ -54,6 +54,11 @@ crates/atlas-app/web.sh --data   # also rebuild atlas.bin and basemap.bin
 python3 -m http.server 8800 -d dist   # any free port; not 8787 or 8791
 ```
 
+`mise install` puts wasm-opt and esbuild on PATH; without esbuild the JS ships unminified
+(~716 KB instead of ~330 KB raw). First load of `/` (brotli-11): the wasm ~4.07 MB, its JS
+~85 KB, `atlas.bin` ~1.59 MB, `basemap.bin` ~0.43 MB. Rune's runtime is ~90% of the wasm; the
+3D world's own code is under 1%, so it is not split out (`--split`).
+
 `dist/3d` links to `data/world/3d` (`bun pipeline/world/build.ts`). A static server only serves
 `/`; deep paths (`/vehicles/thrax`, `/3d/`) need the shell page as their fallback, which the
 Worker does in production.
