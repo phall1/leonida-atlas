@@ -166,7 +166,8 @@ category points at island zoom (11.3 on a phone, 11.9 on a desktop).
 
 - Highlights arrive at a region's view (zoom 12.2), then detail by tier
   (12.6, 13.2, 14.4), as dots at 70% under the highlights: a density, not a
-  field of marks. Glyph blips from zoom 13 (`crates/atlas-map/src/layout.rs`).
+  field of marks. Glyph blips from zoom 13 (`crates/atlas-map/src/places.rs`),
+  a curated, collision-free set: lower-priority places stay dots.
 - When the player narrows the map to three layers or fewer ("Hide all", then
   turn some on), those layers' highlights show from the island view.
 - Search results, a hunt or an opened answer always show, in sodium.

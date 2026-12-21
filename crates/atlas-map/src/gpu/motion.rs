@@ -275,7 +275,7 @@ mod tests {
                     .collect(),
                 discs: vec![],
             },
-            hidden: vec![],
+            marks: vec![],
         }
     }
 
@@ -291,7 +291,7 @@ mod tests {
                     radius: 12.0,
                 }],
             },
-            hidden: vec![],
+            marks: vec![],
         }
     }
 

@@ -210,6 +210,69 @@ impl LinePool {
     }
 }
 
+// ---------------------------------------------------------------- bridges
+
+/// A road sample this far above the ground (metres) is lifted.
+pub const LIFT_ON: f64 = 4.0;
+/// A lifted stretch carries on while the road stays this far above the ground (hysteresis).
+pub const LIFT_OFF: f64 = 1.5;
+/// Lifted stretches closer than this along the road (metres) are one.
+pub const LIFT_GAP: f64 = 24.0;
+/// The shortest bridge over water or a road, metres.
+pub const MIN_SPAN: f64 = 30.0;
+/// A stretch over neither is a viaduct only this long and this high (metres).
+pub const VIADUCT_SPAN: f64 = 160.0;
+pub const VIADUCT_LIFT: f64 = 12.0;
+
+/// One sample along a road: how far along it (metres), how far above the ground, and whether
+/// it is lifted over water or another road.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sample {
+    pub along: f64,
+    pub lift: f64,
+    pub anchored: bool,
+}
+
+/// The bridges along one road, as sample ranges `[start, end)` that take in the ramp's sample
+/// either side. A stretch starts above `LIFT_ON` and carries on above `LIFT_OFF`; stretches a
+/// short gap apart join; one counts if it is anchored over water or a road and `MIN_SPAN`
+/// long, or a long, high viaduct. So noise in the ground never paints a bridge, and a real one
+/// is one piece, not fragments.
+pub fn lifted_runs(samples: &[Sample]) -> Vec<(usize, usize)> {
+    let n = samples.len();
+    // Above LIFT_OFF, with a sample above LIFT_ON somewhere in it.
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0;
+    while i < n {
+        if samples[i].lift <= LIFT_OFF {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < n && samples[i].lift > LIFT_OFF {
+            i += 1;
+        }
+        if samples[start..i].iter().any(|s| s.lift > LIFT_ON) {
+            match runs.last_mut() {
+                Some(last) if samples[start].along - samples[last.1 - 1].along < LIFT_GAP => {
+                    last.1 = i;
+                }
+                _ => runs.push((start, i)),
+            }
+        }
+    }
+    runs.into_iter()
+        .filter(|&(a, b)| {
+            let run = &samples[a..b];
+            let span = run[run.len() - 1].along - run[0].along;
+            let anchored = run.iter().any(|s| s.anchored);
+            let top = run.iter().map(|s| s.lift).fold(0.0, f64::max);
+            (anchored && span >= MIN_SPAN) || (span >= VIADUCT_SPAN && top >= VIADUCT_LIFT)
+        })
+        .map(|(a, b)| (a.saturating_sub(1), (b + 1).min(n)))
+        .collect()
+}
+
 // ---------------------------------------------------------------- the 3D world's tiles
 
 pub use world::{add_world, read_world};
@@ -226,16 +289,56 @@ mod world {
     /// Metres per relief texel: a step over the terrain's own 16 m grid, which is all the
     /// first view's file can afford (about 90 KB compressed).
     pub const RELIEF_CELL: f32 = 24.0;
-    /// A road this far above the ground under it is a bridge or an overpass (metres).
-    const LIFT: f32 = 3.5;
-    /// The shortest lifted stretch drawn as a bridge, metres.
-    const MIN_SPAN: f64 = 24.0;
+    /// Below this distance inside the coast (metres; negative is out at sea) a road is over water.
+    const WATER: f32 = -4.0;
+    /// A road passes over another one that runs within this far of it (metres, on the ground)
+    /// and at least `ROAD_CLEARANCE` lower.
+    const ROAD_REACH: f64 = 6.0;
+    const ROAD_CLEARANCE: f64 = 4.5;
     /// The level whose tiles carry every road class at full detail.
     const ROAD_LEVEL: u8 = 2;
     /// Height exaggeration for the hillshade: Leonida is mostly flat.
-    const RELIEF_Z: f64 = 2.2;
+    const RELIEF_Z: f64 = 1.6;
+    /// Slopes (rise over run, exaggerated) below the first are drawn flat, above the second in
+    /// full: a plain's noise stays quiet, a hill reads.
+    const RELIEF_FLAT: (f64, f64) = (0.02, 0.09);
+
+    fn smoothstep(a: f64, b: f64, x: f64) -> f64 {
+        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+
     /// Shade bytes per unit of light off flat.
-    const RELIEF_GAIN: f64 = 300.0;
+    const RELIEF_GAIN: f64 = 260.0;
+
+    /// A separable Gaussian blur of a `width` × `height` grid, `sigma` in cells.
+    fn gaussian(grid: &[f64], width: usize, height: usize, sigma: f64) -> Vec<f64> {
+        let r = (sigma * 3.0).ceil() as isize;
+        let kernel: Vec<f64> = (-r..=r)
+            .map(|k| (-(k * k) as f64 / (2.0 * sigma * sigma)).exp())
+            .collect();
+        let total: f64 = kernel.iter().sum();
+        let pass = |src: &[f64], horizontal: bool| -> Vec<f64> {
+            (0..height)
+                .flat_map(|j| (0..width).map(move |i| (i, j)))
+                .map(|(i, j)| {
+                    (-r..=r)
+                        .zip(&kernel)
+                        .map(|(k, w)| {
+                            let (x, y) = if horizontal {
+                                ((i as isize + k).clamp(0, width as isize - 1) as usize, j)
+                            } else {
+                                (i, (j as isize + k).clamp(0, height as isize - 1) as usize)
+                            };
+                            src[y * width + x] * w
+                        })
+                        .sum::<f64>()
+                        / total
+                })
+                .collect()
+        };
+        pass(&pass(grid, true), false)
+    }
 
     /// Every tile under `dir/t/`, decoded.
     pub fn read_world(dir: &Path) -> Result<Vec<Tile>, BasemapError> {
@@ -292,7 +395,7 @@ mod world {
     /// The road's points with a point at least every `STEP` metres between them, the height
     /// interpolated, so a long straight piece is tested along its length, not only at its ends.
     fn densify(points: &[[f32; 3]]) -> Vec<[f64; 3]> {
-        const STEP: f64 = 16.0;
+        const STEP: f64 = 8.0;
         let mut out = Vec::with_capacity(points.len());
         for w in points.windows(2) {
             let (a, b) = (w[0].map(f64::from), w[1].map(f64::from));
@@ -307,11 +410,26 @@ mod world {
     }
 
     impl Ground<'_> {
-        /// Whether a road point at `p` (x, y, z) stands clear of the ground: `LIFT` above the
-        /// highest ground round it, so a road cut into a hillside (the ground's samples are
-        /// coarser than the road) doesn't count, while one over a valley, a road or water does.
-        fn under(&self, p: [f64; 3]) -> bool {
-            const REACH: f64 = 14.0;
+        /// The finest tile under a point.
+        fn tile(&self, x: f64, y: f64) -> Option<&Tile> {
+            (0..=MAX_LEVEL).rev().find_map(|level| {
+                let size = atlas_world::format::tile_size(level);
+                let [ox, oy] = atlas_world::format::ORIGIN;
+                let (col, row) = (((x - ox) / size).floor(), ((y - oy) / size).floor());
+                if col < 0.0 || row < 0.0 {
+                    return None;
+                }
+                self.tiles
+                    .get(&TileKey::new(level, col as u32, row as u32))
+                    .copied()
+            })
+        }
+
+        /// How far a road point at `p` (x, y, z) stands above the ground: above the highest
+        /// ground round it, so a road cut into a hillside (the ground's samples are coarser
+        /// than the road) or running over a pit in the fitted terrain does not count.
+        fn lift(&self, p: [f64; 3]) -> f64 {
+            const REACH: f64 = 12.0;
             let around = [
                 (0.0, 0.0),
                 (REACH, 0.0),
@@ -319,11 +437,71 @@ mod world {
                 (0.0, REACH),
                 (0.0, -REACH),
             ];
-            let top = around
+            around
                 .iter()
                 .map(|(dx, dy)| self.height(p[0] + dx, p[1] + dy))
-                .try_fold(f32::MIN, |top, h| h.map(|h| top.max(h)));
-            top.is_some_and(|g| p[2] - f64::from(g) > f64::from(LIFT))
+                .try_fold(f32::MIN, |top, h| h.map(|h| top.max(h)))
+                .map_or(0.0, |g| p[2] - f64::from(g))
+        }
+
+        /// Whether (x, y) is out over water, a few metres past the coast.
+        fn over_water(&self, x: f64, y: f64) -> bool {
+            self.tile(x, y).is_some_and(|t| t.field_at(0, x, y) < WATER)
+        }
+    }
+
+    /// A segment's ends (x, y, z) and its tag.
+    type Segment<T> = ([f64; 3], [f64; 3], T);
+
+    /// Line segments in a grid, for "what runs near here".
+    struct SegmentGrid<T> {
+        cell: f64,
+        cells: HashMap<(i64, i64), Vec<Segment<T>>>,
+    }
+
+    impl<T: Copy> SegmentGrid<T> {
+        fn new(cell: f64) -> Self {
+            SegmentGrid {
+                cell,
+                cells: HashMap::new(),
+            }
+        }
+
+        fn key(&self, x: f64, y: f64) -> (i64, i64) {
+            (
+                (x / self.cell).floor() as i64,
+                (y / self.cell).floor() as i64,
+            )
+        }
+
+        fn add(&mut self, a: [f64; 3], b: [f64; 3], tag: T) {
+            let (k0, k1) = (self.key(a[0], a[1]), self.key(b[0], b[1]));
+            for i in k0.0.min(k1.0)..=k0.0.max(k1.0) {
+                for j in k0.1.min(k1.1)..=k0.1.max(k1.1) {
+                    self.cells.entry((i, j)).or_default().push((a, b, tag));
+                }
+            }
+        }
+
+        /// Every segment within `reach` of (x, y): its tag, distance and height there.
+        fn near(&self, x: f64, y: f64, reach: f64) -> impl Iterator<Item = (T, f64, f64)> + '_ {
+            let (cx, cy) = self.key(x, y);
+            let r = (reach / self.cell).ceil() as i64;
+            (-r..=r)
+                .flat_map(move |dx| (-r..=r).map(move |dy| (cx + dx, cy + dy)))
+                .filter_map(|k| self.cells.get(&k))
+                .flatten()
+                .filter_map(move |&(a, b, tag)| {
+                    let (abx, aby) = (b[0] - a[0], b[1] - a[1]);
+                    let l2 = abx * abx + aby * aby;
+                    let t = if l2 > 0.0 {
+                        (((x - a[0]) * abx + (y - a[1]) * aby) / l2).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    let d = (a[0] + abx * t - x).hypot(a[1] + aby * t - y);
+                    (d <= reach).then(|| (tag, d, a[2] + (b[2] - a[2]) * t))
+                })
         }
     }
 
@@ -367,46 +545,81 @@ mod world {
         Ok(out)
     }
 
-    /// The stretches of road the world lifts off the ground, by class.
+    /// The stretches of road the world lifts off the ground, as the basemap's class of the road
+    /// they carry. A stretch is a bridge only where it is over water or over another road
+    /// (or a long, high viaduct): a fitted terrain's pits under an ordinary road are not.
     fn bridges(map: &mut Basemap, tiles: &[Tile], ground: &Ground<'_>) {
-        let mut runs: [Vec<Vec<[f64; 2]>>; 3] = Default::default();
-        for road in tiles
+        let roads: Vec<(u8, Vec<[f64; 3]>)> = tiles
             .iter()
             .filter(|t| t.key.level == ROAD_LEVEL)
             .flat_map(|t| &t.roads)
-        {
-            let slot = match road.cls {
-                road_class::MAJOR => 0,
-                road_class::MINOR => 1,
-                road_class::TRACK => 2,
-                _ => continue,
-            };
-            let points = densify(&road.points);
-            let lifted: Vec<bool> = points.iter().map(|&p| ground.under(p)).collect();
-            let n = lifted.len();
-            // Each lifted run, with the vertex either side, where the ramp starts.
-            let mut i = 0;
-            while i < n {
-                if !lifted[i] {
-                    i += 1;
-                    continue;
-                }
-                let start = i.saturating_sub(1);
-                while i < n && lifted[i] {
-                    i += 1;
-                }
-                let end = (i + 1).min(n);
-                let run: Vec<[f64; 2]> = points[start..end].iter().map(|p| [p[0], p[1]]).collect();
-                let length: f64 = run
-                    .windows(2)
-                    .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
-                    .sum();
-                if length >= MIN_SPAN {
-                    runs[slot].push(run);
+            .filter(|r| [road_class::MAJOR, road_class::MINOR, road_class::TRACK].contains(&r.cls))
+            .map(|r| (r.cls, densify(&r.points)))
+            .collect();
+        let mut decks = SegmentGrid::new(32.0);
+        for (n, (_, points)) in roads.iter().enumerate() {
+            for w in points.windows(2) {
+                decks.add(w[0], w[1], n);
+            }
+        }
+        // The basemap's own roads, so a bridge is drawn in the class of the road it carries.
+        let origin = map.origin;
+        let mut drawn = SegmentGrid::new(32.0);
+        for class in [LineClass::Major, LineClass::Minor, LineClass::Track] {
+            for line in map.polylines(class) {
+                for w in line.windows(2) {
+                    let at =
+                        |p: [f32; 2]| [f64::from(p[0]) + origin.0, f64::from(p[1]) + origin.1, 0.0];
+                    drawn.add(at(w[0]), at(w[1]), class);
                 }
             }
         }
-        let origin = map.origin;
+        let mut runs: [Vec<Vec<[f64; 2]>>; 3] = Default::default();
+        for (n, (cls, points)) in roads.iter().enumerate() {
+            let mut along = 0.0;
+            let samples: Vec<super::Sample> = points
+                .iter()
+                .enumerate()
+                .map(|(i, &p)| {
+                    if i > 0 {
+                        along += (p[0] - points[i - 1][0]).hypot(p[1] - points[i - 1][1]);
+                    }
+                    let lift = ground.lift(p);
+                    let anchored = lift > super::LIFT_ON
+                        && (ground.over_water(p[0], p[1])
+                            || decks
+                                .near(p[0], p[1], ROAD_REACH)
+                                .any(|(m, _, z)| m != n && z < p[2] - ROAD_CLEARANCE));
+                    super::Sample {
+                        along,
+                        lift,
+                        anchored,
+                    }
+                })
+                .collect();
+            for (a, b) in super::lifted_runs(&samples) {
+                let run: Vec<[f64; 2]> = points[a..b].iter().map(|p| [p[0], p[1]]).collect();
+                // The class most of the run lies on in the basemap, else the world's own.
+                let mut votes = [0usize; 3];
+                for p in &points[a..b] {
+                    if let Some((class, _, _)) = drawn
+                        .near(p[0], p[1], 8.0)
+                        .min_by(|x, y| x.1.total_cmp(&y.1))
+                    {
+                        votes[match class {
+                            LineClass::Major => 0,
+                            LineClass::Minor => 1,
+                            _ => 2,
+                        }] += 1;
+                    }
+                }
+                let slot = match votes.iter().enumerate().max_by_key(|(_, v)| **v) {
+                    Some((slot, v)) if *v > 0 => slot,
+                    _ => usize::from(*cls).min(2),
+                };
+                runs[slot].push(run);
+            }
+        }
         for (slot, class) in [
             LineClass::MajorBridge,
             LineClass::MinorBridge,
@@ -444,33 +657,49 @@ mod world {
             .flat_map(|j| (0..width).map(move |i| (i, j)))
             .map(|(i, j)| h(i, j))
             .collect();
-        // A light blur first: the terrain is fitted to scattered samples, and each one would
-        // otherwise shade as a tiny crater.
-        let raw = |i: usize, j: usize| heights[j.min(height - 1) * width + i.min(width - 1)];
-        let smooth: Vec<f64> = (0..height)
-            .flat_map(|j| (0..width).map(move |i| (i, j)))
+        // A wide Gaussian blur first (σ 2.5 cells, 60 m): the terrain is fitted to
+        // scattered samples, and each one would otherwise shade as a pit or a blob.
+        let smooth = gaussian(&heights, width, height, 2.5);
+        let at = |i: isize, j: isize| {
+            let (i, j) = (
+                i.clamp(0, width as isize - 1) as usize,
+                j.clamp(0, height as isize - 1) as usize,
+            );
+            smooth[j * width + i]
+        };
+        // Sobel gradients, then a multidirectional light (USGS: north-west strongest, with
+        // west, north and south-west fill), so relief reads as gentle form, not a single
+        // raking light's noise.
+        let lights: [(f64, f64); 4] = [(315.0, 0.4), (270.0, 0.2), (0.0, 0.2), (225.0, 0.2)];
+        let altitude = 45f64.to_radians();
+        let shade: Vec<u8> = (0..height)
+            .flat_map(|j| (0..width).map(move |i| (i as isize, j as isize)))
             .map(|(i, j)| {
-                let (l, d) = (i.saturating_sub(1), j.saturating_sub(1));
-                (4.0 * raw(i, j)
-                    + 2.0 * (raw(l, j) + raw(i + 1, j) + raw(i, d) + raw(i, j + 1))
-                    + raw(l, d)
-                    + raw(i + 1, d)
-                    + raw(l, j + 1)
-                    + raw(i + 1, j + 1))
-                    / 16.0
-            })
-            .collect();
-        let at = |i: usize, j: usize| smooth[j.min(height - 1) * width + i.min(width - 1)];
-        // Light from the north-west, 40 degrees up.
-        let (lx, ly, lz) = (-0.541_675, 0.541_675, 0.642_788);
-        let shade = (0..height)
-            .flat_map(|j| (0..width).map(move |i| (i, j)))
-            .map(|(i, j)| {
-                let dx = (at(i + 1, j) - at(i.saturating_sub(1), j)) / (2.0 * cell) * RELIEF_Z;
-                let dy = (at(i, j + 1) - at(i, j.saturating_sub(1))) / (2.0 * cell) * RELIEF_Z;
+                let dx = ((at(i + 1, j - 1) + 2.0 * at(i + 1, j) + at(i + 1, j + 1))
+                    - (at(i - 1, j - 1) + 2.0 * at(i - 1, j) + at(i - 1, j + 1)))
+                    / (8.0 * cell)
+                    * RELIEF_Z;
+                let dy = ((at(i - 1, j + 1) + 2.0 * at(i, j + 1) + at(i + 1, j + 1))
+                    - (at(i - 1, j - 1) + 2.0 * at(i, j - 1) + at(i + 1, j - 1)))
+                    / (8.0 * cell)
+                    * RELIEF_Z;
                 let len = (dx * dx + dy * dy + 1.0).sqrt();
-                let lit = (-dx * lx - dy * ly + lz) / len;
-                (128.0 + (lit - lz) * RELIEF_GAIN).round().clamp(0.0, 255.0) as u8
+                let lit: f64 = lights
+                    .iter()
+                    .map(|&(azimuth, weight)| {
+                        // Azimuth clockwise from north; y points north.
+                        let az = f64::to_radians(azimuth);
+                        let (lx, ly) = (az.sin() * altitude.cos(), az.cos() * altitude.cos());
+                        weight * (-dx * lx - dy * ly + altitude.sin()) / len
+                    })
+                    .sum();
+                // Gentle slopes (the fitted terrain's low bumps over the plains) fade toward
+                // flat; hills and the mountain keep their full shading.
+                let slope = (dx * dx + dy * dy).sqrt();
+                let form = smoothstep(RELIEF_FLAT.0, RELIEF_FLAT.1, slope);
+                (128.0 + (lit - altitude.sin()) * RELIEF_GAIN * form)
+                    .round()
+                    .clamp(0.0, 255.0) as u8
             })
             .collect();
         Relief {
@@ -535,5 +764,53 @@ mod tests {
         assert_eq!(map.cover_ranges[0].1, 0);
         let decoded = Basemap::from_bytes(&map.to_bytes().unwrap()).unwrap();
         assert_eq!(decoded.land.indices, map.land.indices);
+    }
+
+    fn samples(lifts: &[f64], anchored: impl Fn(usize) -> bool) -> Vec<Sample> {
+        lifts
+            .iter()
+            .enumerate()
+            .map(|(i, &lift)| Sample {
+                along: i as f64 * 8.0,
+                lift,
+                anchored: anchored(i) && lift > LIFT_ON,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn noise_in_the_ground_never_makes_a_bridge() {
+        // A road over pits in a fitted terrain: lifted here and there, over neither water nor a
+        // road, never long and high enough for a viaduct.
+        let lifts = [
+            0.0, 5.0, 0.5, 6.0, 7.0, 0.0, 0.0, 4.5, 4.8, 5.2, 4.1, 0.3, 0.0,
+        ];
+        assert!(lifted_runs(&samples(&lifts, |_| false)).is_empty());
+        // The same bumps marked over water but too short a span.
+        let short = [0.0, 5.0, 0.0, 0.0, 0.0];
+        assert!(lifted_runs(&samples(&short, |_| true)).is_empty());
+    }
+
+    #[test]
+    fn a_bridge_over_water_is_one_piece_with_its_ramps() {
+        // Up the ramp, a dip below LIFT_ON (but above LIFT_OFF) mid-span, a short gap, down.
+        let lifts = [
+            0.0, 0.5, 2.0, 4.5, 6.0, 7.0, 3.0, 6.5, 7.0, 1.0, 6.0, 5.0, 2.0, 0.5, 0.0,
+        ];
+        let runs = lifted_runs(&samples(&lifts, |i| (4..9).contains(&i)));
+        assert_eq!(runs, vec![(1, 14)], "one run, a sample of ramp either side");
+    }
+
+    #[test]
+    fn a_long_high_viaduct_counts_without_water_or_a_road_under_it() {
+        let mut lifts = vec![0.0];
+        lifts.extend(std::iter::repeat_n(14.0, 25));
+        lifts.push(0.0);
+        assert_eq!(lifted_runs(&samples(&lifts, |_| false)), vec![(0, 27)]);
+        let low: Vec<f64> = lifts.iter().map(|l| l.min(6.0)).collect();
+        assert!(
+            lifted_runs(&samples(&low, |_| false)).is_empty(),
+            "not high enough"
+        );
     }
 }

@@ -19,6 +19,7 @@ use crate::camera::Camera;
 use crate::fonts::MapFonts;
 use crate::layout::{FrameLayout, point_shows};
 use crate::palette::{LabelPaint, MapPalette};
+use crate::places::PlaceMark;
 use crate::scene::{MapScene, PointIndex, RegionKind};
 
 /// Labels keep this far from the screen's edges.
@@ -81,10 +82,16 @@ impl LabelStyle {
 
     pub fn paint(self, palette: &MapPalette) -> LabelPaint {
         let l = &palette.labels;
+        // Secondary names: a solid, muted tier (the theme's colour a step toward the land) on a
+        // halo of the land itself, so they read as quieter type, not as greyed-out type.
+        let quiet = |p: LabelPaint, toward: f32| LabelPaint {
+            color: p.color.over(toward, palette.land),
+            halo: palette.land.with_alpha(p.halo.a),
+        };
         match self {
             LabelStyle::City => l.city,
-            LabelStyle::Area => l.area,
-            LabelStyle::Minor => l.minor,
+            LabelStyle::Area => quiet(l.area, 0.82),
+            LabelStyle::Minor => quiet(l.minor, 1.0),
             LabelStyle::Place => l.place,
             LabelStyle::Result => l.result,
             LabelStyle::Count => LabelPaint {
@@ -308,8 +315,10 @@ pub fn layout(
         let Some(at) = p.project(r.x, r.y, 0.0) else {
             continue;
         };
+        // A name fades in over the first quarter level past its zoom, then stands solid: never
+        // a resting half-opacity name that reads as disabled.
         let alpha =
-            (((zoom - from) / 0.5 + 0.001).min(1.0) * if scene.dim { 0.5 } else { 1.0 }) as f32;
+            (((zoom - from) / 0.25 + 0.001).min(1.0) * if scene.dim { 0.5 } else { 1.0 }) as f32;
         placer.place(Ask {
             key: LabelKey::Region(i),
             text: &r.name,
@@ -322,7 +331,7 @@ pub fn layout(
         });
     }
     if !scene.dim && zoom >= 13.0 {
-        place_names(scene, index, camera, &frame.hidden, &mut placer);
+        place_names(scene, index, camera, &frame.marks, &mut placer);
     }
     placer.placed
 }
@@ -340,7 +349,7 @@ fn place_names(
     scene: &MapScene,
     index: &PointIndex,
     camera: &Camera,
-    hidden: &[u32],
+    marks: &[PlaceMark],
     placer: &mut Placer<'_>,
 ) {
     let zoom = camera.zoom;
@@ -350,7 +359,7 @@ fn place_names(
         .filter(|&i| {
             zoom >= name_zoom(scene.points[i].priority)
                 && point_shows(scene, i, zoom)
-                && hidden.binary_search(&(i as u32)).is_err()
+                && marks.get(i) == Some(&PlaceMark::Blip)
         })
         .collect();
     if candidates.len() > MAX_CANDIDATES {
@@ -375,7 +384,12 @@ fn place_names(
         let Some(at) = p.project(pt.x, pt.y, 0.0) else {
             continue;
         };
-        let r = crate::style::point_radius(pt.priority, zoom);
+        // Tilted, only the nearer places are named: far names would stack at the horizon.
+        let own = crate::places::place_zoom(camera, &p, pt.x, pt.y);
+        if own < zoom - 0.6 {
+            continue;
+        }
+        let r = crate::style::point_radius(pt.priority, own, true);
         if placer.place(Ask {
             key: LabelKey::Place(pt.id),
             text: &pt.label,
@@ -513,10 +527,10 @@ mod tests {
         }
     }
 
-    fn frame(markers: &MarkerLayout) -> FrameLayout {
+    fn frame(scene: &MapScene, camera: &Camera, markers: &MarkerLayout) -> FrameLayout {
         FrameLayout {
             markers: markers.clone(),
-            hidden: Vec::new(),
+            marks: crate::places::place(scene, camera, markers, &[]),
         }
     }
 
@@ -564,7 +578,13 @@ mod tests {
         let camera = Camera::new(0.0, 0.0, 14.0, 400.0, 300.0);
         let index = PointIndex::new(&scene.points);
         let none = MarkerLayout::default();
-        let labels = layout(&scene, &index, &camera, &frame(&none), None);
+        let labels = layout(
+            &scene,
+            &index,
+            &camera,
+            &frame(&scene, &camera, &none),
+            None,
+        );
         assert_eq!(
             labels.iter().map(|l| &*l.text).collect::<Vec<_>>(),
             vec!["Vice City"]
@@ -580,11 +600,12 @@ mod tests {
         let index = PointIndex::new(&scene.points);
         let none = MarkerLayout::default();
         let at = |zoom| {
+            let camera = Camera::new(0.0, 0.0, zoom, 400.0, 300.0);
             layout(
                 &scene,
                 &index,
-                &Camera::new(0.0, 0.0, zoom, 400.0, 300.0),
-                &frame(&none),
+                &camera,
+                &frame(&scene, &camera, &none),
                 None,
             )
         };
@@ -606,7 +627,13 @@ mod tests {
         };
         let index = PointIndex::new(&scene.points);
         let none = MarkerLayout::default();
-        let labels = layout(&scene, &index, &camera, &frame(&none), None);
+        let labels = layout(
+            &scene,
+            &index,
+            &camera,
+            &frame(&scene, &camera, &none),
+            None,
+        );
         // Place 2 (a highlight) wins the spot it shares with place 1; place 3 is off screen.
         assert_eq!(
             labels.iter().map(|l| &*l.text).collect::<Vec<_>>(),
@@ -707,10 +734,17 @@ mod tests {
         let none = MarkerLayout::default();
         let mut fades = LabelFades::default();
         let mut before: Vec<Label> = Vec::new();
+        let mut marks = Vec::new();
         for step in 0..30 {
             // Two pixels a frame, as a slow drag.
             let cam = camera.pan_by(2.0 * step as f64, 0.0);
-            let placed = layout(&scene, &index, &cam, &frame(&none), Some(&fades));
+            // The blips keep their room as the model keeps them (`PlaceFades`).
+            marks = crate::places::place(&scene, &cam, &none, &marks);
+            let frame = FrameLayout {
+                markers: none.clone(),
+                marks: marks.clone(),
+            };
+            let placed = layout(&scene, &index, &cam, &frame, Some(&fades));
             for (i, a) in placed.iter().enumerate() {
                 for b in &placed[i + 1..] {
                     assert!(!overlap(a, b), "{:?} overlaps {:?}", a.text, b.text);
@@ -755,13 +789,22 @@ mod tests {
         let none = MarkerLayout::default();
         let mut fades = LabelFades::default();
         let near = Camera::new(0.0, 0.0, 14.0, 400.0, 300.0);
-        let drawn = fades.update(layout(&scene, &index, &near, &frame(&none), None), &near);
+        let drawn = fades.update(
+            layout(&scene, &index, &near, &frame(&scene, &near, &none), None),
+            &near,
+        );
         assert_eq!(drawn[0].alpha, 1.0, "the first labels show at once");
         // Zoomed past its band, it fades out over FADE_SECONDS, moving with the map.
         let far = near.with_zoom(18.0).pan_by(30.0, 0.0);
         fades.advance(0.0);
         let drawn = fades.update(
-            layout(&scene, &index, &far, &frame(&none), Some(&fades)),
+            layout(
+                &scene,
+                &index,
+                &far,
+                &frame(&scene, &far, &none),
+                Some(&fades),
+            ),
             &far,
         );
         assert_eq!(drawn.len(), 1);
@@ -774,7 +817,13 @@ mod tests {
         assert!(fades.update(Vec::new(), &far).is_empty());
         // Back in its band, a new label fades in from nothing.
         let drawn = fades.update(
-            layout(&scene, &index, &near, &frame(&none), Some(&fades)),
+            layout(
+                &scene,
+                &index,
+                &near,
+                &frame(&scene, &near, &none),
+                Some(&fades),
+            ),
             &near,
         );
         assert!(drawn.is_empty() || drawn[0].alpha == 0.0);

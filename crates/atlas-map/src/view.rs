@@ -120,7 +120,10 @@ fn label_el(l: &Label, palette: &MapPalette, fonts: &MapFonts) -> El {
         .nowrap();
     let halo = l.style.halo();
     if halo > 0.0 {
-        t = t.text_stroke(halo, paint.halo.with_alpha(paint.halo.a * l.alpha).rune());
+        // The halo fades faster than the text (alpha squared), so a fading label never shows its
+        // stroke through its fill (an embossed, smudged look).
+        let a = paint.halo.a * l.alpha * l.alpha;
+        t = t.text_stroke(halo, paint.halo.with_alpha(a).rune());
     }
     // Keyed by what it names, so a label that stays keeps its element as the map moves.
     el().key(format!("atlas-map/label/{:?}", l.key))
