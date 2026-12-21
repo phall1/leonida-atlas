@@ -1,7 +1,8 @@
 # Leonida Atlas design
 
-The shared source for the web app and the iOS app. If the two disagree, this
-file wins; change it first.
+The shared source for the app (`crates/atlas-app`), the 2D map (`crates/atlas-map`), the
+3D world (`crates/atlas-world`) and the prerendered pages. If code and this file disagree,
+this file wins; change it first.
 
 ## Direction: night dispatch
 
@@ -20,11 +21,10 @@ typography). We never imitate Rockstar's art, logos or type.
 
 Decided December 2026, after a landing page was judged "lame and cheesy": a
 utility does not put a marketing splash in front of itself. Apple Maps, Google
-Maps and Felt open on the map; so do we, on the web and in the iOS app.
+Maps and Felt open on the map; so do we.
 
-- The first paint is the map. On the web it is the island drawn from our own
-  basemap (`src/web/shell.svg`, inlined), exactly where the live map then draws
-  over it. iOS launches into the map.
+- The first paint is the map: the shell page (`atlas-shell`) paints in the
+  theme's colours at once, and the Rune app takes over as soon as its canvas draws.
 - One quiet search field, at the bottom in thumb reach, in the sheet's lowest
   state. Its placeholder is "Search Leonida". Nothing else sits beside it but
   the "set your position" control.
@@ -43,9 +43,8 @@ Maps and Felt open on the map; so do we, on the web and in the iOS app.
 Solid colours. No gradients on controls, no glass, no glow halos on UI.
 
 Colours are never written in UI code. They are semantic tokens of a theme
-(`src/theme`, below); the values here are night's, the default. The old
-names (night, asphalt, kerb, bleach, salt, sodium) survive in the iOS
-`Theme` enum and in prose.
+(`crates/atlas-theme`, below); the values here are night's, the default. The old
+names (night, asphalt, kerb, bleach, salt, sodium) survive in prose.
 
 | Token | Night | Use |
 | --- | --- | --- |
@@ -69,8 +68,7 @@ asphalt), minor `#3E4A45`.
 
 Decided December 2026: the look is data. A theme is one JSON file in
 `crates/atlas-theme/themes/`, embedded and decoded by the `atlas-theme` crate
-(`src/spec.rs`; the legacy web build reads the same files through
-`src/theme/Theme.ts`); an invalid theme fails the tests. It holds:
+(`src/spec.rs`); an invalid theme fails the tests. It holds:
 
 - `ui`: the semantic tokens above (surfaces, rules, text tiers, signal,
   status, shadows).
@@ -92,19 +90,12 @@ tiers on every surface, for map labels on land and water, and for the signal
 
 How a theme applies:
 
-- **Web:** the build inlines every theme as CSS custom properties (`:root`
-  for night, `:root[data-theme=…]` with only the differences) and a script
-  that sets `data-theme` before the first paint: `?theme=`, else the saved
-  choice, else the system's light preference, else night. `style.css` and the
-  static shell use only `var(--…)`: `--page`, `--text-2`, `--tone-sage`,
-  `--map-water`, `--radius-plate`, `--ease`. The WebGL map takes its style
-  from the theme (`src/web/mapStyle.ts`) and switches live (`setStyle`):
-  colours, labels and the glyph atlas are rebuilt; the camera and the GL
-  context stay. The quiet Theme row under the layers switches and remembers.
-- **iOS:** `bun run theme:gen` writes `Theme+Generated.swift` from the same
-  files (run by `ios:web`; a test fails when it is stale). The picker is in
-  the sheet; the map follows over the bridge (`setTheme`).
-- `/3d/` takes the default theme (night) as CSS custom properties, the same panels, buttons, type and focus ring as the map; its world is lit by its own time of day. The lab pages keep their own looks.
+- **App:** `Theme::pick` chooses `?theme=`, else the saved choice, else the
+  system's light preference, else night. Every colour, face, radius and
+  duration in the Rune UI is a theme token (`ui`, `typography`, `radii`,
+  `motion`); the 2D map takes `map` and the 3D world takes `world`, and both
+  switch live with the panel. The shell page carries each theme's first-paint
+  colours so the switch has no flash. The theme picker sits under the layers.
 
 To add a theme: copy `night.json` to `<id>.json`, set `id`, `name` and
 `scheme`, change the values, add one line to `REGISTRY`
@@ -121,8 +112,7 @@ so no layer shouts over another. Related layers share a tone; the glyph tells
 them apart. A layer declares a tone, not a colour (`pipeline/build/taxonomy.ts`);
 each theme says what the tone looks like, so a theme recolours every layer
 without rebuilding the data. The API carries `tone` and, for clients that
-predate it, `color` (the tone in night). The web reads `var(--tone-<tone>)`,
-the map `style.tones`, iOS `Theme.Tone`.
+predate it, `color` (the tone in night). The app and the map read `Theme::tone`.
 
 | Tone | Night | Layers |
 | --- | --- | --- |
@@ -148,10 +138,9 @@ the `unknown` token; found is sage).
 
 ## Glyphs
 
-One set of line glyphs, drawn for this atlas in `src/web/icons.ts` (24 grid,
+One set of line glyphs, drawn for this atlas in `crates/atlas-app/src/icons.rs` (24 grid,
 round caps and joins, 1.6 stroke in the panel, heavier on the map). The map,
-the layer list, results, cards and the hunt all use it; iOS uses outline SF
-Symbols in the same spirit.
+the layer list, results, cards and the hunt all use it.
 
 - Monochrome by default: salt in lists, the text colour where the row is
   the subject. The layer's tone only where colour means something (above).
@@ -167,7 +156,7 @@ category points at island zoom (11.3 on a phone, 11.9 on a desktop).
 
 - Highlights arrive at a region's view (zoom 12.2), then detail by tier
   (12.6, 13.2, 14.4), as dots at 70% under the highlights: a density, not a
-  field of marks. Glyph blips from zoom 13 (`TIER_ZOOM`, `src/web/engine/gl.ts`).
+  field of marks. Glyph blips from zoom 13 (`crates/atlas-map/src/layout.rs`).
 - When the player narrows the map to three layers or fewer ("Hide all", then
   turn some on), those layers' highlights show from the island view.
 - Search results, a hunt or an opened answer always show, in sodium.
@@ -230,7 +219,7 @@ on rules. Nothing is centred except empty states.
 
 ## Motion
 
-- Direct manipulation follows the finger, then physics (src/web/engine/physics.ts):
+- Direct manipulation follows the finger, then physics (`atlas-map` camera, `atlas-app` sheet):
   decay 0.998/ms, springs with damping 0.86–1. No bounce on anything the user
   did not throw.
 - Transitions: `cubic-bezier(.2, .8, .2, 1)`, 180 ms for small things, 280 ms
