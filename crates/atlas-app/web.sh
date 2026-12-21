@@ -48,4 +48,13 @@ cp -R static/. "$dist/"
 # The 3D world: its tiles, and the shell page at /3d/ so the app opens there.
 rm -rf "$dist/3d" && cp -R data/world/3d "$dist/3d"
 cargo gc run -q -p atlas-app --bin atlas-shell -- --dist "$dist" ${shell[@]+"${shell[@]}"}
-cp "$dist/index.html" "$dist/3d/index.html"
+# /3d/ asks for the manifest and the whole-island pack while the app's wasm downloads.
+python3 - "$dist" <<'PY'
+import json, sys
+dist = sys.argv[1]
+root = json.load(open(f"{dist}/3d/world.json"))["packs"]["root"]
+page = open(f"{dist}/index.html").read()
+hints = ('<link rel="preload" href="/3d/world.json" as="fetch" crossorigin>'
+         f'<link rel="preload" href="/3d/k/root.{root}.bin" as="fetch" crossorigin fetchpriority="low">')
+open(f"{dist}/3d/index.html", "w").write(page.replace("</head>", hints + "</head>", 1))
+PY

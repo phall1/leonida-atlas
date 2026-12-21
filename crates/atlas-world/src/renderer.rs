@@ -127,6 +127,20 @@ pub struct WorldRenderer {
     seconds: f64,
     stats: WorldStats,
     error: Option<String>,
+    /// Which of the page marks (`world.first-frame`, `world.complete`) were set.
+    marked: [bool; 2],
+    /// A tile became ready since the last walk: the next may refine it.
+    changed: bool,
+}
+
+/// Marks a moment on the page's timeline (`performance.mark`), for load measurements.
+fn mark(name: &str) {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(perf) = web_sys::window().and_then(|w| w.performance()) {
+        let _ = perf.mark(name);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = name;
 }
 
 /// Milliseconds on a monotonic clock.
@@ -175,6 +189,8 @@ impl WorldRenderer {
             seconds: 0.0,
             stats: WorldStats::default(),
             error: None,
+            marked: [false; 2],
+            changed: false,
         }
     }
 
@@ -213,6 +229,7 @@ impl WorldRenderer {
         self.fetcher.pending() > 0
             || !self.queue.is_empty()
             || self.building.is_some()
+            || self.changed
             || self.tree.is_none() && self.error.is_none()
     }
 
@@ -242,6 +259,7 @@ impl WorldRenderer {
         };
         let vp = view_projection(view, aspect);
         let eye = camera::eye(view);
+        self.changed = false;
         tree.select_into(eye, Some(&Frustum::new(&vp, [0.0; 3])), &mut self.selection);
         let selection = &self.selection;
         for &key in selection.draw.iter().chain(&selection.features) {
@@ -261,6 +279,23 @@ impl WorldRenderer {
             (Job::Manifest, Err(e)) => self.error = Some(e),
             (Job::Pack(pack), Ok(bytes)) => self.pack_arrived(pack, &bytes),
             (Job::Pack(pack), Err(_)) => self.pack_failed(pack),
+        }
+    }
+
+    /// Marks the first frame that draws ground, and the first at which nothing is left to load.
+    fn mark_progress(&mut self) {
+        let drawing = self
+            .selection
+            .draw
+            .iter()
+            .any(|k| self.tiles.get(k).is_some_and(|r| r.buffers.is_some()));
+        if !self.marked[0] && drawing {
+            self.marked[0] = true;
+            mark("world.first-frame");
+        }
+        if self.marked[0] && !self.marked[1] && !self.animating() {
+            self.marked[1] = true;
+            mark("world.complete");
         }
     }
 
@@ -599,6 +634,7 @@ impl WorldRenderer {
                 if let Some(t) = self.tree.as_mut() {
                     t.set_state(b.key, TileState::Ready);
                 }
+                self.changed = true;
                 return;
             }
         }
@@ -661,6 +697,8 @@ impl WorldRenderer {
         self.update(view, aspect, f.dt);
         let key = f.device_key();
         self.encode(f.device, f.queue, key, f.encoder, view, hours, size);
+        // After the meshes: the frame that builds the last one is the last frame asked for.
+        self.mark_progress();
         let took = now_ms() - start;
         self.stats.prepare_ms = smooth(self.stats.prepare_ms, took);
         self.stats.worst_prepare_ms = self.stats.worst_prepare_ms.max(took);
