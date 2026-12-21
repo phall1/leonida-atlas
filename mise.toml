@@ -8,4 +8,4 @@ just = "1.59.0"
 # Must equal the wasm-bindgen version in Cargo.lock (Rune's web-build.sh refuses a mismatch).
 "cargo:wasm-bindgen-cli" = "0.2.130"
 # Optional: `just web --opt` runs wasm-opt -Oz.
-binaryen = "latest"
+"aqua:WebAssembly/binaryen" = "latest"
