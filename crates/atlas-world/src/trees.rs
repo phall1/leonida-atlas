@@ -5,8 +5,10 @@
 //! inside the cover, never on a recorded road or inside a recorded footprint. Placement is a
 //! jittered grid in world metres hashed from position, so the same trees stand in the same places
 //! every frame and in every tile that covers them. Density and size follow the field (thin at the
-//! cover's edge, taller deep inside); palms near the coast and in town, broadleaf elsewhere, and
-//! only sparse hammocks in the wetland.
+//! cover's edge, taller deep inside) and the cover class: sparse palms and shade trees in town,
+//! scattered palms and low sea grape on the coast, broadleaf wood with clearings inland, and
+//! cypress domes in and beside the marsh. Each tree is turned, scaled and stretched by its own
+//! stable numbers.
 
 use bytemuck::{Pod, Zeroable};
 
@@ -30,15 +32,20 @@ const FAR_SHARE: f32 = 0.2;
 /// Occupancy cells, metres.
 const CELL: f64 = 3.0;
 
-pub const PALM: f32 = 0.0;
-pub const BROADLEAF: f32 = 1.0;
+/// Tree kinds, in the order a tile's instances are sorted.
+pub const PALM: usize = 0;
+pub const BROADLEAF: usize = 1;
+/// Bald cypress, in the wetland's domes.
+pub const CYPRESS: usize = 2;
+pub const KINDS: usize = 3;
 
 /// One tree: where its trunk meets the ground (scene metres), and its look.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct TreeInstance {
     pub position: [f32; 3],
-    /// Scale, vertical stretch, a stable number in [0, 1), kind ([`PALM`] or [`BROADLEAF`]).
+    /// Scale, vertical stretch, a stable number in [0, 1) (it also turns the tree), and the kind
+    /// ([`PALM`], [`BROADLEAF`] or [`CYPRESS`]).
     pub size: [f32; 4],
 }
 
@@ -52,11 +59,12 @@ pub struct TreeVertex {
     pub part: [f32; 2],
 }
 
-/// A tile's trees: palms first, then broadleaf.
+/// A tile's trees, sorted by kind.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Forest {
     pub instances: Vec<TreeInstance>,
-    pub palms: usize,
+    /// Where each kind's instances end.
+    pub ends: [usize; KINDS],
 }
 
 impl Forest {
@@ -198,6 +206,93 @@ impl Occupancy {
     }
 }
 
+/// Smooth value noise in [0, 1] on a lattice of `cell` metres: patches of denser and thinner
+/// wood with soft edges (a hash per cell alone gives square blocks).
+fn patches(x: f64, y: f64, cell: f64, salt: u64) -> f32 {
+    let (gx, gy) = (x / cell, y / cell);
+    let (i, j) = (gx.floor(), gy.floor());
+    let (fx, fy) = ((gx - i) as f32, (gy - j) as f32);
+    let (i, j) = (i as i64, j as i64);
+    let (ux, uy) = (fx * fx * (3.0 - 2.0 * fx), fy * fy * (3.0 - 2.0 * fy));
+    let a = hash(i, j, salt);
+    let b = hash(i + 1, j, salt);
+    let c = hash(i, j + 1, salt);
+    let d = hash(i + 1, j + 1, salt);
+    let top = a + (b - a) * ux;
+    let bottom = c + (d - c) * ux;
+    top + (bottom - top) * uy
+}
+
+/// What kind of cover a point is in, which sets how thick the trees stand and which grow there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Cover {
+    /// Streets and yards: sparse, evenly spaced palms and shade trees.
+    Town,
+    /// In and beside the Everglades: cypress domes and strands, open between.
+    Wetland,
+    /// Dunes and the coastal strip: scattered palms and low sea grape.
+    Coast,
+    /// Hammocks and pine flatwoods inland: broadleaf wood with clearings.
+    Wood,
+}
+
+impl Cover {
+    fn at(urban: f32, wet: f32, sand: f32, land: f32) -> Cover {
+        if urban > 0.0 {
+            Cover::Town
+        } else if wet > -40.0 {
+            // In the marsh or on its edge (cypress strands border the sawgrass).
+            Cover::Wetland
+        } else if sand > -8.0 || land < 40.0 {
+            Cover::Coast
+        } else {
+            Cover::Wood
+        }
+    }
+
+    /// The share of candidate spots with a tree at `(x, y)`, deep in the cover.
+    fn density(self, x: f64, y: f64) -> f32 {
+        let broad = patches(x, y, 90.0, 11);
+        let fine = patches(x, y, 26.0, 12);
+        match self {
+            Cover::Town => 0.32,
+            // Domes: dense where the patch noise peaks, open sawgrass between.
+            Cover::Wetland => 0.85 * smoothstep(0.52, 0.72, broad * 0.75 + fine * 0.25),
+            Cover::Coast => 0.3 * (0.4 + 0.6 * fine),
+            // Clearings where the broad noise is low, thick wood where it is high.
+            Cover::Wood => smoothstep(0.22, 0.6, broad) * (0.55 + 0.45 * fine),
+        }
+    }
+
+    /// The kind of tree for a stable number `r` in [0, 1).
+    fn species(self, r: f32) -> usize {
+        let (palm, broadleaf) = match self {
+            Cover::Town => (0.65, 0.35),
+            Cover::Wetland => (0.12, 0.1),
+            Cover::Coast => (0.7, 0.3),
+            Cover::Wood => (0.15, 0.8),
+        };
+        if r < palm {
+            PALM
+        } else if r < palm + broadleaf {
+            BROADLEAF
+        } else {
+            CYPRESS
+        }
+    }
+}
+
+/// Scale and vertical stretch of a tree of `kind`, from stable numbers `a`, `b` and how deep in
+/// the cover it stands (`deep`, 0 at the edge … 1).
+fn proportions(kind: usize, cover: Cover, a: f32, b: f32, deep: f32) -> (f32, f32) {
+    match kind {
+        PALM => (0.62 + 0.7 * a, 0.8 + 0.4 * b),
+        BROADLEAF if cover == Cover::Coast => (0.35 + 0.3 * a, 0.6 + 0.3 * b),
+        BROADLEAF => (0.55 + 0.45 * deep + 0.45 * a, 0.75 + 0.5 * b),
+        _ => (0.75 + 0.3 * deep + 0.4 * a, 0.85 + 0.45 * b),
+    }
+}
+
 /// The trees of terrain tile `tile`, kept clear of the roads and footprints of `tile` and of
 /// `others` (its loaded ancestors, which own the larger features over it). Level 3 tiles get
 /// every tree; level 2 a stable subset of the same trees; coarser tiles none.
@@ -218,15 +313,14 @@ pub fn place(tile: &Tile, others: &[&Tile]) -> Forest {
         ((ox + size) / SPACING).ceil() as i64,
         ((oy + size) / SPACING).ceil() as i64,
     );
-    let (mut palms, mut broad) = (Vec::new(), Vec::new());
+    let mut kinds: [Vec<TreeInstance>; KINDS] = Default::default();
     for gj in j0..j1 {
         for gi in i0..i1 {
-            let keep = hash(gi, gj, 1);
-            if keep > share {
+            if hash(gi, gj, 1) > share {
                 continue;
             }
-            let x = (gi as f64 + 0.15 + 0.7 * f64::from(hash(gi, gj, 2))) * SPACING;
-            let y = (gj as f64 + 0.15 + 0.7 * f64::from(hash(gi, gj, 3))) * SPACING;
+            let x = (gi as f64 + 0.1 + 0.8 * f64::from(hash(gi, gj, 2))) * SPACING;
+            let y = (gj as f64 + 0.1 + 0.8 * f64::from(hash(gi, gj, 3))) * SPACING;
             if x < ox || y < oy || x >= ox + size || y >= oy + size {
                 continue;
             }
@@ -238,69 +332,42 @@ pub fn place(tile: &Tile, others: &[&Tile]) -> Forest {
             if land < 3.0 {
                 continue;
             }
-            let urban = tile.field_at(URBAN, x, y);
-            let wet = tile.field_at(WETLAND, x, y);
-            let sand = tile.field_at(SAND, x, y);
-            // Thin at the cover's edge; open in town, the marsh and on sand.
-            let mut density = smoothstep(0.0, 14.0, veg);
-            if urban > 0.0 {
-                density *= 0.45;
-            }
-            if wet > 0.0 {
-                density *= 0.3;
-            }
-            if sand > 0.0 {
-                density *= 0.25;
-            }
-            // Clumps: some patches denser than others.
-            let clump = hash((x / 40.0).floor() as i64, (y / 40.0).floor() as i64, 7);
-            density *= 0.6 + 0.4 * clump;
+            let cover = Cover::at(
+                tile.field_at(URBAN, x, y),
+                tile.field_at(WETLAND, x, y),
+                tile.field_at(SAND, x, y),
+                land,
+            );
+            // Thin at the cover's edge.
+            let density = smoothstep(0.0, 14.0, veg) * cover.density(x, y);
             if hash(gi, gj, 4) > density || occupied.taken(x, y) {
                 continue;
             }
-            // Palms line the shore and the streets; inland hammocks are mostly broadleaf with a
-            // few cabbage palms.
-            let palm_odds = if urban > 0.0 {
-                0.65
-            } else if land < 70.0 || sand > -10.0 {
-                0.7
-            } else {
-                0.12
-            };
-            let is_palm = hash(gi, gj, 5) < palm_odds;
+            let kind = cover.species(hash(gi, gj, 5));
             let seed = hash(gi, gj, 6);
             let deep = smoothstep(0.0, 40.0, veg);
-            let (scale, stretch) = if is_palm {
-                (0.75 + 0.55 * seed, 0.85 + 0.3 * hash(gi, gj, 8))
-            } else {
-                (0.7 + 0.4 * deep + 0.3 * seed, 0.8 + 0.4 * hash(gi, gj, 8))
-            };
+            let (scale, stretch) = proportions(kind, cover, seed, hash(gi, gj, 8), deep);
             let scale = if key.level >= 3 { scale } else { scale * 1.25 };
             let ground = tile.height_at(x, y) - 0.2;
-            let t = TreeInstance {
+            kinds[kind].push(TreeInstance {
                 position: to_scene_f32(x as f32, y as f32, ground),
-                size: [scale, stretch, seed, if is_palm { PALM } else { BROADLEAF }],
-            };
-            if is_palm {
-                palms.push(t)
-            } else {
-                broad.push(t)
-            }
+                size: [scale, stretch, seed, kind as f32],
+            });
         }
     }
-    let count = palms.len();
-    palms.extend(broad);
-    Forest {
-        instances: palms,
-        palms: count,
+    let mut forest = Forest::default();
+    for (k, list) in kinds.into_iter().enumerate() {
+        forest.instances.extend(list);
+        forest.ends[k] = forest.instances.len();
     }
+    forest
 }
 
 /// Index ranges of the shapes in [`shapes`]'s buffers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shapes {
-    /// Near palm, near broadleaf, far palm, far broadleaf: (first index, count).
-    pub ranges: [(u32, u32); 4],
+    /// (first index, count) of each kind near, then each kind far: `lod * KINDS + kind`.
+    pub ranges: [(u32, u32); 2 * KINDS],
 }
 
 struct Builder {
@@ -472,14 +539,14 @@ fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     ]
 }
 
-/// The tree shapes, in metres for a reference tree (a 12 m palm, a 10 m broadleaf): near palm,
-/// near broadleaf, far palm, far broadleaf.
+/// The tree shapes, in metres for a reference tree (a 12 m palm, a 10 m broadleaf, a 14 m
+/// cypress), near shapes first, then far ones, each in [`PALM`], [`BROADLEAF`], [`CYPRESS`] order.
 pub fn shapes() -> (Vec<TreeVertex>, Vec<u32>, Shapes) {
     let mut b = Builder {
         vertices: Vec::new(),
         indices: Vec::new(),
     };
-    let mut ranges = [(0, 0); 4];
+    let mut ranges = [(0, 0); 2 * KINDS];
     let start = |b: &Builder| b.indices.len() as u32;
     // Palm: a slightly curved trunk, fronds drooping all round.
     let s = start(&b);
@@ -497,22 +564,39 @@ pub fn shapes() -> (Vec<TreeVertex>, Vec<u32>, Shapes) {
         b.frond(top, a, 4.3, lift);
     }
     b.blob([0.7, 11.0, 0.0], [0.55, 0.6, 0.55], (10.0, 11.6));
-    ranges[0] = (s, start(&b) - s);
+    ranges[PALM] = (s, start(&b) - s);
     // Broadleaf: a short trunk and a lumpy crown of three blobs.
     let s = start(&b);
     b.trunk(&[([0.0, 0.0, 0.0], 0.3), ([0.1, 4.8, 0.0], 0.2)], 5);
     b.blob([0.0, 6.4, 0.0], [3.4, 2.7, 3.4], (3.7, 10.0));
     b.blob([1.4, 7.6, -0.9], [2.3, 2.0, 2.3], (3.7, 10.0));
     b.blob([-1.2, 7.3, 1.1], [2.1, 1.9, 2.1], (3.7, 10.0));
-    ranges[1] = (s, start(&b) - s);
+    ranges[BROADLEAF] = (s, start(&b) - s);
+    // Cypress: a straight, flared trunk and a narrow crown in tiers, flat-topped with age.
+    let s = start(&b);
+    b.trunk(
+        &[
+            ([0.0, 0.0, 0.0], 0.55),
+            ([0.0, 1.2, 0.0], 0.3),
+            ([0.0, 9.0, 0.0], 0.18),
+        ],
+        5,
+    );
+    b.blob([0.0, 6.6, 0.0], [2.1, 3.2, 2.1], (3.6, 14.0));
+    b.blob([0.3, 9.6, 0.2], [1.8, 2.8, 1.8], (3.6, 14.0));
+    b.blob([-0.2, 12.2, -0.1], [2.0, 1.6, 2.0], (3.6, 14.0));
+    ranges[CYPRESS] = (s, start(&b) - s);
     // Far: crowns only.
     let s = start(&b);
     b.octahedron([0.7, 10.8, 0.0], [4.0, 1.2, 4.0], (9.6, 12.0));
     b.trunk(&[([0.0, 0.0, 0.0], 0.25), ([0.7, 10.0, 0.0], 0.2)], 3);
-    ranges[2] = (s, start(&b) - s);
+    ranges[KINDS + PALM] = (s, start(&b) - s);
     let s = start(&b);
     b.octahedron([0.0, 6.8, 0.0], [3.6, 3.0, 3.6], (3.8, 9.8));
-    ranges[3] = (s, start(&b) - s);
+    ranges[KINDS + BROADLEAF] = (s, start(&b) - s);
+    let s = start(&b);
+    b.octahedron([0.0, 9.0, 0.0], [1.9, 5.0, 1.9], (4.0, 14.0));
+    ranges[KINDS + CYPRESS] = (s, start(&b) - s);
     (b.vertices, b.indices, Shapes { ranges })
 }
 
@@ -558,8 +642,17 @@ mod tests {
             assert!(game(tree)[0] < middle, "a tree outside the cover");
         }
         assert_eq!(forest, place(&t, &[]));
-        // A level-2 tile keeps a subset of the same grid.
-        assert!(forest.palms <= forest.instances.len());
+        // Sorted by kind.
+        assert_eq!(forest.ends[KINDS - 1], forest.instances.len());
+        let mut start = 0;
+        for (k, &end) in forest.ends.iter().enumerate() {
+            assert!(
+                forest.instances[start..end]
+                    .iter()
+                    .all(|t| t.size[3] as usize == k)
+            );
+            start = end;
+        }
     }
 
     #[test]
@@ -608,6 +701,8 @@ mod tests {
         let total: u32 = s.ranges.iter().map(|r| r.1).sum();
         assert_eq!(total as usize, i.len());
         // Far shapes are much cheaper than near ones.
-        assert!(s.ranges[3].1 * 4 < s.ranges[1].1);
+        for k in 0..KINDS {
+            assert!(s.ranges[KINDS + k].1 * 2 < s.ranges[k].1, "kind {k}");
+        }
     }
 }

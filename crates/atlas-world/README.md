@@ -16,7 +16,7 @@ struct State { world: WorldControls }
 impl WorldHost for State { fn world(&mut self) -> &mut WorldControls { &mut self.world } }
 
 let world = WorldCompositor::new(WorldConfig { base: "/3d".into(), mark: 0x3D, ..Default::default() }, Default::default());
-let controls = WorldControls::from_hash(&hash, DOWNTOWN, 18.7, world.renderer.ground());
+let controls = WorldControls::from_hash(&hash, DOWNTOWN, 18.2, world.renderer.ground());
 // view: rune::effect(0x3D).pointer_buttons([PointerButton::Secondary])
 //   .on_drag(|s, d, tx| s.world.on_drag(d, tx.button() == PointerButton::Secondary))
 //   .on_wheel(|s, e, _| s.world.on_wheel(&e)) .on_magnify(..) .on_rotate(..)
@@ -48,11 +48,11 @@ In the browser, `base` is a URL prefix. Natively, it is a directory.
 | `format`, `inflate` | Tile decoder (and encoder, for tests). Gzip goes through `miniz_oxide`. |
 | `stream`, `fetch` | Quadtree selection, the port of `World.ts`. Tiles load in priority order and the least recently drawn are evicted. |
 | `mesh` | Terrain grids with skirts, road ribbons with decks and pillars, and extruded footprints with parapets and inset roofs. |
-| `trees` | Trees and palms placed deterministically inside recorded vegetation cover, clear of roads and footprints, with near and far shapes. |
+| `trees` | Trees placed deterministically inside recorded vegetation cover, clear of roads and footprints, with near and far shapes. The cover class sets density and species: sparse palms and shade trees in town, scattered palms on the coast, broadleaf wood with clearings inland, cypress domes beside the marsh. |
 | `shadow` | Cascade splits and stable, texel-snapped light matrices. |
 | `gpu`, `renderer`, `shaders/` | Atmosphere tables, shadows, the forward pass, AO, bloom and paint. Each scene shader is `globals` + `atmosphere` + `lighting` + its own body. |
 | `sky`, `sky.holo` | Time of day as a HoloRune program, the port of `sun.ts` (regenerate it with `python3 tools/gen_sky.py sky.holo`). Its input is `hours`. Its outputs are the light and sun directions, the light, sky and ambient colours, exposure, aerosol, and the share of windows lit. |
-| `camera`, `controls` | The orbit and drone (V) camera as pure functions, the port of `camera.ts` and `controls.ts`. `controls` also holds the slot's gesture handlers. |
+| `camera`, `controls` | The orbit and drone (V) camera as pure functions, the port of `camera.ts` and `controls.ts`. `camera::lens` widens and shifts the view on portrait screens so a phone is not half sky. `controls` also holds the slot's gesture handlers. |
 | `handoff` | `/3d/#x,z,distance,heading,pitch,hours` ↔ `/?at=x,y,zoom,bearing,pitch`. |
 | `labels` | Region label placement (`declutter`) and the building card's height wording. |
 | `pick` | Which building a pointer ray meets. |

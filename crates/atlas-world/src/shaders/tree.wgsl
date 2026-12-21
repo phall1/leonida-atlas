@@ -33,7 +33,9 @@ fn fs_tree(in: TreeOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     let v = view_dir(p);
     var n = normalize(in.normal);
     let leaf = in.part.x;
+    // Kinds (trees.rs): 0 palm, 1 broadleaf, 2 cypress.
     let palm = 1.0 - step(0.5, in.size.w);
+    let cypress = step(1.5, in.size.w);
     let seed = in.size.z;
     // Fronds draw from both sides.
     if (dot(n, v) < 0.0 && leaf > 0.5 && palm > 0.5) {
@@ -46,8 +48,10 @@ fn fs_tree(in: TreeOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     // Greens from the palette's canopy, palms lighter and yellower; each tree its own shade.
     let canopy = mix(pal(2), pal(3), 0.35 + 0.5 * seed);
     let palm_green = mix(pal(3), vec3<f32>(0.11, 0.13, 0.045), 0.55);
-    var albedo = mix(canopy * 1.25, palm_green, palm) * mix(0.85, 1.15, fract(seed * 7.7));
-    let bark = mix(vec3<f32>(0.09, 0.075, 0.06), vec3<f32>(0.3, 0.27, 0.22), palm);
+    // Cypress: a darker, greyer olive than the hammock's oaks, its bark pale and fibrous.
+    let cypress_green = mix(pal(2), vec3<f32>(0.055, 0.06, 0.035), 0.45);
+    var albedo = mix(mix(canopy * 1.25, palm_green, palm), cypress_green, cypress) * mix(0.82, 1.18, fract(seed * 7.7));
+    let bark = mix(mix(vec3<f32>(0.09, 0.075, 0.06), vec3<f32>(0.3, 0.27, 0.22), palm), vec3<f32>(0.22, 0.19, 0.16), cypress);
     albedo = mix(bark, albedo, leaf);
     var s = surface(albedo, mix(0.9, 0.7, leaf));
     // Deep in the crown sees little sky.

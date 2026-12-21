@@ -81,11 +81,11 @@ pub struct TileBuffers {
     pub bytes: u64,
 }
 
-/// A tile's tree instances: palms first, then broadleaf.
+/// A tile's tree instances, sorted by kind.
 pub struct TreeBuffers {
     pub instances: g::Buffer,
-    pub count: u32,
-    pub palms: u32,
+    /// Where each kind's instances end.
+    pub ends: [u32; trees::KINDS],
 }
 
 /// The offscreen frame at one size, and the passes that read it.
@@ -1086,8 +1086,11 @@ impl Gpu {
             .filter_map(|(b, near)| Some((b.trees.as_ref()?, *near)))
         {
             pass.set_vertex_buffer(1, t.instances.slice(..));
-            let lod = if near { 0 } else { 2 };
-            for (kind, range) in [(0, 0..t.palms), (1, t.palms..t.count)] {
+            let lod = if near { 0 } else { trees::KINDS };
+            let mut start = 0;
+            for (kind, &end) in t.ends.iter().enumerate() {
+                let range = start..end;
+                start = end;
                 if range.is_empty() {
                     continue;
                 }
@@ -1247,8 +1250,7 @@ impl Gpu {
                     B::VERTEX,
                     bytemuck::cast_slice(&forest.instances),
                 ),
-                count: forest.instances.len() as u32,
-                palms: forest.palms as u32,
+                ends: forest.ends.map(|e| e as u32),
             }),
             bytes: bytes as u64,
         }
