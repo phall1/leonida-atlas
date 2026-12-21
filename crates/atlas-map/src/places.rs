@@ -11,6 +11,7 @@
 //! fades each mark in and out, a blip turning into a dot through nothing.
 
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::Arc;
 
 use crate::camera::Camera;
@@ -52,30 +53,48 @@ pub fn place_zoom(camera: &Camera, p: &crate::camera::Projector, x: f64, y: f64)
     camera.zoom - (p.clip_w(x, y) / camera.distance()).max(0.05).log2()
 }
 
-/// Circles taken on screen, in a grid.
+/// Circles taken on screen, in a dense grid over the view (and a margin round it). A circle
+/// outside the grid files under the nearest edge cell: clamping keeps every neighbour that
+/// could touch within the cells a query scans, and the distance test is exact.
 struct Taken {
     cell: f64,
-    cells: HashMap<(i64, i64), Vec<[f64; 3]>>,
+    origin: [f64; 2],
+    cols: i64,
+    rows: i64,
+    cells: Vec<Vec<[f64; 3]>>,
 }
 
 impl Taken {
-    fn new(cell: f64) -> Taken {
+    /// A grid of `cell`-px squares over a `w` × `h` view and `MARGIN` px round it.
+    fn new(cell: f64, w: f64, h: f64) -> Taken {
+        const MARGIN: f64 = 32.0;
+        let cols = (((w + 2.0 * MARGIN) / cell).ceil() as i64).clamp(1, 4096);
+        let rows = (((h + 2.0 * MARGIN) / cell).ceil() as i64).clamp(1, 4096);
         Taken {
             cell,
-            cells: HashMap::new(),
+            origin: [-MARGIN, -MARGIN],
+            cols,
+            rows,
+            cells: vec![Vec::new(); (cols * rows) as usize],
         }
     }
 
+    /// The cell under `at`, unclamped.
     fn key(&self, at: [f64; 2]) -> (i64, i64) {
         (
-            (at[0] / self.cell).floor() as i64,
-            (at[1] / self.cell).floor() as i64,
+            ((at[0] - self.origin[0]) / self.cell).floor() as i64,
+            ((at[1] - self.origin[1]) / self.cell).floor() as i64,
         )
     }
 
+    fn slot(&self, cx: i64, cy: i64) -> usize {
+        (cy.clamp(0, self.rows - 1) * self.cols + cx.clamp(0, self.cols - 1)) as usize
+    }
+
     fn take(&mut self, at: [f64; 2], r: f64) {
-        let k = self.key(at);
-        self.cells.entry(k).or_default().push([at[0], at[1], r]);
+        let (cx, cy) = self.key(at);
+        let slot = self.slot(cx, cy);
+        self.cells[slot].push([at[0], at[1], r]);
     }
 
     /// Whether a circle of radius `r` at `at` keeps `gap` clear of every taken circle. Radii
@@ -83,16 +102,56 @@ impl Taken {
     fn free(&self, at: [f64; 2], r: f64, gap: f64) -> bool {
         let (cx, cy) = self.key(at);
         let reach = ((r + gap) / self.cell).ceil() as i64 + 1;
-        (-reach..=reach)
-            .flat_map(|dx| (-reach..=reach).map(move |dy| (cx + dx, cy + dy)))
-            .all(|k| {
-                self.cells.get(&k).is_none_or(|list| {
-                    list.iter()
-                        .all(|q| (q[0] - at[0]).hypot(q[1] - at[1]) >= q[2] + r + gap)
-                })
-            })
+        let (x0, x1) = ((cx - reach).max(0), (cx + reach).min(self.cols - 1));
+        let (y0, y1) = ((cy - reach).max(0), (cy + reach).min(self.rows - 1));
+        // A query beyond the grid scans its nearest edge cells, where the circles beyond it file.
+        let (x0, x1) = (x0.min(self.cols - 1), x1.max(0));
+        let (y0, y1) = (y0.min(self.rows - 1), y1.max(0));
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let list = &self.cells[(y * self.cols + x) as usize];
+                for q in list {
+                    let (dx, dy, need) = (q[0] - at[0], q[1] - at[1], q[2] + r + gap);
+                    if dx * dx + dy * dy < need * need {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
     }
 }
+
+/// A cheap hasher for small integer keys (the density grid's cells); SipHash is needlessly slow
+/// in the per-frame placement loop.
+#[derive(Default)]
+struct CellHasher(u64);
+
+impl Hasher for CellHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(u64::from(b));
+        }
+    }
+
+    fn write_u32(&mut self, n: u32) {
+        self.write_u64(u64::from(n));
+    }
+
+    fn write_i64(&mut self, n: i64) {
+        self.write_u64(n as u64);
+    }
+
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+type CellHash = BuildHasherDefault<CellHasher>;
 
 /// How the candidates rank: the selection, then results, then the rest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -122,7 +181,8 @@ pub fn place(
     let (w, h) = (camera.width, camera.height);
     let on_screen =
         |s: [f64; 2]| s[0] > -24.0 && s[1] > -24.0 && s[0] < w + 24.0 && s[1] < h + 24.0;
-    let result_ids: std::collections::HashSet<u32> = scene.markers.iter().map(|m| m.id).collect();
+    let result_ids: std::collections::HashSet<u32, CellHash> =
+        scene.markers.iter().map(|m| m.id).collect();
     let mut candidates: Vec<Candidate> = Vec::new();
     for (i, pt) in scene.points.iter().enumerate() {
         if !scene.shows_layer(pt.layer) {
@@ -156,13 +216,13 @@ pub fn place(
             pt.priority,
             pt.layer,
             std::cmp::Reverse(was(c.i) as u8),
-            ((c.at[0] - cx).hypot(c.at[1] - cy) / 8.0) as u32,
+            (((c.at[0] - cx).powi(2) + (c.at[1] - cy).powi(2)).sqrt() / 8.0) as u32,
             pt.id,
         )
     });
-    let mut blips = Taken::new(32.0);
-    let mut dots = Taken::new(16.0);
-    let mut per_cell: HashMap<(i64, i64), usize> = HashMap::new();
+    let mut blips = Taken::new(32.0, w, h);
+    let mut dots = Taken::new(16.0, w, h);
+    let mut per_cell: HashMap<(i64, i64), usize, CellHash> = HashMap::default();
     // The density grid is fixed to the ground (at the centre's scale), so a pan does not move
     // places from one cell to another and make blips take turns.
     let ground_cell = BLIP_CELL / camera.scale();

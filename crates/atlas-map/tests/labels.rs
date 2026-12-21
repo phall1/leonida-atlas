@@ -97,5 +97,11 @@ fn labels_stay_apart_and_cheap_over_a_pan_and_zoom() {
             mean < 0.5 && p95 < 1.0,
             "label layout is cheap: mean {mean} p95 {p95}"
         );
+        // Placing every place (blips and dots, a grid of taken circles) was 5.6 ms mean and
+        // 20 ms p95 here with a hashed grid; the dense grid keeps it well inside a frame.
+        assert!(
+            mm < 2.0 && mp < 5.0,
+            "place layout is cheap: mean {mm} p95 {mp}"
+        );
     }
 }
