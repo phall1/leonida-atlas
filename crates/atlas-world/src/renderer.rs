@@ -603,6 +603,26 @@ pub fn view_projection(view: &MapView, aspect: f64) -> math::Mat4 {
     )
 }
 
+/// A cleared colour attachment, kept single-sampled or resolved into `resolve`.
+fn attachment<'a>(
+    view: &'a g::TextureView,
+    resolve: Option<&'a g::TextureView>,
+) -> g::RenderPassColorAttachment<'a> {
+    g::RenderPassColorAttachment {
+        view,
+        depth_slice: None,
+        resolve_target: resolve,
+        ops: g::Operations {
+            load: g::LoadOp::Clear(g::Color::BLACK),
+            store: if resolve.is_some() {
+                g::StoreOp::Discard
+            } else {
+                g::StoreOp::Store
+            },
+        },
+    }
+}
+
 /// Records the world pass, nearest first within each kind and the largest occluders first:
 /// buildings, trees, roads, terrain, then the sky and the ocean where nothing else is.
 fn record<'a>(
@@ -613,25 +633,20 @@ fn record<'a>(
     let target = gpu.target.as_ref().expect("sized before recording");
     let mut pass = encoder.begin_render_pass(&g::RenderPassDescriptor {
         label: Some("world"),
-        color_attachments: &[Some(g::RenderPassColorAttachment {
-            view: &target.color,
-            depth_slice: None,
-            resolve_target: target.resolve.as_ref(),
-            ops: g::Operations {
-                load: g::LoadOp::Clear(g::Color::BLACK),
-                store: if target.resolve.is_some() {
-                    g::StoreOp::Discard
-                } else {
-                    g::StoreOp::Store
-                },
-            },
-        })],
+        color_attachments: &[
+            Some(attachment(&target.color, target.resolve.as_ref())),
+            Some(attachment(
+                &target.view_depth,
+                target.view_depth_resolve.as_ref(),
+            )),
+        ],
         depth_stencil_attachment: Some(g::RenderPassDepthStencilAttachment {
             view: &target.depth,
             depth_ops: Some(g::Operations {
                 load: g::LoadOp::Clear(0.0),
-                // Ambient occlusion reads it next.
-                store: g::StoreOp::Store,
+                // Ambient occlusion reads the view depth instead: storing a multisampled depth
+                // buffer costs more than the rest of the pass on a tiled GPU.
+                store: g::StoreOp::Discard,
             }),
             stencil_ops: None,
         }),

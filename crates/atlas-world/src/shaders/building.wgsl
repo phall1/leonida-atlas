@@ -76,7 +76,7 @@ fn floor_on(floor: f32, seed: f32, busy: f32) -> f32 {
 }
 
 @fragment
-fn fs_building(in: BuildingOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+fn fs_building(in: BuildingOut, @builtin(front_facing) front: bool) -> Frag {
     let along = in.building.x;
     let up = in.building.y;
     let height = in.building.z;
@@ -241,5 +241,5 @@ fn fs_building(in: BuildingOut, @builtin(front_facing) front: bool) -> @location
     let average = tone * select(busy, floor_lit * 0.85, office > 0.5) * 0.55;
     let resolved = lit_window * select(1.0, floor_on(cell.y, seed, busy), office > 0.5);
     let lights = mix(average, resolved, detail) * emit_share * night * 0.3;
-    return finish(lit, lights, p);
+    return frag(finish(lit, lights, p), in.position);
 }

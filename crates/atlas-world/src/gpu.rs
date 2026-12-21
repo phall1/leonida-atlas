@@ -24,6 +24,10 @@ pub const COLOR_FORMAT: g::TextureFormat = g::TextureFormat::Rgba16Float;
 pub const DEPTH_FORMAT: g::TextureFormat = g::TextureFormat::Depth32Float;
 const LUT_FORMAT: g::TextureFormat = g::TextureFormat::Rgba16Float;
 const AO_FORMAT: g::TextureFormat = g::TextureFormat::Rg16Float;
+/// The view depth for ambient occlusion, split in two halves that sum to it (`frag` in
+/// `lighting.wgsl`): resolvable where a depth buffer is not, so the multisampled depth need not
+/// be stored.
+const VIEW_DEPTH_FORMAT: g::TextureFormat = g::TextureFormat::Rg16Float;
 /// Texels on a side of each shadow cascade.
 pub const SHADOW_SIZE: u32 = 2048;
 pub const CASCADES: usize = 3;
@@ -204,6 +208,9 @@ pub struct Target {
     /// The single-sample colour the post passes read (the multisampled colour resolves into it).
     pub resolve: Option<g::TextureView>,
     pub depth: g::TextureView,
+    /// The view depth ambient occlusion reads, and where it resolves (multisampled).
+    pub view_depth: g::TextureView,
+    pub view_depth_resolve: Option<g::TextureView>,
     /// Ambient occlusion, raw and blurred (half resolution).
     ao: [g::TextureView; 2],
     ao_groups: [g::BindGroup; 2],
@@ -299,7 +306,6 @@ enum Slot {
     Texture,
     Unfilterable,
     DepthArray,
-    Depth { multisampled: bool },
     Sampler,
     Comparison,
 }
@@ -335,11 +341,6 @@ fn layout(device: &g::Device, label: &str, slots: &[(u32, Slot)]) -> g::BindGrou
                     sample_type: g::TextureSampleType::Depth,
                     view_dimension: g::TextureViewDimension::D2Array,
                     multisampled: false,
-                },
-                Slot::Depth { multisampled } => g::BindingType::Texture {
-                    sample_type: g::TextureSampleType::Depth,
-                    view_dimension: g::TextureViewDimension::D2,
-                    multisampled,
                 },
                 Slot::Sampler => g::BindingType::Sampler(g::SamplerBindingType::Filtering),
                 Slot::Comparison => g::BindingType::Sampler(g::SamplerBindingType::Comparison),
@@ -422,7 +423,7 @@ struct Pipe<'a> {
     depth: Option<g::DepthStencilState>,
     topology: g::PrimitiveTopology,
     samples: u32,
-    target: Option<g::ColorTargetState>,
+    targets: &'a [Option<g::ColorTargetState>],
 }
 
 impl Pipes<'_> {
@@ -439,7 +440,6 @@ impl Pipes<'_> {
     }
 
     fn make(&self, p: Pipe<'_>) -> g::RenderPipeline {
-        let targets = [p.target];
         self.device
             .create_render_pipeline(&g::RenderPipelineDescriptor {
                 label: Some(p.label),
@@ -464,7 +464,7 @@ impl Pipes<'_> {
                     module: p.module,
                     entry_point: Some(entry),
                     compilation_options: Default::default(),
-                    targets: &targets,
+                    targets: p.targets,
                 }),
                 multiview_mask: None,
                 cache: None,
@@ -494,7 +494,7 @@ impl Pipes<'_> {
             depth: None,
             topology: g::PrimitiveTopology::TriangleList,
             samples: 1,
-            target: Some(target),
+            targets: &[Some(target)],
         })
     }
 }
@@ -696,7 +696,7 @@ impl Gpu {
                 depth: Some(shadow_depth.clone()),
                 topology: g::PrimitiveTopology::TriangleList,
                 samples: 1,
-                target: None,
+                targets: &[],
             })
         };
         let tree_shadow_module = module(
@@ -714,7 +714,7 @@ impl Gpu {
             depth: Some(shadow_depth.clone()),
             topology: g::PrimitiveTopology::TriangleList,
             samples: 1,
-            target: None,
+            targets: &[],
         });
         let shadows = Shadows {
             tree: tree_shadow,
@@ -785,6 +785,8 @@ impl Gpu {
                 attributes,
             })
         };
+        // The colour, and the view depth ambient occlusion reads (see `Target::view_depth`).
+        let scene_targets = [Some(COLOR_FORMAT.into()), Some(VIEW_DEPTH_FORMAT.into())];
         let scene_pipe =
             |label, module, entry: (&'static str, &'static str), buffers, depth, topology| {
                 pipes.make(Pipe {
@@ -795,7 +797,7 @@ impl Gpu {
                     depth: Some(depth),
                     topology,
                     samples,
-                    target: Some(COLOR_FORMAT.into()),
+                    targets: &scene_targets,
                 })
             };
         let sky = scene_pipe(
@@ -807,14 +809,24 @@ impl Gpu {
             depth(false, GreaterEqual),
             list,
         );
-        let ocean = scene_pipe(
-            "world ocean",
-            &sky_module,
-            ("vs_ocean", "fs_ocean"),
-            &[],
-            depth(false, GreaterEqual),
-            g::PrimitiveTopology::TriangleStrip,
-        );
+        // The ocean leaves the view depth to what lies under it, as it leaves the depth.
+        let ocean = pipes.make(Pipe {
+            label: "world ocean",
+            module: &sky_module,
+            entry: ("vs_ocean", Some("fs_ocean")),
+            buffers: &[],
+            depth: Some(depth(false, GreaterEqual)),
+            topology: g::PrimitiveTopology::TriangleStrip,
+            samples,
+            targets: &[
+                Some(COLOR_FORMAT.into()),
+                Some(g::ColorTargetState {
+                    format: VIEW_DEPTH_FORMAT,
+                    blend: None,
+                    write_mask: g::ColorWrites::empty(),
+                }),
+            ],
+        });
         let terrain_buffers = [vb(size_of::<TerrainVertex>(), &terrain_attrs[..])];
         let terrain = scene_pipe(
             "world terrain",
@@ -866,24 +878,9 @@ impl Gpu {
         );
 
         // Ambient occlusion and bloom.
-        let depth_type = if samples > 1 {
-            "texture_depth_multisampled_2d"
-        } else {
-            "texture_depth_2d"
-        };
-        let ao_source = include_str!("shaders/ao.wgsl").replace("DEPTH_TEXTURE", depth_type);
-        let ao_module = module(device, "world ao", &[&ao_source]);
+        let ao_module = module(device, "world ao", &[include_str!("shaders/ao.wgsl")]);
         let ao_layouts = [
-            layout(
-                device,
-                "world ao",
-                &[(
-                    1,
-                    Slot::Depth {
-                        multisampled: samples > 1,
-                    },
-                )],
-            ),
+            layout(device, "world ao", &[(1, Slot::Unfilterable)]),
             layout(device, "world ao blur", &[(2, Slot::Unfilterable)]),
         ];
         let ao = Pipes::new(device, "world ao", &[&ao_layouts[0]]).post(
@@ -1091,8 +1088,28 @@ impl Gpu {
             1,
             DEPTH_FORMAT,
             self.samples,
-            U::RENDER_ATTACHMENT | U::TEXTURE_BINDING,
+            U::RENDER_ATTACHMENT,
         );
+        // The view depth: drawn multisampled and resolved like the colour, or drawn single.
+        let made = |samples| {
+            texture(
+                device,
+                "world view depth",
+                size,
+                1,
+                VIEW_DEPTH_FORMAT,
+                samples,
+                if samples > 1 {
+                    U::RENDER_ATTACHMENT
+                } else {
+                    U::RENDER_ATTACHMENT | U::TEXTURE_BINDING
+                },
+            )
+            .1
+        };
+        let view_depth = made(self.samples);
+        let view_depth_resolve = (self.samples > 1).then(|| made(1));
+        let depth_read = view_depth_resolve.as_ref().unwrap_or(&view_depth);
         let half = [size[0].div_ceil(2), size[1].div_ceil(2)];
         let ao = [0, 1].map(|_| {
             texture(
@@ -1111,7 +1128,7 @@ impl Gpu {
                 device,
                 "world ao",
                 &self.ao_layouts[0],
-                &[(1, g::BindingResource::TextureView(&depth))],
+                &[(1, g::BindingResource::TextureView(depth_read))],
             ),
             group(
                 device,
@@ -1172,6 +1189,8 @@ impl Gpu {
             color,
             resolve,
             depth,
+            view_depth,
+            view_depth_resolve,
             ao,
             ao_groups,
             bloom,

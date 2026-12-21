@@ -58,7 +58,7 @@ fn bump(n: vec3<f32>, d: vec2<f32>) -> vec3<f32> {
 }
 
 @fragment
-fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
+fn fs_terrain(in: TerrainOut) -> Frag {
     let p = in.world;
     var n = normalize(in.normal);
     let v = view_dir(p);
@@ -141,5 +141,5 @@ fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
     var out: Lit;
     out.direct = mix(lit_land.direct, sea.direct, is_water);
     out.ambient = mix(lit_land.ambient, sea.ambient, is_water);
-    return finish(out, glow * (1.0 - is_water), p);
+    return frag(finish(out, glow * (1.0 - is_water), p), in.position);
 }
