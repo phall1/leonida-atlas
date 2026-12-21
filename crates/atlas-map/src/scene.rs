@@ -7,6 +7,7 @@ use std::sync::Arc;
 use crate::basemap::Basemap;
 use crate::camera::Bounds;
 use crate::color::Rgba;
+use crate::fonts::MapFonts;
 use crate::palette::{MapPalette, RoadPaint};
 
 /// A place on the map.
@@ -134,6 +135,8 @@ pub struct MapScene {
     pub palette: MapPalette,
     /// The category glyphs points name by index (`MapPoint::glyph`), drawn on their blips.
     pub glyphs: Arc<[&'static rune::Icon]>,
+    /// The faces labels are set in (the theme's typography).
+    pub fonts: MapFonts,
 }
 
 impl Default for MapScene {
@@ -150,6 +153,7 @@ impl Default for MapScene {
             dim: false,
             palette: MapPalette::default(),
             glyphs: Arc::from([]),
+            fonts: MapFonts::default(),
         }
     }
 }

@@ -188,6 +188,7 @@ impl State {
             handle: None,
         };
         s.map.scene.palette = crate::palette::map_palette(theme);
+        s.map.scene.fonts = crate::palette::map_fonts(theme);
         s.open_route(route);
         s
     }
@@ -730,6 +731,7 @@ impl State {
         self.theme = theme;
         platform::save(keys::THEME, id);
         self.map.scene.palette = crate::palette::map_palette(theme);
+        self.map.scene.fonts = crate::palette::map_fonts(theme);
         if let Some(atlas) = &self.atlas {
             let data = MapData::new(atlas, theme);
             self.map.scene.points = Arc::clone(&data.points);

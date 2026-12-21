@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use crate::basemap::Basemap;
 use crate::camera::{Bounds, Camera, FlyPath, MAX_ZOOM, MIN_ZOOM, Padding};
+use crate::labels::{self, Label, LabelFades};
 use crate::layout::{FrameLayout, Hit, declutter, markers, pick};
 use crate::scene::{MapScene, PointIndex};
 
@@ -258,6 +259,8 @@ pub struct MapModel {
     /// The camera has been placed (a fit or a jump), so a resize keeps it.
     placed: bool,
     index: RefCell<Option<Rc<PointIndex>>>,
+    /// What labels showed last frame and how far each has faded.
+    labels: RefCell<LabelFades>,
 }
 
 impl Default for MapModel {
@@ -286,6 +289,7 @@ impl MapModel {
             touch_sum: [0.0; 2],
             placed: false,
             index: RefCell::new(None),
+            labels: RefCell::default(),
         }
     }
 
@@ -314,6 +318,20 @@ impl MapModel {
         let markers = markers(&self.scene, &self.camera);
         let hidden = declutter(&self.scene, &self.camera, &markers);
         FrameLayout { markers, hidden }
+    }
+
+    /// The labels to draw this frame: placed (keeping last frame's where they still fit) and
+    /// fading in or out.
+    pub fn labels(&self, layout: &FrameLayout) -> Vec<Label> {
+        let mut fades = self.labels.borrow_mut();
+        let placed = labels::layout(
+            &self.scene,
+            &self.index(),
+            &self.camera,
+            layout,
+            Some(&fades),
+        );
+        fades.update(placed, &self.camera)
     }
 
     /// What lies under CSS pixel (x, y), within `slack` px.
@@ -483,9 +501,10 @@ impl MapModel {
     /// Advances flights, glides and coasts to `now` (seconds, the clock `Tx::clock` and `poll`
     /// share); true while still moving. A `MoveEnd` follows the last of them.
     pub fn step(&mut self, now: f64) -> bool {
+        let fading = self.labels.get_mut().advance(now);
         let was = self.flight.is_some() || self.glide.is_some() || self.coast.is_some();
         if !was {
-            return false;
+            return fading;
         }
         self.step_flight(now);
         self.step_glide(now);

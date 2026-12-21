@@ -1,32 +1,48 @@
 //! Map text: area names, place names and results, placed in priority order and skipped where they
-//! would overlap one already placed (`src/web/engine/labels.ts`). Placement is pure; `view` turns
-//! the placed labels into absolutely positioned Rune text over the map's slot, so Rune shapes and
-//! draws the glyphs (the same text system as the rest of the app, on the web too).
+//! would overlap one already placed. Placement is pure; [`LabelFades`] remembers what showed last
+//! frame (so a label that showed keeps its place: hysteresis, no flicker while panning) and fades
+//! labels in and out; `view` turns the drawn labels into absolutely positioned Rune text over the
+//! map's slot, so Rune shapes and draws the glyphs in the theme's faces.
 //!
-//! Sizes are estimated from the character count, as the TS engine does before a label is first
-//! rasterised; the text element is given the estimated box and centres its line inside it.
+//! Every box is measured by Rune (`rune::text::measure`) in the face, size, weight and tracking
+//! the label is drawn in, so collision boxes are the real ink boxes plus the halo.
+//!
+//! The basemap's roads carry no names (`data/basemap/roads.geojson`: class, z, gps, oneway), so
+//! there are no street labels: the map never invents a name.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
+use rune::TextStyle;
+
 use crate::camera::Camera;
+use crate::fonts::MapFonts;
 use crate::layout::{FrameLayout, point_shows};
 use crate::palette::{LabelPaint, MapPalette};
-use crate::scene::{MapScene, PointIndex};
+use crate::scene::{MapScene, PointIndex, RegionKind};
 
 /// Labels keep this far from the screen's edges.
 const EDGE: f64 = 4.0;
 /// Collision boxes shrink by this much on every side, so neighbours may nearly touch.
 const PAD: f64 = 2.0;
+/// A label that did not show last frame needs this much more clearance to come in, so two
+/// labels at the edge of colliding do not take turns frame after frame.
+const NEWCOMER: f64 = 3.0;
 /// At most this many place names per view.
 const MAX_PLACES: usize = 60;
 /// Too many candidates in view (zoomed out over a dense area): no place names.
 const MAX_CANDIDATES: usize = 1500;
+/// Seconds a label takes to fade in or out (DESIGN.md "Motion": 180 ms for small things).
+pub const FADE_SECONDS: f64 = 0.18;
 
 /// A label's look.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LabelStyle {
+    /// City names: the display face, never all caps.
     City,
+    /// Islands, nature areas and districts.
     Area,
+    /// Neighbourhoods: small tracked capitals.
     Minor,
     Place,
     Result,
@@ -35,16 +51,32 @@ pub enum LabelStyle {
 }
 
 impl LabelStyle {
-    /// Font size (CSS px), weight and halo width.
-    pub fn metrics(self) -> (f32, f32, f32) {
+    /// The Rune text style: face, size (CSS px), weight and tracking.
+    pub fn text_style(self, fonts: &MapFonts) -> TextStyle {
+        let text = |size, weight| TextStyle::new(size, weight).family(fonts.text);
         match self {
-            LabelStyle::City => (19.0, 800.0, 3.5),
-            LabelStyle::Area => (12.5, 600.0, 3.0),
-            LabelStyle::Minor => (11.0, 500.0, 2.6),
-            LabelStyle::Place => (11.5, 600.0, 3.0),
-            LabelStyle::Result => (12.5, 700.0, 3.5),
-            LabelStyle::Count => (12.0, 700.0, 0.0),
+            LabelStyle::City => TextStyle::new(20.0, 800.0).family(fonts.display),
+            LabelStyle::Area => text(13.0, 600.0).tracking(0.2),
+            LabelStyle::Minor => text(10.5, 600.0).tracking(1.4),
+            LabelStyle::Place => text(11.5, 600.0),
+            LabelStyle::Result => text(12.5, 700.0),
+            LabelStyle::Count => text(12.0, 700.0),
         }
+    }
+
+    /// The halo's width outside the glyphs (CSS px); 0 draws none.
+    pub fn halo(self) -> f32 {
+        match self {
+            LabelStyle::City => 2.6,
+            LabelStyle::Area | LabelStyle::Result => 2.2,
+            LabelStyle::Minor | LabelStyle::Place => 2.0,
+            LabelStyle::Count => 0.0,
+        }
+    }
+
+    /// Whether the style sets its text in capitals.
+    pub fn caps(self) -> bool {
+        self == LabelStyle::Minor
     }
 
     pub fn paint(self, palette: &MapPalette) -> LabelPaint {
@@ -62,19 +94,35 @@ impl LabelStyle {
         }
     }
 
-    /// The estimated box of `text` in this style (CSS px), halo included.
-    pub fn size(self, text: &str) -> (f64, f64) {
-        let (size, weight, halo) = self.metrics();
-        let (size, halo) = (f64::from(size), f64::from(halo));
-        let per_char = if weight >= 700.0 { 0.6 } else { 0.56 };
-        let w = text.chars().count() as f64 * size * per_char + halo * 2.0 + 2.0;
-        (w.ceil(), (size * 1.25 + halo * 2.0).ceil())
+    /// The box of `text` set in this style (CSS px), halo included, as Rune measures it.
+    pub fn size(self, text: &str, fonts: &MapFonts) -> (f64, f64) {
+        let (w, h) = rune::text::measure(text, &[], self.text_style(fonts), None);
+        let halo = f64::from(self.halo());
+        (
+            (f64::from(w) + halo * 2.0).ceil(),
+            (f64::from(h) + halo * 2.0).ceil(),
+        )
     }
 }
 
-/// A placed label: its text, the top-left and size of its box (CSS px), its style and opacity.
+/// Which thing a label names: its identity across frames (and its element's key).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LabelKey {
+    /// An area name, by its index in `MapScene::regions`.
+    Region(u32),
+    /// A place name, by `MapPoint::id`.
+    Place(u32),
+    /// A result's name, by `Marker::id`.
+    Result(u32),
+    /// A results disc's count, by its first member's `Marker::id`.
+    Count(u32),
+}
+
+/// A placed label: its text (as drawn), the top-left and size of its box (CSS px), its style and
+/// opacity, and the ground point it hangs from.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Label {
+    pub key: LabelKey,
     pub text: Arc<str>,
     pub x: f64,
     pub y: f64,
@@ -82,24 +130,51 @@ pub struct Label {
     pub h: f64,
     pub style: LabelStyle,
     pub alpha: f32,
+    /// Game metres it names.
+    pub world: [f64; 2],
+    /// Its top this far below the point, or None to centre on it.
+    pub dy: Option<f64>,
 }
 
 /// Places labels without overlap, in the order asked.
-pub struct Placer {
+pub struct Placer<'a> {
     width: f64,
     height: f64,
+    fonts: MapFonts,
+    shown: Option<&'a LabelFades>,
     taken: Vec<[f64; 4]>,
     pub placed: Vec<Label>,
 }
 
-impl Placer {
-    pub fn new(width: f64, height: f64) -> Placer {
+/// What to place: a label's identity, text, ground point and look.
+pub struct Ask<'t> {
+    pub key: LabelKey,
+    pub text: &'t Arc<str>,
+    pub world: [f64; 2],
+    /// Where it projects on screen (CSS px).
+    pub at: [f64; 2],
+    pub dy: Option<f64>,
+    pub style: LabelStyle,
+    pub alpha: f32,
+    /// Always shows, sliding along to stay whole at the screen's edge.
+    pub forced: bool,
+}
+
+impl<'a> Placer<'a> {
+    /// A placer for a `width` × `height` view; `shown` is what showed last frame.
+    pub fn new(width: f64, height: f64, fonts: MapFonts, shown: Option<&'a LabelFades>) -> Self {
         Placer {
             width,
             height,
+            fonts,
+            shown,
             taken: Vec::new(),
             placed: Vec::new(),
         }
+    }
+
+    fn was_shown(&self, key: LabelKey) -> bool {
+        self.shown.is_some_and(|f| f.is_shown(key))
     }
 
     /// Keeps labels off a mark of radius `r` at (x, y).
@@ -107,79 +182,88 @@ impl Placer {
         self.taken.push([x - r, y - r, x + r, y + r]);
     }
 
-    fn free(&self, b: [f64; 4]) -> bool {
-        self.taken
-            .iter()
-            .all(|t| b[0] >= t[2] || b[2] <= t[0] || b[1] >= t[3] || b[3] <= t[1])
+    fn free(&self, b: [f64; 4], margin: f64) -> bool {
+        self.taken.iter().all(|t| {
+            b[0] >= t[2] + margin
+                || b[2] + margin <= t[0]
+                || b[1] >= t[3] + margin
+                || b[3] + margin <= t[1]
+        })
     }
 
-    /// Places `text` centred on `at`, or with its top `dy` below it. A `forced` label always shows,
-    /// sliding along to stay whole at the screen's edge. Returns whether it was placed.
-    pub fn place(
-        &mut self,
-        text: &Arc<str>,
-        [x, y]: [f64; 2],
-        dy: Option<f64>,
-        style: LabelStyle,
-        alpha: f32,
-        forced: bool,
-    ) -> bool {
-        let (w, h) = style.size(text);
-        let slide = if forced {
+    /// Places a label; returns whether it was placed.
+    pub fn place(&mut self, ask: Ask<'_>) -> bool {
+        let style = ask.style;
+        let text = if style.caps() {
+            Arc::from(ask.text.to_uppercase())
+        } else {
+            Arc::clone(ask.text)
+        };
+        let (w, h) = style.size(&text, &self.fonts);
+        let [x, y] = ask.at;
+        let slide = if ask.forced {
             (EDGE - (x - w / 2.0)).max(0.0) + (self.width - EDGE - (x + w / 2.0)).min(0.0)
         } else {
             0.0
         };
         let x0 = x + slide - w / 2.0;
-        let y0 = dy.map_or(y - h / 2.0, |dy| y + dy);
+        let y0 = ask.dy.map_or(y - h / 2.0, |dy| y + dy);
+        // A label that showed may run to the very edge before it gives way; a newcomer keeps clear.
+        let old = self.was_shown(ask.key);
+        let (edge, margin) = if old { (0.0, 0.0) } else { (EDGE, NEWCOMER) };
         let inside =
-            x0 >= EDGE && x0 + w <= self.width - EDGE && y0 >= EDGE && y0 + h <= self.height - EDGE;
+            x0 >= edge && x0 + w <= self.width - edge && y0 >= edge && y0 + h <= self.height - edge;
         let b = [x0 + PAD, y0 + PAD, x0 + w - PAD, y0 + h - PAD];
-        if !forced && !(inside && self.free(b)) {
+        if !ask.forced && !(inside && self.free(b, margin)) {
             return false;
         }
         self.taken.push(b);
         self.placed.push(Label {
-            text: Arc::clone(text),
+            key: ask.key,
+            text,
             x: x0,
             y: y0,
             w,
             h,
             style,
-            alpha,
+            alpha: ask.alpha,
+            world: ask.world,
+            dy: ask.dy,
         });
         true
     }
 }
 
-fn region_style(kind: crate::scene::RegionKind) -> LabelStyle {
-    use crate::scene::RegionKind::*;
+fn region_style(kind: RegionKind) -> LabelStyle {
     match kind {
-        City => LabelStyle::City,
-        Island | Nature | District => LabelStyle::Area,
-        Neighborhood => LabelStyle::Minor,
+        RegionKind::City => LabelStyle::City,
+        RegionKind::Island | RegionKind::Nature | RegionKind::District => LabelStyle::Area,
+        RegionKind::Neighborhood => LabelStyle::Minor,
     }
 }
 
 /// Every label for this view, most important first: results, area names (biggest first), then
-/// place names (highlights, then nearest the centre). Disc counts are returned too.
+/// place names (highlights, then nearest the centre). Disc counts are returned too. Labels in
+/// `shown` (last frame's) keep their place ahead of newcomers of the same rank.
 pub fn layout(
     scene: &MapScene,
     index: &PointIndex,
     camera: &Camera,
     frame: &FrameLayout,
+    shown: Option<&LabelFades>,
 ) -> Vec<Label> {
     let p = camera.projector();
     let zoom = camera.zoom;
-    let mut placer = Placer::new(camera.width, camera.height);
+    let mut placer = Placer::new(camera.width, camera.height, scene.fonts, shown);
     for s in &frame.markers.singles {
         placer.reserve(s.at[0], s.at[1], 8.5);
     }
     for d in &frame.markers.discs {
         placer.reserve(d.at[0], d.at[1], d.radius + 2.0);
         let count: Arc<str> = d.members.len().to_string().into();
-        let (w, h) = LabelStyle::Count.size(&count);
+        let (w, h) = LabelStyle::Count.size(&count, &scene.fonts);
         placer.placed.push(Label {
+            key: LabelKey::Count(scene.markers[d.members[0]].id),
             text: count,
             x: d.at[0] - w / 2.0,
             y: d.at[1] - h / 2.0,
@@ -187,28 +271,36 @@ pub fn layout(
             h,
             style: LabelStyle::Count,
             alpha: 1.0,
+            world: [d.x, d.y],
+            dy: None,
         });
     }
     // Only the top result may overlap; the rest give way to each other.
     for (i, s) in frame.markers.singles.iter().enumerate() {
-        if let Some(text) = &scene.markers[s.index].label {
-            placer.place(
+        let m = &scene.markers[s.index];
+        if let Some(text) = &m.label {
+            placer.place(Ask {
+                key: LabelKey::Result(m.id),
                 text,
-                [s.at[0], s.at[1]],
-                Some(12.0),
-                LabelStyle::Result,
-                1.0,
-                i == 0,
-            );
+                world: [m.x, m.y],
+                at: s.at,
+                dy: Some(12.0),
+                style: LabelStyle::Result,
+                alpha: 1.0,
+                forced: i == 0,
+            });
         }
     }
-    let mut regions: Vec<_> = scene.regions.iter().collect();
-    regions.sort_by(|a, b| {
+    let was = |key| shown.is_some_and(|f| f.is_shown(key));
+    let mut regions: Vec<(u32, &crate::scene::MapRegion)> =
+        (0..).zip(scene.regions.iter()).collect();
+    regions.sort_by(|(i, a), (j, b)| {
         a.kind
             .cmp(&b.kind)
+            .then(was(LabelKey::Region(*j)).cmp(&was(LabelKey::Region(*i))))
             .then(b.importance.total_cmp(&a.importance))
     });
-    for r in regions {
+    for (i, r) in regions {
         let (from, to) = r.kind.zoom_range();
         if zoom < from || zoom > to {
             continue;
@@ -218,14 +310,16 @@ pub fn layout(
         };
         let alpha =
             (((zoom - from) / 0.5 + 0.001).min(1.0) * if scene.dim { 0.5 } else { 1.0 }) as f32;
-        placer.place(
-            &r.name,
-            [at[0], at[1]],
-            None,
-            region_style(r.kind),
+        placer.place(Ask {
+            key: LabelKey::Region(i),
+            text: &r.name,
+            world: [r.x, r.y],
+            at,
+            dy: None,
+            style: region_style(r.kind),
             alpha,
-            false,
-        );
+            forced: false,
+        });
     }
     if !scene.dim && zoom >= 13.0 {
         place_names(scene, index, camera, &frame.hidden, &mut placer);
@@ -247,7 +341,7 @@ fn place_names(
     index: &PointIndex,
     camera: &Camera,
     hidden: &[u32],
-    placer: &mut Placer,
+    placer: &mut Placer<'_>,
 ) {
     let zoom = camera.zoom;
     let mut candidates: Vec<usize> = index
@@ -264,11 +358,15 @@ fn place_names(
     }
     let near =
         |i: usize| (scene.points[i].x - camera.x).powi(2) + (scene.points[i].y - camera.y).powi(2);
-    candidates.sort_by(|&a, &b| {
-        scene.points[a]
-            .priority
-            .cmp(&scene.points[b].priority)
-            .then(near(a).total_cmp(&near(b)))
+    let was = |i: usize| placer.was_shown(LabelKey::Place(scene.points[i].id));
+    // Highlights first; within a tier, what showed last frame keeps its place, then the nearest.
+    candidates.sort_by_cached_key(|&i| {
+        (
+            scene.points[i].priority,
+            !was(i),
+            (near(i) * 16.0) as u64,
+            scene.points[i].id,
+        )
     });
     let p = camera.projector();
     let mut drawn = 0;
@@ -277,19 +375,17 @@ fn place_names(
         let Some(at) = p.project(pt.x, pt.y, 0.0) else {
             continue;
         };
-        let r = if pt.priority == 0 || zoom > 15.6 {
-            12.0
-        } else {
-            5.0
-        };
-        if placer.place(
-            &pt.label,
-            [at[0], at[1]],
-            Some(r + 1.0),
-            LabelStyle::Place,
-            1.0,
-            false,
-        ) {
+        let r = crate::style::point_radius(pt.priority, zoom);
+        if placer.place(Ask {
+            key: LabelKey::Place(pt.id),
+            text: &pt.label,
+            world: [pt.x, pt.y],
+            at,
+            dy: Some(r + 1.0),
+            style: LabelStyle::Place,
+            alpha: 1.0,
+            forced: false,
+        }) {
             drawn += 1;
         }
         if drawn >= MAX_PLACES {
@@ -298,12 +394,114 @@ fn place_names(
     }
 }
 
+/// A label on its way in or out.
+#[derive(Clone, Debug)]
+struct Fade {
+    label: Label,
+    /// How far it has faded in (0–1), and whether it is going in (1) or out (0).
+    alpha: f32,
+    target: f32,
+}
+
+/// What showed last frame and how far each label has faded: labels fade in when they are
+/// placed and out when they are not (following the map as they go), and a label that showed
+/// keeps its place ahead of newcomers. Advance it with [`LabelFades::advance`] every frame.
+#[derive(Clone, Debug, Default)]
+pub struct LabelFades {
+    fades: HashMap<LabelKey, Fade>,
+    /// The clock at the last advance, seconds.
+    last: Option<f64>,
+    /// Labels have been placed before: from now on, new ones fade in.
+    primed: bool,
+}
+
+impl LabelFades {
+    /// Whether the label showed (or was fading in) last frame.
+    pub fn is_shown(&self, key: LabelKey) -> bool {
+        self.fades.get(&key).is_some_and(|f| f.target > 0.5)
+    }
+
+    /// Whether any label is still fading.
+    pub fn fading(&self) -> bool {
+        self.fades.values().any(|f| f.alpha != f.target)
+    }
+
+    /// Takes this frame's placed labels and returns what to draw: each placed label at its
+    /// current fade, plus labels fading out, re-projected through `camera` so they move with
+    /// the map. The first labels ever placed show at once.
+    pub fn update(&mut self, placed: Vec<Label>, camera: &Camera) -> Vec<Label> {
+        for f in self.fades.values_mut() {
+            f.target = 0.0;
+        }
+        let start = if self.primed { 0.0 } else { 1.0 };
+        self.primed |= !placed.is_empty();
+        let mut out = Vec::with_capacity(placed.len() + 8);
+        for label in placed {
+            if label.style == LabelStyle::Count {
+                out.push(label);
+                continue;
+            }
+            let fade = self.fades.entry(label.key).or_insert_with(|| Fade {
+                label: label.clone(),
+                alpha: start,
+                target: 1.0,
+            });
+            fade.target = 1.0;
+            fade.label = label.clone();
+            out.push(Label {
+                alpha: label.alpha * fade.alpha,
+                ..label
+            });
+        }
+        let p = camera.projector();
+        self.fades.retain(|_, f| {
+            if f.target > 0.5 {
+                return true;
+            }
+            let Some([sx, sy]) = p.project(f.label.world[0], f.label.world[1], 0.0) else {
+                return false;
+            };
+            let l = &mut f.label;
+            l.x = sx - l.w / 2.0;
+            l.y = l.dy.map_or(sy - l.h / 2.0, |dy| sy + dy);
+            out.push(Label {
+                alpha: l.alpha * f.alpha,
+                ..l.clone()
+            });
+            true
+        });
+        out.retain(|l| l.alpha > 0.004);
+        out
+    }
+
+    /// Moves every fade toward its target to `now` (seconds, any steady clock). True while a
+    /// label is still fading, so the caller keeps frames coming.
+    pub fn advance(&mut self, now: f64) -> bool {
+        let last = self.last.replace(now).unwrap_or(now);
+        // A stale clock (the first frame after rest) steps one frame, not the whole pause.
+        let dt = match now - last {
+            dt if dt > 0.1 => 1.0 / 60.0,
+            dt => dt.max(0.0),
+        };
+        let step = (dt / FADE_SECONDS) as f32;
+        for f in self.fades.values_mut() {
+            f.alpha = if f.target > f.alpha {
+                (f.alpha + step).min(f.target)
+            } else {
+                (f.alpha - step).max(f.target)
+            };
+        }
+        self.fades.retain(|_, f| f.target > 0.0 || f.alpha > 0.0);
+        self.fading()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::color::Rgba;
     use crate::layout::MarkerLayout;
-    use crate::scene::{MapPoint, MapRegion, RegionKind};
+    use crate::scene::{MapPoint, MapRegion};
 
     fn region(name: &str, kind: RegionKind, x: f64, importance: f64) -> MapRegion {
         MapRegion {
@@ -322,6 +520,37 @@ mod tests {
         }
     }
 
+    fn pt(id: u32, x: f64, priority: u8) -> MapPoint {
+        MapPoint {
+            id,
+            x,
+            y: 0.0,
+            color: Rgba::hex(0xffffff),
+            layer: 0,
+            priority,
+            label: format!("Place {id}").into(),
+            glyph: crate::scene::NO_GLYPH,
+        }
+    }
+
+    fn overlap(a: &Label, b: &Label) -> bool {
+        let (ax, ay, bx, by) = (a.x + PAD, a.y + PAD, b.x + PAD, b.y + PAD);
+        ax < bx + b.w - 2.0 * PAD
+            && bx < ax + a.w - 2.0 * PAD
+            && ay < by + b.h - 2.0 * PAD
+            && by < ay + a.h - 2.0 * PAD
+    }
+
+    /// Registers the app's two faces with Rune (as the app's `font_url` does on the web).
+    fn atlas_fonts() -> MapFonts {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../static/fonts");
+        for file in ["atlas-text-2.woff2", "atlas-display-2.woff2"] {
+            let woff2 = std::fs::read(format!("{dir}/{file}")).expect("font file");
+            rune::text::add_font(rune::text::decode_woff2(&woff2).expect("decodes"));
+        }
+        MapFonts::named("Atlas Text", "Atlas Display")
+    }
+
     #[test]
     fn labels_never_overlap_and_bigger_areas_win() {
         let scene = MapScene {
@@ -335,7 +564,7 @@ mod tests {
         let camera = Camera::new(0.0, 0.0, 14.0, 400.0, 300.0);
         let index = PointIndex::new(&scene.points);
         let none = MarkerLayout::default();
-        let labels = layout(&scene, &index, &camera, &frame(&none));
+        let labels = layout(&scene, &index, &camera, &frame(&none), None);
         assert_eq!(
             labels.iter().map(|l| &*l.text).collect::<Vec<_>>(),
             vec!["Vice City"]
@@ -356,24 +585,19 @@ mod tests {
                 &index,
                 &Camera::new(0.0, 0.0, zoom, 400.0, 300.0),
                 &frame(&none),
+                None,
             )
-            .len()
         };
-        assert_eq!((at(12.0), at(14.0), at(18.0)), (0, 1, 0));
+        assert_eq!((at(12.0).len(), at(14.0).len(), at(18.0).len()), (0, 1, 0));
+        assert_eq!(
+            &*at(14.0)[0].text,
+            "OCEAN BEACH",
+            "neighbourhoods set in capitals"
+        );
     }
 
     #[test]
     fn place_names_go_highlights_first_and_stay_on_screen() {
-        let pt = |id, x, priority| MapPoint {
-            id,
-            x,
-            y: 0.0,
-            color: Rgba::hex(0xffffff),
-            layer: 0,
-            priority,
-            label: format!("Place {id}").into(),
-            glyph: crate::scene::NO_GLYPH,
-        };
         let camera = Camera::new(0.0, 0.0, 17.0, 400.0, 300.0);
         let k = camera.scale();
         let scene = MapScene {
@@ -382,7 +606,7 @@ mod tests {
         };
         let index = PointIndex::new(&scene.points);
         let none = MarkerLayout::default();
-        let labels = layout(&scene, &index, &camera, &frame(&none));
+        let labels = layout(&scene, &index, &camera, &frame(&none), None);
         // Place 2 (a highlight) wins the spot it shares with place 1; place 3 is off screen.
         assert_eq!(
             labels.iter().map(|l| &*l.text).collect::<Vec<_>>(),
@@ -397,24 +621,163 @@ mod tests {
 
     #[test]
     fn a_forced_label_slides_to_stay_whole() {
-        let mut p = Placer::new(200.0, 100.0);
+        let mut p = Placer::new(200.0, 100.0, MapFonts::default(), None);
         let text: Arc<str> = "A rather long result name".into();
-        assert!(p.place(
-            &text,
-            [2.0, 50.0],
-            Some(12.0),
-            LabelStyle::Result,
-            1.0,
-            true
-        ));
+        let ask = |forced| Ask {
+            key: LabelKey::Result(1),
+            text: &text,
+            world: [0.0, 0.0],
+            at: [2.0, 50.0],
+            dy: Some(12.0),
+            style: LabelStyle::Result,
+            alpha: 1.0,
+            forced,
+        };
+        assert!(p.place(ask(true)));
         assert!(p.placed[0].x >= EDGE - 1e-9);
-        assert!(!p.place(
-            &text,
-            [2.0, 50.0],
-            Some(12.0),
-            LabelStyle::Result,
-            1.0,
-            false
-        ));
+        assert!(!p.place(ask(false)));
+    }
+
+    #[test]
+    fn boxes_are_measured_not_estimated() {
+        let fonts = MapFonts::default();
+        let (narrow, h1) = LabelStyle::Place.size("iiiiiiii", &fonts);
+        let (wide, h2) = LabelStyle::Place.size("WWWWWWWW", &fonts);
+        assert!(
+            wide > narrow * 1.8,
+            "same count, real widths: {narrow} {wide}"
+        );
+        assert_eq!(h1, h2);
+        let halo = f64::from(LabelStyle::Place.halo()) * 2.0;
+        let (w, _) = rune::text::measure("Bank", &[], LabelStyle::Place.text_style(&fonts), None);
+        assert_eq!(
+            LabelStyle::Place.size("Bank", &fonts).0,
+            (f64::from(w) + halo).ceil()
+        );
+    }
+
+    #[test]
+    fn tracking_widens_the_measured_box() {
+        let fonts = MapFonts::default();
+        let tracked = LabelStyle::Minor.text_style(&fonts);
+        let plain = tracked.tracking(0.0);
+        let text = "LITTLE HAITI";
+        let (a, _) = rune::text::measure(text, &[], tracked, None);
+        let (b, _) = rune::text::measure(text, &[], plain, None);
+        assert!(a > b + 8.0, "1.4 px per letter: {a} vs {b}");
+    }
+
+    #[test]
+    fn city_names_use_the_display_face() {
+        let fonts = atlas_fonts();
+        let style = LabelStyle::City.text_style(&fonts);
+        assert_eq!(style.family, fonts.display);
+        assert_eq!(LabelStyle::Place.text_style(&fonts).family, fonts.text);
+        // Archivo Condensed sets a name narrower than Rune's default sans at the same size.
+        let (condensed, _) = LabelStyle::City.size("Vice City", &fonts);
+        let (sans, _) = LabelStyle::City.size("Vice City", &MapFonts::default());
+        assert!(condensed < sans * 0.9, "{condensed} vs {sans}");
+    }
+
+    /// A dense street view: many places, their names, no two boxes overlapping, in any frame of a
+    /// pan; and the labels that showed keep showing over a small pan (no flicker).
+    #[test]
+    fn a_dense_pan_never_overlaps_and_keeps_its_labels() {
+        let camera = Camera::new(0.0, 0.0, 16.5, 800.0, 600.0);
+        let k = camera.scale();
+        let points: Vec<MapPoint> = (0..600)
+            .map(|i| {
+                let (gx, gy) = ((i % 30) as f64, (i / 30) as f64);
+                MapPoint {
+                    y: (gy * 30.0 - 300.0) / k,
+                    ..pt(i, (gx * 27.0 - 400.0) / k, (i % 3) as u8)
+                }
+            })
+            .collect();
+        let scene = MapScene {
+            points: points.into(),
+            regions: vec![
+                region("Vice City", RegionKind::City, 0.0, 1.0),
+                region("Little Haiti", RegionKind::Neighborhood, 40.0 / k, 1.0),
+            ]
+            .into(),
+            ..MapScene::default()
+        };
+        let index = PointIndex::new(&scene.points);
+        let none = MarkerLayout::default();
+        let mut fades = LabelFades::default();
+        let mut before: Vec<Label> = Vec::new();
+        for step in 0..30 {
+            // Two pixels a frame, as a slow drag.
+            let cam = camera.pan_by(2.0 * step as f64, 0.0);
+            let placed = layout(&scene, &index, &cam, &frame(&none), Some(&fades));
+            for (i, a) in placed.iter().enumerate() {
+                for b in &placed[i + 1..] {
+                    assert!(!overlap(a, b), "{:?} overlaps {:?}", a.text, b.text);
+                }
+            }
+            // Every label of last frame still well inside the view shows again (a newcomer of a
+            // higher tier at the edge may take one or two places).
+            let inside: Vec<&Label> = before
+                .iter()
+                .filter(|l| {
+                    let x = cam.project(l.world[0], l.world[1]).unwrap()[0];
+                    x - l.w / 2.0 > 40.0 && x + l.w / 2.0 < cam.width - 40.0
+                })
+                .collect();
+            let kept = inside
+                .iter()
+                .filter(|l| placed.iter().any(|p| p.key == l.key))
+                .count();
+            assert!(
+                kept + 2 >= inside.len(),
+                "frame {step}: {kept} of {} kept",
+                inside.len()
+            );
+            before = placed.clone();
+            fades.update(placed, &cam);
+            fades.advance(step as f64 / 60.0);
+        }
+        assert!(
+            before.len() > 10,
+            "a dense view labels plenty: {}",
+            before.len()
+        );
+    }
+
+    #[test]
+    fn labels_fade_in_and_out_and_follow_the_map_while_leaving() {
+        let scene = MapScene {
+            regions: vec![region("Ocean Beach", RegionKind::Neighborhood, 0.0, 1.0)].into(),
+            ..MapScene::default()
+        };
+        let index = PointIndex::new(&scene.points);
+        let none = MarkerLayout::default();
+        let mut fades = LabelFades::default();
+        let near = Camera::new(0.0, 0.0, 14.0, 400.0, 300.0);
+        let drawn = fades.update(layout(&scene, &index, &near, &frame(&none), None), &near);
+        assert_eq!(drawn[0].alpha, 1.0, "the first labels show at once");
+        // Zoomed past its band, it fades out over FADE_SECONDS, moving with the map.
+        let far = near.with_zoom(18.0).pan_by(30.0, 0.0);
+        fades.advance(0.0);
+        let drawn = fades.update(
+            layout(&scene, &index, &far, &frame(&none), Some(&fades)),
+            &far,
+        );
+        assert_eq!(drawn.len(), 1);
+        let at = far.project(0.0, 0.0).unwrap();
+        assert!((drawn[0].x + drawn[0].w / 2.0 - at[0]).abs() < 1e-6);
+        assert!(fades.advance(FADE_SECONDS / 2.0));
+        let half = fades.update(Vec::new(), &far)[0].alpha;
+        assert!((half - 0.5).abs() < 0.01, "{half}");
+        assert!(!fades.advance(FADE_SECONDS * 1.01));
+        assert!(fades.update(Vec::new(), &far).is_empty());
+        // Back in its band, a new label fades in from nothing.
+        let drawn = fades.update(
+            layout(&scene, &index, &near, &frame(&none), Some(&fades)),
+            &near,
+        );
+        assert!(drawn.is_empty() || drawn[0].alpha == 0.0);
+        assert!(fades.advance(FADE_SECONDS * 1.01 + 0.05));
     }
 }
