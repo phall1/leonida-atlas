@@ -30,6 +30,8 @@ pub const DESKTOP_MIN_WIDTH: f32 = 640.0;
 /// The desktop panel's width and margin.
 pub const PANEL_W: f32 = 400.0;
 pub const PANEL_MARGIN: f32 = 12.0;
+/// The widest a comparison's panel grows (four columns), so the map keeps most of the screen.
+const COMPARE_MAX_W: f32 = 880.0;
 /// Recent searches kept.
 const RECENT_MAX: usize = 6;
 /// Collectible sets listed before "All".
@@ -37,6 +39,9 @@ pub const SETS_SHOWN: usize = 5;
 pub const FLAMINGOS: &str = "cocaine-flamingos";
 /// Planner rows per section.
 const PLAN_LIMIT: f64 = 5.0;
+/// How close and how tilted "See in 3D" opens the world over a record's place.
+const SEE_IN_3D_ZOOM: f64 = 16.2;
+const SEE_IN_3D_PITCH: f64 = 0.95;
 /// How many of a ranking load in full, for their places on the map.
 const PREVIEWS: usize = 8;
 /// The middle of the island: a hunt is measured from here until the player says where they are.
@@ -173,6 +178,8 @@ pub struct State {
     pub chrome: crate::ui::chrome::Chrome,
     /// A hunt's "Next" or the best car's route, waiting for the player's position.
     pub next_after_me: Option<crate::hunt::AfterMe>,
+    /// Disclosures on cards that are open (their keys: "unknown/<id>", "sources/<id>").
+    pub disclosed: Vec<String>,
     #[cfg(target_arch = "wasm32")]
     pub handle: Option<rune::AppHandle<State>>,
 }
@@ -224,6 +231,7 @@ impl State {
             after_me: None,
             chrome: crate::ui::chrome::Chrome::default(),
             next_after_me: None,
+            disclosed: Vec::new(),
             #[cfg(target_arch = "wasm32")]
             handle: None,
         };
@@ -242,6 +250,7 @@ impl State {
     pub fn panel_width(&self) -> f32 {
         match &self.panel {
             Panel::Compare(c) => (232.0 + 168.0 * c.items.len() as f32)
+                .min(COMPARE_MAX_W)
                 .min(self.window[0] - 2.0 * PANEL_MARGIN - 260.0)
                 .max(PANEL_W),
             _ => PANEL_W,
@@ -617,6 +626,41 @@ impl State {
 
     pub fn close_card(&mut self) {
         self.go_back();
+    }
+
+    /// Opens a card's disclosure, or shuts it.
+    pub fn toggle_disclosed(&mut self, key: &str) {
+        match self.disclosed.iter().position(|d| d == key) {
+            Some(i) => {
+                self.disclosed.remove(i);
+            }
+            None => self.disclosed.push(key.to_owned()),
+        }
+    }
+
+    pub fn is_disclosed(&self, key: &str) -> bool {
+        self.disclosed.iter().any(|d| d == key)
+    }
+
+    /// Opens the 3D world over a place: tilted, a few blocks across, at the world's hour, so the
+    /// record stands among the recorded buildings. Back returns to the card.
+    pub fn see_in_3d(&mut self, at: Point) {
+        let height = f64::from(self.window[1]);
+        let pose = handoff::world_view_of(
+            &MapCamera2D {
+                x: at.x,
+                y: at.y,
+                zoom: SEE_IN_3D_ZOOM,
+                pitch: SEE_IN_3D_PITCH,
+                bearing: self.map.camera.bearing,
+            },
+            height,
+        );
+        let hash = handoff::world_hash(&pose, self.world.hours);
+        self.open_route(Route::World {
+            hash: hash.trim_start_matches('#').to_owned(),
+        });
+        self.mark_url(true);
     }
 
     // ------------------------------------------------------------ answers
@@ -1048,18 +1092,7 @@ impl State {
                 })
                 .collect(),
             Panel::List(l) => self.list_markers(l),
-            Panel::Compare(c) => c
-                .items
-                .iter()
-                .flat_map(|d| {
-                    places_of(d)
-                        .into_iter()
-                        .take(12)
-                        .enumerate()
-                        .map(move |(i, p)| (d.entity.name.clone(), p, i == 0))
-                })
-                .filter_map(|(name, p, label)| self.marker(&p.id, &name, p.x, p.y, label))
-                .collect(),
+            Panel::Compare(c) => self.compare_markers(c),
             Panel::Plan(p) => {
                 let mut m = self.plan_markers(p);
                 m.extend(self.unlock_markers());
@@ -1069,6 +1102,23 @@ impl State {
         };
         let mut seen = std::collections::HashSet::new();
         out.retain(|m| seen.insert(m.id));
+        out
+    }
+
+    /// A comparison's places, each record's in its column's tone.
+    fn compare_markers(&self, c: &Compare) -> Vec<Marker> {
+        let mut out = Vec::new();
+        for (i, d) in c.items.iter().enumerate() {
+            let tone = crate::scene::tone_rgba(self.theme, Compare::tone(i));
+            let places = places_of(d).into_iter().take(12).enumerate();
+            out.extend(places.filter_map(|(j, p)| {
+                let m = self.marker(&p.id, &d.entity.name, p.x, p.y, j == 0)?;
+                Some(Marker {
+                    color: Some(tone),
+                    ..m
+                })
+            }));
+        }
         out
     }
 
@@ -1515,6 +1565,30 @@ mod tests {
         assert!(s.current_route().to_url().starts_with("/3d/#"));
         s.toggle_world();
         assert_eq!(s.mode, Mode::Map);
+    }
+
+    #[test]
+    fn see_in_3d_opens_the_world_over_the_record_and_back_keeps_the_card() {
+        let Some(mut s) = state(Route::Entity {
+            id: "vehicle:thrax".into(),
+        }) else {
+            return;
+        };
+        let at = Point {
+            x: -1191.0,
+            y: 702.0,
+        };
+        s.see_in_3d(at);
+        assert_eq!(s.mode, Mode::World);
+        let url = s.url.clone().expect("a URL").0;
+        assert!(url.starts_with("/3d/#"), "{url}");
+        let back = handoff::map_view_of(
+            &handoff::WorldPose::of(&s.world.shareable()),
+            f64::from(s.window[1]),
+        );
+        assert!((back.x - at.x).abs() < 2.0 && (back.y - at.y).abs() < 2.0);
+        s.toggle_world();
+        assert!(matches!(s.panel, Panel::Entity(_)));
     }
 
     #[test]

@@ -33,8 +33,6 @@ pub struct ListView {
     pub out: Outcome,
     /// The facet whose editor is open.
     pub editing: Option<String>,
-    /// How long the last answer took, in milliseconds.
-    pub ms: f64,
 }
 
 impl ListView {
@@ -57,6 +55,17 @@ impl ListView {
 pub struct Compare {
     pub kind: String,
     pub items: Vec<EntityDetail>,
+}
+
+/// The tones a comparison's columns wear, in order, on their heads, bars and pins: four category
+/// tones far enough apart to tell at a glance.
+const COLUMN_TONES: [&str; 4] = ["sea", "clay", "brass", "dusk"];
+
+impl Compare {
+    /// The tone of the `i`th column (and its pins on the map).
+    pub fn tone(i: usize) -> &'static str {
+        COLUMN_TONES[i % COLUMN_TONES.len()]
+    }
 }
 
 /// The command palette: its field, its lines and the one the arrows are on.
@@ -108,14 +117,12 @@ impl State {
             return;
         };
         self.list_search = TextEdit::new(&query.q);
-        let start = platform::now_ms();
         let out = browse::run(&records.items, &query);
         let view = ListView {
             query,
             records,
             out,
             editing: None,
-            ms: platform::now_ms() - start,
         };
         self.live = None;
         self.search = TextEdit::new("");
@@ -141,9 +148,7 @@ impl State {
             return;
         };
         change(&mut view.query);
-        let start = platform::now_ms();
         view.out = browse::run(&view.records.items, &view.query);
-        view.ms = platform::now_ms() - start;
         self.sync_map();
         self.mark_url(false);
     }

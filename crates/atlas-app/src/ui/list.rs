@@ -605,9 +605,7 @@ fn metric(s: &State, k: K, v: &ListView, e: &Entity) -> El {
             None => unknown(),
         },
         Metric::Money(lo, hi) => match (num(lo), hi.and_then(num)) {
-            (Some(a), Some(b)) if a != b => {
-                figure(format!("{}–{}", format::money(a), &format::money(b)[1..]))
-            }
+            (Some(a), Some(b)) if a != b => figure(format::money_range(a, b)),
             (Some(a), _) => figure(format::money(a)),
             (None, Some(b)) => figure(format!("up to {}", format::money(b))),
             (None, None) => unknown(),
@@ -649,15 +647,12 @@ pub fn filters(s: &State, k: K, v: &ListView) -> El {
         c = c.child(facet(s, k, v, f));
     }
     c.child(
-        text(format!(
-            "Counts are records with a sourced value. Unknown is never counted as zero. {} ms.",
-            (v.ms * 10.0).round() / 10.0
-        ))
-        .font(k.small())
-        .color(k.ui.faint)
-        .wrap()
-        .px(16.0)
-        .pt(8.0),
+        text("Counts are records with a sourced value. Unknown is never counted as zero.")
+            .font(k.small())
+            .color(k.ui.faint)
+            .wrap()
+            .px(16.0)
+            .pt(8.0),
     )
 }
 
