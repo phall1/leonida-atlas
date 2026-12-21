@@ -1,0 +1,187 @@
+//! The Workers glue: read the request, load what it needs from the static
+//! assets (once per isolate), answer with the pure handlers, and keep GET
+//! answers in the colo's cache so a cold isolate rarely decodes the bundle.
+
+use crate::api::{self, Step};
+use crate::http::{self, Incoming, Reply};
+use crate::mcp;
+use crate::route::{self, Target};
+use atlas_core::Atlas;
+use std::sync::OnceLock;
+use worker::{event, js_sys, wasm_bindgen::JsValue, Cache, Context, Env, Fetcher, Headers, Method, Request, Response, Result};
+
+/// The decoded atlas, shared by every request this isolate serves.
+static ATLAS: OnceLock<Atlas> = OnceLock::new();
+/// The deployed bundle's sha256 (`atlas-version.json`); `None` if that file is missing.
+static BUNDLE_SHA: OnceLock<Option<String>> = OnceLock::new();
+
+const ASSET_ORIGIN: &str = "https://assets.local";
+/// How long the colo cache keeps an answer. The key holds the ETag, so a new deploy never sees an old answer.
+const EDGE_CACHE: &str = "public, max-age=86400";
+
+#[event(fetch)]
+async fn fetch(mut req: Request, env: Env, ctx: Context) -> Result<Response> {
+    let request = incoming(&mut req).await?;
+    let assets = env.assets("ASSETS")?;
+    let reply = match route::target(&request) {
+        Target::Preflight => http::preflight(),
+        Target::Mcp => answer_mcp(&request, &assets).await,
+        Target::Api => return answer_api(req, &request, &assets, &ctx).await,
+        Target::Assets => return assets.fetch_request(req).await,
+    };
+    respond(http::finish(&request, reply))
+}
+
+async fn incoming(req: &mut Request) -> Result<Incoming> {
+    let url = req.url()?;
+    let headers = req.headers().entries().map(|(k, v)| (k.to_ascii_lowercase(), v)).collect();
+    let method = req.method().to_string();
+    let body = if req.method() == Method::Post { req.text().await? } else { String::new() };
+    Ok(Incoming { method, path: url.path().to_owned(), query: url.query().unwrap_or("").to_owned(), headers, body })
+}
+
+async fn answer_mcp(request: &Incoming, assets: &Fetcher) -> Reply {
+    let atlas = if mcp::needs_atlas(request) { atlas(assets).await.ok() } else { None };
+    mcp::handle(request, atlas, &random_uuid())
+}
+
+async fn answer_api(req: Request, request: &Incoming, assets: &Fetcher, ctx: &Context) -> Result<Response> {
+    let sha = bundle_sha(assets).await;
+    match api::step(request, sha) {
+        Step::Done(reply) => respond(http::finish(request, reply)),
+        Step::Assets => from_assets(req, request, assets).await,
+        Step::Engine => engine(request, assets, sha, ctx).await,
+    }
+}
+
+/// A prerendered file under `/api` (openapi.json, docs), else the JSON 404.
+async fn from_assets(req: Request, request: &Incoming, assets: &Fetcher) -> Result<Response> {
+    let response = assets.fetch_request(req).await?;
+    if response.status_code() != 404 {
+        return Ok(response);
+    }
+    respond(http::finish(request, api::not_found(request)))
+}
+
+async fn engine(request: &Incoming, assets: &Fetcher, sha: Option<&str>, ctx: &Context) -> Result<Response> {
+    let key = cache_key(request, sha);
+    if let Some(hit) = cached(key.as_deref()).await {
+        return Ok(hit);
+    }
+    let reply = match atlas(assets).await {
+        Ok(atlas) => http::finish(request, api::answer(atlas, request, sha)),
+        Err(error) => http::finish(request, unavailable(&error)),
+    };
+    if let (Some(key), true) = (key, reply.status != 503) {
+        store(ctx, key, &reply);
+    }
+    respond(reply)
+}
+
+fn unavailable(error: &str) -> Reply {
+    worker::console_error!("atlas.load_failed {error}");
+    let body = r#"{"_tag":"AtlasUnavailable","reason":"The atlas could not be loaded; retry shortly."}"#;
+    Reply::json(503, body.into()).with("cache-control", "no-store").with("retry-after", "5")
+}
+
+/// GET answers are cached per data version, code revision and Markdown variant.
+fn cache_key(request: &Incoming, sha: Option<&str>) -> Option<String> {
+    let etag = http::etag(sha?, http::wants_markdown(request));
+    let tag: String = etag.chars().filter(char::is_ascii_alphanumeric).collect();
+    let query = if request.query.is_empty() { String::new() } else { format!("?{}", request.query) };
+    (request.method == "GET").then(|| format!("https://atlas-cache.invalid/{tag}{}{query}", request.path))
+}
+
+async fn cached(key: Option<&str>) -> Option<Response> {
+    let hit = Cache::default().get(key?, false).await.ok()??;
+    with_client_cache_control(hit).ok()
+}
+
+/// The colo cache keeps answers a day; clients still revalidate after 5 minutes.
+fn with_client_cache_control(hit: Response) -> Result<Response> {
+    let client = hit.headers().get("x-atlas-cache-control")?.unwrap_or_else(|| "public, max-age=300".into());
+    let headers = Headers::new();
+    for (name, value) in hit.headers().entries().filter(|(name, _)| name != "x-atlas-cache-control") {
+        headers.set(&name, &value)?;
+    }
+    headers.set("cache-control", &client)?;
+    let status = hit.status_code();
+    let (_, body) = hit.into_parts();
+    Ok(Response::builder().with_status(status).with_headers(headers).body(body))
+}
+
+fn store(ctx: &Context, key: String, reply: &Reply) {
+    let client = reply.header("cache-control").unwrap_or("no-store").to_owned();
+    let stored = reply.clone().with("x-atlas-cache-control", &client).with("cache-control", EDGE_CACHE);
+    ctx.wait_until(async move {
+        if let Ok(response) = respond(stored) {
+            let _ = Cache::default().put(key.as_str(), response).await;
+        }
+    });
+}
+
+fn respond(reply: Reply) -> Result<Response> {
+    let headers = Headers::new();
+    for (name, value) in &reply.headers {
+        headers.set(name, value)?;
+    }
+    let builder = Response::builder().with_status(reply.status).with_headers(headers);
+    match reply.status {
+        204 | 304 => Ok(builder.empty()),
+        _ => Ok(builder.fixed(reply.body.into_bytes())),
+    }
+}
+
+/// The bundle's sha256 from `/data/atlas-version.json`, read once per isolate.
+async fn bundle_sha(assets: &Fetcher) -> Option<&'static str> {
+    if let Some(sha) = BUNDLE_SHA.get() {
+        return sha.as_deref();
+    }
+    let sha = read_sha(assets).await;
+    BUNDLE_SHA.get_or_init(|| sha).as_deref()
+}
+
+async fn read_sha(assets: &Fetcher) -> Option<String> {
+    let mut response = assets.fetch(format!("{ASSET_ORIGIN}/data/atlas-version.json"), None).await.ok()?;
+    if response.status_code() != 200 {
+        return None;
+    }
+    let version: serde_json::Value = response.json().await.ok()?;
+    version.get("sha256")?.as_str().map(str::to_owned)
+}
+
+/// The atlas, decoded on first use. Concurrent first requests each fetch
+/// the bytes, but decoding is synchronous, so only one of them decodes.
+async fn atlas(assets: &Fetcher) -> std::result::Result<&'static Atlas, String> {
+    if let Some(atlas) = ATLAS.get() {
+        return Ok(atlas);
+    }
+    let bytes = fetch_bytes(assets, "/data/atlas.bin").await?;
+    if let Some(atlas) = ATLAS.get() {
+        return Ok(atlas);
+    }
+    let decoded = Atlas::from_bytes(&bytes).map_err(|e| e.to_string())?;
+    drop(bytes);
+    Ok(ATLAS.get_or_init(|| decoded))
+}
+
+async fn fetch_bytes(assets: &Fetcher, path: &str) -> std::result::Result<Vec<u8>, String> {
+    let mut response = assets.fetch(format!("{ASSET_ORIGIN}{path}"), None).await.map_err(|e| e.to_string())?;
+    if response.status_code() != 200 {
+        return Err(format!("{path}: HTTP {}", response.status_code()));
+    }
+    response.bytes().await.map_err(|e| e.to_string())
+}
+
+/// `crypto.randomUUID()`, for session ids.
+fn random_uuid() -> String {
+    let global = js_sys::global();
+    let uuid = js_sys::Reflect::get(&global, &JsValue::from_str("crypto"))
+        .and_then(|crypto| {
+            let make = js_sys::Reflect::get(&crypto, &JsValue::from_str("randomUUID"))?;
+            js_sys::Function::from(make).call0(&crypto)
+        })
+        .ok()
+        .and_then(|value| value.as_string());
+    uuid.unwrap_or_else(|| format!("{:x}", (js_sys::Math::random() * 1e15) as u64))
+}
