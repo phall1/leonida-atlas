@@ -22,8 +22,8 @@ atlas-theme = { path = "../atlas-theme" }
 atlas-world = { path = "../atlas-world" }
 # Only what the app uses: the runtime, text (with editing for the search field), the browser
 # platform, the accessibility tree (the DOM mirror screen readers and crawlers read) and the CPU
-# first frame, and WOFF2 for the theme's faces. Inter (`embedded-sans`, the map's
-# label face) comes in through atlas-map and atlas-world; no `embedded-mono`, nothing is monospace.
+# first frame, and WOFF2 for the theme's faces. No embedded fonts (`embedded-sans`, `embedded-mono`):
+# every face the app draws is the theme's, fetched with `font_url` before the first frame.
 # `layer-effects` for the frosted glass over the map (backdrop blur), `virtual-list` for lists of
 # thousands of rows.
 rune = { workspace = true, features = ["full-runtime", "text-full", "text-edit", "web-browser", "a11y-tree", "cpu-boot", "woff2", "layer-effects", "virtual-list"] }
