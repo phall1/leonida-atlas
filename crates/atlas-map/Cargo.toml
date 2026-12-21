@@ -14,7 +14,9 @@ crate-type = ["rlib"]
 build = ["dep:serde_json", "dep:earcutr"]
 
 [dependencies]
-rune = { workspace = true, features = ["full-runtime", "text-full", "embedded-fonts", "web-browser"] }
+# Labels use Rune's default sans (Inter, `embedded-sans`). Nothing draws monospace, so IBM Plex
+# Mono (`embedded-mono`, ~150 KB of wasm) stays out.
+rune = { workspace = true, features = ["full-runtime", "text-full", "embedded-sans", "web-browser"] }
 rune-gpu = { workspace = true }
 bytemuck = { workspace = true }
 serde_json = { version = "1", optional = true }

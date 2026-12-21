@@ -22,7 +22,8 @@ atlas-theme = { path = "../atlas-theme" }
 atlas-world = { path = "../atlas-world" }
 # Only what the app uses: the runtime, text (with editing for the search field), the browser
 # platform, the accessibility tree (the DOM mirror screen readers and crawlers read) and the CPU
-# first frame, and WOFF2 for the theme's faces. `embedded-fonts` comes in through atlas-world.
+# first frame, and WOFF2 for the theme's faces. Inter (`embedded-sans`, the map's
+# label face) comes in through atlas-map and atlas-world; no `embedded-mono`, nothing is monospace.
 rune = { workspace = true, features = ["full-runtime", "text-full", "text-edit", "web-browser", "a11y-tree", "cpu-boot", "woff2"] }
 rune-gpu = { workspace = true }
 serde = { version = "1", features = ["derive"] }
