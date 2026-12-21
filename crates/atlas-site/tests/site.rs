@@ -251,6 +251,7 @@ fn fits_the_free_plan_and_cloudflare_limits() {
     let (text, rules) = host::headers(true);
     assert!(rules <= host::MAX_HEADER_RULES, "{rules} header rules");
     assert_eq!(text.lines().filter(|l| l.starts_with('/')).count(), rules);
+    assert!(text.contains("/app/snippets/*\n  Cache-Control: public, max-age=31536000, immutable\n"), "content-addressed app snippets are cached for good");
     for line in text.lines().filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with('/')) {
         assert!(line.starts_with("  ") && (line.contains(": ") || line.starts_with("  ! ")), "bad _headers line {line:?}");
     }

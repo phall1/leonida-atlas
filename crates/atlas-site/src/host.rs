@@ -51,6 +51,10 @@ fn asset_rules() -> Vec<Rule> {
     vec![
         rule("/assets/*", &["Cache-Control: public, max-age=31536000, immutable"]),
         rule("/fonts/*", &["Cache-Control: public, max-age=31536000, immutable"]),
+        // The app's JS snippets live in content-addressed folders (`snippets/<crate>-<hash>/`),
+        // so a new build has new paths. `app.js` and `app_bg.wasm` keep their names (the shell
+        // asks for them with `?v=<hash>`) and revalidate.
+        rule("/app/snippets/*", &["Cache-Control: public, max-age=31536000, immutable"]),
         rule("/icons/*", &["Cache-Control: public, max-age=86400"]),
         rule("/manifest.webmanifest", &["Cache-Control: public, max-age=3600", "Content-Type: application/manifest+json"]),
         rule("/*.wasm", &["Content-Type: application/wasm"]),
