@@ -35,7 +35,8 @@ js-sys = "0.3"
 web-sys = { version = "0.3", features = ["Location", "Response", "Window", "console"] }
 
 [dev-dependencies]
-rune = { workspace = true, features = ["png", "headless"] }
+# woff2: the tests and the demo load the theme's faces (`static/fonts`), as the app does.
+rune = { workspace = true, features = ["png", "headless", "woff2"] }
 
 [[bin]]
 name = "atlas-map-basemap"
@@ -49,4 +50,8 @@ crate-type = ["cdylib"]
 
 [[test]]
 name = "headless"
+required-features = ["build"]
+
+[[test]]
+name = "labels"
 required-features = ["build"]

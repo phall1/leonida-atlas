@@ -7,6 +7,7 @@ use std::sync::Arc;
 use crate::basemap::Basemap;
 use crate::camera::Bounds;
 use crate::color::Rgba;
+use crate::fonts::MapFonts;
 use crate::palette::{MapPalette, RoadPaint};
 
 /// A place on the map.
@@ -126,6 +127,8 @@ pub struct MapScene {
     /// Places dim behind a sheet or a route.
     pub dim: bool,
     pub palette: MapPalette,
+    /// The faces labels are set in (the theme's typography).
+    pub fonts: MapFonts,
 }
 
 impl Default for MapScene {
@@ -141,6 +144,7 @@ impl Default for MapScene {
             early: 0,
             dim: false,
             palette: MapPalette::default(),
+            fonts: MapFonts::default(),
         }
     }
 }

@@ -75,17 +75,24 @@ does, but it is baked on the CPU once per basemap rather than on the GPU.
 
 ## Labels
 
-Labels use the simplest approach that works: greedy placement in priority order.
+Greedy placement in priority order, with memory:
 
 1. Result labels; only the top result may overlap.
 2. Area names, cities first, then by importance.
 3. Place names: highlight tiers first, then the nearest to the centre, at most 60, and none
    when more than 1500 candidates are in view.
 
-Each label is placed only if its estimated box (from character counts and the font size)
-clears every placed box and every mark. Labels are Rune `text` elements, absolutely
-positioned over the slot. Their halo is stacked text shadows. Each is keyed by its text, so a
-label that stays keeps its element.
+Every box is measured by Rune (`rune::text::measure`) in the face, size, weight and tracking it
+is drawn in, plus its halo. Faces come from `MapScene::fonts` (`MapFonts`; the app fills it
+from the theme's typography): city names in the display face, never in capitals; other areas,
+places and results in the text face; neighbourhoods in small tracked capitals. The halo is a
+`text_stroke` behind the fill.
+
+`MapModel::labels` remembers what showed last frame (`LabelFades`): within a rank, a label that
+showed is placed before newcomers, and a newcomer needs 3 px more clearance, so labels do not
+take turns while the map pans. Labels fade in and out over 180 ms (`MapModel::step` advances
+them), and a label on its way out follows the map. Each label's element is keyed by what it
+names (`LabelKey`). The roads carry no names, so there are no street labels.
 
 ## Data
 

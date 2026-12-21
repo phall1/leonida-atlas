@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use crate::basemap::Basemap;
 use crate::camera::{Bounds, Camera, Padding, angle_delta, scale_at};
+use crate::labels::{self, Label, LabelFades};
 use crate::layout::{FrameLayout, Hit, declutter, markers, pick};
 use crate::scene::{MapScene, PointIndex};
 
@@ -88,6 +89,8 @@ pub struct MapModel {
     /// The camera has been placed (a fit or a jump), so a resize keeps it.
     placed: bool,
     index: RefCell<Option<Rc<PointIndex>>>,
+    /// What labels showed last frame and how far each has faded.
+    labels: RefCell<LabelFades>,
 }
 
 impl Default for MapModel {
@@ -109,6 +112,7 @@ impl MapModel {
             fling: None,
             placed: false,
             index: RefCell::new(None),
+            labels: RefCell::default(),
         }
     }
 
@@ -137,6 +141,20 @@ impl MapModel {
         let markers = markers(&self.scene, &self.camera);
         let hidden = declutter(&self.scene, &self.camera, &markers);
         FrameLayout { markers, hidden }
+    }
+
+    /// The labels to draw this frame: placed (keeping last frame's where they still fit) and
+    /// fading in or out.
+    pub fn labels(&self, layout: &FrameLayout) -> Vec<Label> {
+        let mut fades = self.labels.borrow_mut();
+        let placed = labels::layout(
+            &self.scene,
+            &self.index(),
+            &self.camera,
+            layout,
+            Some(&fades),
+        );
+        fades.update(placed, &self.camera)
     }
 
     /// What lies under CSS pixel (x, y), within `slack` px.
@@ -256,6 +274,7 @@ impl MapModel {
 
     /// Advances a flight or a glide to `now` (seconds, any steady clock); true while still moving.
     pub fn step(&mut self, now: f64) -> bool {
+        let fading = self.labels.get_mut().advance(now);
         if let Some(f) = self.flight.as_mut() {
             let start = *f.start.get_or_insert(now);
             let k = ((now - start) / f.duration).clamp(0.0, 1.0);
@@ -268,7 +287,7 @@ impl MapModel {
             return true;
         }
         let Some(fling) = self.fling.as_mut() else {
-            return false;
+            return fading;
         };
         let last = fling.last.replace(now).unwrap_or(now - 1.0 / 60.0);
         // A stale clock (the first frame after rest) steps one frame, not the whole pause.
@@ -286,7 +305,7 @@ impl MapModel {
             self.fling = None;
             self.events.push(MapEvent::MoveEnd);
         }
-        !done
+        !done || fading
     }
 
     // ------------------------------------------------------------ gestures

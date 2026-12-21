@@ -2,7 +2,8 @@
 //! `data/atlas.json`) from beside the page and draws Leonida at night.
 //!
 //! Build: `bash <rune>/scripts/web-build.sh atlas-map --example map_demo --out <dir>`, then put
-//! `basemap.bin` and `sample.bin` (`atlas-map-basemap --sample …`) in `<dir>`.
+//! `basemap.bin` and `sample.bin` (`atlas-map-basemap --sample …`) in `<dir>`, and the theme's
+//! faces in `<dir>/fonts` (`cp static/fonts/*.woff2 <dir>/fonts/`).
 //!
 //! Query parameters: `at=x,y,zoom,bearing,pitch` (game metres, radians) opens on that camera;
 //! `results=<layer>` marks every place of that layer as a result; `sel=<id>` selects a place;
@@ -11,10 +12,15 @@
 use std::sync::Arc;
 
 use atlas_map::sample::Sample;
-use atlas_map::{Camera, Hit, MapCompositor, MapEvent, MapModel, Marker, map_view};
+use atlas_map::{Camera, Hit, MapCompositor, MapEvent, MapFonts, MapModel, Marker, map_view};
 use rune::{App, AppSpec, Cx, El, Tx, el};
 
 const MARK: u32 = 1;
+/// The theme's faces (`static/fonts`), registered under these names (DESIGN.md "Type").
+const FONTS: [(&str, &str); 2] = [
+    ("fonts/atlas-text-2.woff2", "Atlas Text"),
+    ("fonts/atlas-display-2.woff2", "Atlas Display"),
+];
 
 #[derive(Default)]
 struct Bench {
@@ -74,6 +80,7 @@ fn land(s: &mut State, basemap: &[u8], sample: &[u8]) {
     s.map.scene.points = sample.points.into();
     s.map.scene.regions = sample.regions.into();
     s.map.scene.selected = s.select;
+    s.map.scene.fonts = MapFonts::named(FONTS[0].1, FONTS[1].1);
     if let Some(at) = s.at {
         s.map.jump(at);
     }
@@ -201,6 +208,7 @@ pub fn start() {
     .compositor(MapCompositor::new(MARK, |s: &State| &s.map));
     #[cfg(target_arch = "wasm32")]
     let app = {
+        let app = FONTS.iter().fold(app, |app, (url, _)| app.font_url(url));
         let handle = app.handle();
         let query = web_sys::window()
             .and_then(|w| w.location().search().ok())
@@ -227,6 +235,14 @@ pub fn start() {
         let read =
             |name: &str| std::fs::read(std::path::Path::new(&dir).join(name)).unwrap_or_default();
         let (map, sample) = (read("basemap.bin"), read("sample.bin"));
+        let fonts = concat!(env!("CARGO_MANIFEST_DIR"), "/../../static");
+        for (url, _) in FONTS {
+            if let Ok(woff2) = std::fs::read(std::path::Path::new(fonts).join(url))
+                && let Ok(sfnt) = rune::text::decode_woff2(&woff2)
+            {
+                rune::text::add_font(sfnt);
+            }
+        }
         let handle = app.handle();
         handle.update(move |s: &mut State, _| {
             options(s, &std::env::var("ATLAS_MAP_QUERY").unwrap_or_default());
