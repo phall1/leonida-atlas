@@ -3,7 +3,7 @@
 //! change as the camera turns, and their centres snap to whole texels, so shadow edges hold
 //! still as the camera moves.
 
-use crate::camera::{self, FOV_DEGREES, MapView, Vec3};
+use crate::camera::{self, MapView, Vec3};
 use crate::gpu::{CASCADES, SHADOW_SIZE};
 use crate::math::{Aabb, Mat4};
 
@@ -77,7 +77,9 @@ impl Cascades {
         let (eye, forward, _, _) = camera::basis(view);
         let light = normalize(light.map(f64::from));
         let (right, up, l) = light_basis(light);
-        let tan_y = (FOV_DEGREES.to_radians() / 2.0).tan();
+        // A shifted (portrait) lens reaches further from the axis on one side.
+        let lens = camera::lens(aspect);
+        let tan_y = lens.tan_y * (1.0 + lens.shift.abs());
         let k2 = tan_y * tan_y * (1.0 + aspect * aspect);
         let far = shadow_reach(view);
         let near = (view.distance * 0.02).clamp(2.0, 60.0);

@@ -26,8 +26,33 @@ pub struct MapView {
 
 pub const MIN_DISTANCE: f64 = 22.0;
 pub const MAX_DISTANCE: f64 = 42000.0;
-/// The vertical field of view, degrees.
+/// The vertical field of view on a landscape screen, degrees.
 pub const FOV_DEGREES: f64 = 50.0;
+
+/// The camera's lens for a screen of `aspect` (width / height).
+///
+/// Landscape keeps [`FOV_DEGREES`] vertically. A portrait screen (a phone) would otherwise see a
+/// narrow telephoto slice that is half sky, so the lens widens until the horizontal view is at
+/// least two thirds of the landscape one, and shifts the picture up (an off-centre frustum, as a
+/// tilt-shift lens does): the look-at point sits in the upper part of the screen, above the
+/// phone's sheet, and the horizon rises toward the top edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lens {
+    /// tan of half the vertical field of view.
+    pub tan_y: f64,
+    /// Where the look-at point lands on screen, in normalised device y (0 the centre, up +).
+    pub shift: f64,
+}
+
+pub fn lens(aspect: f64) -> Lens {
+    let base = (FOV_DEGREES.to_radians() / 2.0).tan();
+    let aspect = aspect.max(0.1);
+    let portrait = smoothstep(1.0, 0.55, aspect);
+    Lens {
+        tan_y: base.max(base * 0.66 / aspect),
+        shift: 0.22 * portrait,
+    }
+}
 
 /// Scene-space bounds the target may roam in (the island plus a margin).
 pub struct Roam {
@@ -527,7 +552,8 @@ fn cross(a: Vec3, b: Vec3) -> Vec3 {
 /// The unit ray from the eye through normalised device coords (nx right, ny up, each -1 … 1).
 pub fn screen_ray(view: &MapView, aspect: f64, nx: f64, ny: f64) -> (Vec3, Vec3) {
     let (e, f, r, u) = basis(view);
-    let t = (FOV_DEGREES.to_radians() / 2.0).tan();
+    let Lens { tan_y: t, shift } = lens(aspect);
+    let ny = ny - shift;
     let d = [
         f[0] + r[0] * nx * t * aspect + u[0] * ny * t,
         f[1] + r[1] * nx * t * aspect + u[1] * ny * t,
@@ -557,9 +583,12 @@ pub fn project(view: &MapView, aspect: f64, p: Vec3) -> Option<([f64; 2], f64)> 
     if depth <= 0.1 {
         return None;
     }
-    let t = (FOV_DEGREES.to_radians() / 2.0).tan();
+    let Lens { tan_y: t, shift } = lens(aspect);
     Some((
-        [dot(d, r) / (depth * t * aspect), dot(d, u) / (depth * t)],
+        [
+            dot(d, r) / (depth * t * aspect),
+            dot(d, u) / (depth * t) + shift,
+        ],
         depth,
     ))
 }
@@ -889,6 +918,30 @@ mod tests {
         assert_eq!(back.x, 1500.0);
         assert!((back.heading - 0.7).abs() < 1e-6);
         assert!(from_hash("#nonsense").is_none());
+    }
+
+    #[test]
+    fn a_phone_sees_wider_with_the_target_above_centre() {
+        let landscape = lens(1.6);
+        assert_eq!(landscape.shift, 0.0);
+        assert!((landscape.tan_y - (FOV_DEGREES.to_radians() / 2.0).tan()).abs() < 1e-12);
+        let phone = lens(390.0 / 844.0);
+        assert!(phone.tan_y > landscape.tan_y && phone.shift > 0.1);
+        // The target lands above the centre, and rays and projection agree.
+        let v = DOWNTOWN;
+        let aspect = 390.0 / 844.0;
+        let ([nx, ny], _) = project(&v, aspect, target(&v)).unwrap();
+        assert!(nx.abs() < 1e-9 && (ny - phone.shift).abs() < 1e-9);
+        for (x, y) in [(0.3, -0.6), (-0.8, 0.7)] {
+            let (e, d) = screen_ray(&v, aspect, x, y);
+            let p = [
+                e[0] + d[0] * 500.0,
+                e[1] + d[1] * 500.0,
+                e[2] + d[2] * 500.0,
+            ];
+            let ([px, py], _) = project(&v, aspect, p).unwrap();
+            assert!((px - x).abs() < 1e-9 && (py - y).abs() < 1e-9);
+        }
     }
 
     #[test]
