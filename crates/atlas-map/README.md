@@ -35,16 +35,22 @@ fn poll(s: &mut State, now: f64, _: &mut Tx) -> bool {
 // f.ui.draw_with. Call renderer.release() from release_gpu.
 ```
 
-Camera commands: `jump`, `fly_to`, `fit`, `zoom_by`, `set_bearing`, `set_pitch`. Gestures, which
+Camera commands: `jump`, `fly_to`, `fit`, `zoom_by`, `set_bearing`, `set_pitch`. Flights take
+the van Wijk and Nuij path (`camera::FlyPath`: back out, cross, come in) and last
+`length / 1.6` seconds, at least the time asked and at most 2.5 times it. Every animation is
+time-based, so it lands in the same place at 60, 120 or 144 Hz; Rune paces frames at the
+display's rate unless the app sets `App::ambient_fps`. Set `MapModel::reduce_motion` from
+`Cx::is_reduced_motion`: flights then land at once and nothing coasts. Gestures, which
 the view already wires up:
 
-- drag pans;
+- drag pans, and a throw coasts on (velocity measured over the last 100 ms, decaying 0.998/ms);
 - right-drag, or ctrl/shift-drag, turns (bearing and pitch);
-- the wheel zooms about the pointer;
-- a two-finger scroll pans;
-- a pinch (`on_magnify`) zooms;
-- a two-finger rotate turns;
-- a double click zooms in;
+- the wheel zooms about the pointer, gliding to a target each notch moves (a trackpad's pixel
+  steps land within a couple of frames);
+- a touchscreen's two-finger scroll pans, and coasts;
+- a pinch (`on_magnify`) zooms about the fingers' centre and moves with it, and coasts;
+- a two-finger rotate turns, and coasts;
+- a double click zooms in, gliding;
 - a tap picks the nearest point within 6 px (14 px on touch), and a tap on a disc zooms into it.
 
 ## Rendering

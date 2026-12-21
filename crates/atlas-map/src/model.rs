@@ -1,20 +1,30 @@
 //! The map's state in the app: the scene, the camera and what the pointer is doing. Gestures
-//! arrive as plain calls (`press`, `drag_to`, `release`, `wheel`, `magnify`, `rotate`, `hover`),
-//! which `view::map_view` wires to Rune's element handlers; animations advance in `step`, which
-//! the app calls from its `poll`. Everything here is testable without a GPU or a window.
+//! arrive as plain calls (`press`, `drag_to_at`, `release_at`, `scroll`, `pinch`, `twist`,
+//! `hover`), which `view::map_view` wires to Rune's element handlers; animations advance in
+//! `step`, which the app calls from its `poll`. Everything here is testable without a GPU or a
+//! window.
+//!
+//! Motion (DESIGN.md "Motion"): the map follows the finger, then physics. A drag, a pinch and a
+//! twist each leave a velocity, measured over their last 100 ms, that decays exponentially
+//! (pan 0.998/ms); wheel zoom glides to its target about the pointer; flights take the van Wijk
+//! path (`FlyPath`). Every animation is a closed form of the time since it started or of the
+//! frame's `dt`, so it ends in the same place at 60, 120 or 144 Hz.
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::f64::consts::PI;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::basemap::Basemap;
-use crate::camera::{Bounds, Camera, Padding, angle_delta, scale_at};
+use crate::camera::{Bounds, Camera, FlyPath, MAX_ZOOM, MIN_ZOOM, Padding};
 use crate::layout::{FrameLayout, Hit, declutter, markers, pick};
 use crate::scene::{MapScene, PointIndex};
 
 /// Pan glide: the velocity keeps this fraction of itself every millisecond (UIScrollView's normal rate).
 const PAN_RATE: f64 = 0.998;
+/// Zoom and turn coast after a pinch or a twist: shorter than a pan's, as Apple Maps'.
+const SPIN_RATE: f64 = 0.995;
 /// A press that moves less than this (CSS px) is a tap.
 const TAP_SLOP: f64 = 4.0;
 /// Wheel zoom per pixel of scroll (and per notch of 100).
@@ -22,6 +32,27 @@ const WHEEL_ZOOM: f64 = 0.0028;
 /// Turn and tilt per pixel of a secondary drag.
 const TURN_PER_PX: f64 = 0.006;
 const TILT_PER_PX: f64 = 0.006;
+/// How a wheel zoom catches up with its target: the gap shrinks by e every `tau` seconds. A
+/// notched wheel glides; a trackpad's small pixel steps land within a couple of frames.
+const WHEEL_TAU: f64 = 0.075;
+const PRECISE_TAU: f64 = 0.03;
+/// Velocity is measured over the gesture's last this many seconds; a finger that rested longer
+/// than `REST` before lifting throws nothing.
+const SAMPLE_WINDOW: f64 = 0.1;
+const REST: f64 = 0.08;
+/// Fastest throws taken: CSS px per ms, zoom levels per ms, radians per ms.
+const MAX_PAN_SPEED: f64 = 6.0;
+const MAX_ZOOM_SPEED: f64 = 0.008;
+const MAX_TURN_SPEED: f64 = 0.006;
+/// Below these speeds a coast is over (what remains to travel is under a pixel's worth).
+const PAN_REST: f64 = 0.012;
+const SPIN_REST: f64 = 2e-5;
+/// A flight's speed in path lengths (screenfuls) per second, as MapLibre's `flyTo` default.
+const FLY_SPEED: f64 = 1.6;
+/// A long flight may take this many times the duration it was asked for, and no longer.
+const FLY_STRETCH: f64 = 2.5;
+/// The longest step a coast takes after a stall (the first frame after rest, a hidden tab).
+const MAX_STEP_MS: f64 = 100.0;
 
 /// What the map tells the app.
 #[derive(Clone, Debug, PartialEq)]
@@ -43,6 +74,40 @@ pub enum DragMode {
     Turn,
 }
 
+/// Where a multi-event gesture (a pinch, a twist, a touch pan) is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GesturePhase {
+    Began,
+    Moved,
+    /// The fingers lifted: what they threw coasts on.
+    Ended,
+    /// The system took the gesture away: nothing coasts.
+    Cancelled,
+}
+
+/// A scroll from a wheel, a trackpad or a touchscreen's two-finger pan.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Scroll {
+    /// A touchscreen's two-finger pan: it moves the map. Anything else zooms.
+    pub touch: bool,
+    /// Pixel-precise deltas (a trackpad), applied almost at once; a notched wheel glides.
+    pub precise: bool,
+    pub phase: GesturePhase,
+    /// The event's time, seconds on `step`'s clock (`Tx::clock`); NaN when unknown.
+    pub t: f64,
+}
+
+impl Default for Scroll {
+    fn default() -> Self {
+        Scroll {
+            touch: false,
+            precise: false,
+            phase: GesturePhase::Moved,
+            t: f64::NAN,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Grab {
     mode: DragMode,
@@ -53,24 +118,116 @@ struct Grab {
     moved: bool,
 }
 
-/// An animated move to a camera.
+/// How a flight's progress follows the clock.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Curve {
+    /// Slow in and out: a flight across the map.
+    InOut,
+    /// DESIGN.md's `cubic-bezier(.2, .8, .2, 1)`: a turn or tilt the player asked for.
+    Out,
+}
+
+/// An animated move to a camera along the van Wijk path.
 #[derive(Clone, Copy, Debug)]
 struct Flight {
-    from: Camera,
-    to: Camera,
+    path: FlyPath,
     /// Seconds; starts on the first `step` after it is asked for.
     start: Option<f64>,
     duration: f64,
-    /// Zoom levels the flight backs out by mid-way over a long distance.
-    bump: f64,
+    curve: Curve,
 }
 
-/// Pan momentum after a release, CSS px per millisecond.
+/// A zoom catching up with its target, keeping the ground under `anchor` (CSS px) in place.
 #[derive(Clone, Copy, Debug)]
-struct Fling {
-    vx: f64,
-    vy: f64,
+struct Glide {
+    target: f64,
+    anchor: [f64; 2],
+    ground: [f64; 2],
+    tau: f64,
     last: Option<f64>,
+}
+
+/// What a gesture threw: pan (CSS px per ms), zoom (levels per ms) and turn (radians per ms,
+/// about `around`), each decaying exponentially.
+#[derive(Clone, Copy, Debug, Default)]
+struct Coast {
+    pan: [f64; 2],
+    zoom: f64,
+    turn: f64,
+    around: [f64; 2],
+    last: Option<f64>,
+}
+
+impl Coast {
+    fn is_over(&self) -> bool {
+        self.pan[0].hypot(self.pan[1]) < PAN_REST
+            && self.zoom.abs() < SPIN_REST
+            && self.turn.abs() < SPIN_REST
+    }
+}
+
+/// Recent samples of a gesture, for the velocity it ends with: time (seconds) and up to three
+/// accumulated values (screen x and y, or zoom levels and radians turned).
+#[derive(Clone, Debug, Default)]
+struct Track {
+    samples: VecDeque<(f64, [f64; 3])>,
+}
+
+impl Track {
+    fn clear(&mut self) {
+        self.samples.clear();
+    }
+
+    fn push(&mut self, t: f64, v: [f64; 3]) {
+        if !t.is_finite() {
+            return;
+        }
+        // A clock that went backwards starts a new track rather than a negative velocity.
+        if self.samples.back().is_some_and(|&(last, _)| t < last) {
+            self.samples.clear();
+        }
+        while self
+            .samples
+            .front()
+            .is_some_and(|&(t0, _)| t - t0 > SAMPLE_WINDOW * 1.5)
+        {
+            self.samples.pop_front();
+        }
+        self.samples.push_back((t, v));
+    }
+
+    /// The velocity per millisecond over the last `SAMPLE_WINDOW`, or None without two samples
+    /// at least 8 ms apart. Zero when the gesture rested before `end`.
+    fn velocity(&self, end: f64) -> Option<[f64; 3]> {
+        let &(t1, v1) = self.samples.back()?;
+        if end.is_finite() && end - t1 > REST {
+            return Some([0.0; 3]);
+        }
+        let &(t0, v0) = self.samples.iter().find(|(t, _)| t1 - t <= SAMPLE_WINDOW)?;
+        let dt = (t1 - t0) * 1000.0;
+        (dt >= 8.0).then(|| [0, 1, 2].map(|i| (v1[i] - v0[i]) / dt))
+    }
+}
+
+/// The time to step a coast by, ms: the frame's own, or one 60 Hz frame after a stall.
+fn step_ms(last: Option<f64>, now: f64) -> f64 {
+    match last.map(|l| (now - l) * 1000.0) {
+        Some(ms) if (0.0..=MAX_STEP_MS).contains(&ms) => ms,
+        _ => 1000.0 / 60.0,
+    }
+}
+
+/// How far a velocity `v` (per ms) decaying at `rate` per ms travels in `ms`.
+fn travel(v: f64, rate: f64, ms: f64) -> f64 {
+    v * (rate.powf(ms) - 1.0) / rate.ln()
+}
+
+fn clamp_speed(v: f64, max: f64) -> f64 {
+    if v.is_finite() {
+        v.clamp(-max, max)
+    } else {
+        0.0
+    }
 }
 
 /// The map's state: put one in the app's state and hand `map_view` a lens to it.
@@ -81,10 +238,23 @@ pub struct MapModel {
     pub padding: Padding,
     /// The mark under the mouse.
     pub hovered: Option<Hit>,
+    /// The player asked for reduced motion (`Cx::is_reduced_motion`): flights land at once and
+    /// nothing coasts. The app sets it; Rune hands it to views, not to the map.
+    pub reduce_motion: bool,
     events: Vec<MapEvent>,
     grab: Option<Grab>,
     flight: Option<Flight>,
-    fling: Option<Fling>,
+    glide: Option<Glide>,
+    coast: Option<Coast>,
+    /// A drag's pointer positions, for the velocity it is thrown with.
+    pan_track: Track,
+    /// A pinch's accumulated zoom and a twist's accumulated turn.
+    spin_track: Track,
+    spin_sum: [f64; 2],
+    /// A pinch's centre at its last event (CSS px): the ground under it follows the fingers.
+    pinch_at: Option<[f64; 2]>,
+    /// A touchscreen pan's accumulated travel.
+    touch_sum: [f64; 2],
     /// The camera has been placed (a fit or a jump), so a resize keeps it.
     placed: bool,
     index: RefCell<Option<Rc<PointIndex>>>,
@@ -103,10 +273,17 @@ impl MapModel {
             camera: Camera::default(),
             padding: Padding::default(),
             hovered: None,
+            reduce_motion: false,
             events: Vec::new(),
             grab: None,
             flight: None,
-            fling: None,
+            glide: None,
+            coast: None,
+            pan_track: Track::default(),
+            spin_track: Track::default(),
+            spin_sum: [0.0; 2],
+            pinch_at: None,
+            touch_sum: [0.0; 2],
             placed: false,
             index: RefCell::new(None),
         }
@@ -155,7 +332,10 @@ impl MapModel {
 
     /// Whether a gesture, a glide or a flight is moving the camera.
     pub fn is_moving(&self) -> bool {
-        self.grab.is_some_and(|g| g.moved) || self.flight.is_some() || self.fling.is_some()
+        self.grab.is_some_and(|g| g.moved)
+            || self.flight.is_some()
+            || self.glide.is_some()
+            || self.coast.is_some()
     }
 
     // ------------------------------------------------------------ viewport and limits
@@ -197,11 +377,12 @@ impl MapModel {
         self.placed = true;
     }
 
-    /// Flies to centre (x, y) at `zoom` in the padded view, over `seconds`.
+    /// Flies to centre (x, y) at `zoom` in the padded view, over about `seconds` (longer for a
+    /// long way, up to `FLY_STRETCH` times).
     pub fn fly_to(&mut self, x: f64, y: f64, zoom: f64, seconds: f64) {
         let c = self.camera;
         let to = c.centred(x, y, zoom, self.padding, c.pitch, c.bearing);
-        self.animate(to, seconds);
+        self.animate(to, seconds, Curve::InOut);
     }
 
     /// Flies to the view that fits `bounds` (grown by `margin` metres), no closer than `max_zoom`.
@@ -210,83 +391,186 @@ impl MapModel {
             .camera
             .fit(&bounds.grow(margin), self.padding, max_zoom)
             .with_pitch(self.camera.pitch);
-        self.animate(to, seconds);
+        self.animate(to, seconds, Curve::InOut);
     }
 
-    /// Zooms by `delta` levels around CSS pixel `around`, over `seconds`.
+    /// Zooms by `delta` levels around CSS pixel `around`, over about `seconds`: the ground under
+    /// `around` stays put the whole way.
     pub fn zoom_by(&mut self, delta: f64, around: [f64; 2], seconds: f64) {
-        let base = self.flight.map_or(self.camera, |f| f.to);
-        let to = base.zoom_around(delta, around[0], around[1]);
-        self.animate(to, seconds);
+        if let Some(f) = self.flight {
+            let to = f.path.at(1.0).zoom_around(delta, around[0], around[1]);
+            self.animate(to, seconds, Curve::Out);
+            return;
+        }
+        // Four time constants close all but 2% of the gap, then it lands.
+        self.glide_zoom(delta, around, (seconds / 4.0).max(1e-3));
     }
 
     /// Turns the map so `bearing` (radians clockwise from north) is up.
     pub fn set_bearing(&mut self, bearing: f64, seconds: f64) {
-        let base = self.flight.map_or(self.camera, |f| f.to);
-        self.animate(base.with_bearing(bearing), seconds);
+        let base = self.destination();
+        self.animate(base.with_bearing(bearing), seconds, Curve::Out);
     }
 
     /// Tilts to `pitch` radians (0 is straight down).
     pub fn set_pitch(&mut self, pitch: f64, seconds: f64) {
-        let base = self.flight.map_or(self.camera, |f| f.to);
-        self.animate(base.with_pitch(pitch), seconds);
+        let base = self.destination();
+        self.animate(base.with_pitch(pitch), seconds, Curve::Out);
     }
 
-    fn animate(&mut self, to: Camera, seconds: f64) {
-        self.fling = None;
-        let from = self.camera;
+    /// Where the camera is headed: a flight's end, or the camera itself.
+    fn destination(&self) -> Camera {
+        self.flight.map_or(self.camera, |f| f.path.at(1.0))
+    }
+
+    fn animate(&mut self, to: Camera, seconds: f64, curve: Curve) {
+        self.coast = None;
+        self.glide = None;
         let to = self.clamp(to);
-        let dist_px =
-            (to.x - from.x).hypot(to.y - from.y) * scale_at(from.zoom).min(scale_at(to.zoom));
-        let bump = (dist_px / from.width.max(1.0)).log2().clamp(0.0, 2.5);
+        self.placed = true;
+        if self.reduce_motion || seconds.is_nan() || seconds <= 0.0 {
+            // No travel under reduced motion: the map is simply there.
+            self.camera = to;
+            self.flight = None;
+            self.events.push(MapEvent::MoveEnd);
+            return;
+        }
+        let path = FlyPath::new(self.camera, to);
+        let duration = (path.length() / FLY_SPEED).clamp(seconds, seconds * FLY_STRETCH);
         self.flight = Some(Flight {
-            from,
-            to,
+            path,
             start: None,
-            duration: (seconds * (1.0 + bump * 0.15)).max(1e-3),
-            bump,
+            duration,
+            curve,
+        });
+    }
+
+    /// Adds `delta` levels to the wheel zoom's target, about CSS pixel `around`.
+    fn glide_zoom(&mut self, delta: f64, around: [f64; 2], tau: f64) {
+        self.flight = None;
+        self.coast = None;
+        let base = self.glide.map_or(self.camera.zoom, |g| g.target);
+        let target = (base + delta).clamp(MIN_ZOOM, MAX_ZOOM);
+        if self.reduce_motion {
+            self.glide = None;
+            self.camera = self.clamp(self.camera.zoom_around(
+                target - self.camera.zoom,
+                around[0],
+                around[1],
+            ));
+            self.placed = true;
+            return;
+        }
+        // A new pointer position re-anchors on whatever ground is under it now.
+        let ground = self.camera.unproject(around[0], around[1]);
+        let last = self.glide.and_then(|g| g.last);
+        self.glide = Some(Glide {
+            target,
+            anchor: around,
+            ground,
+            tau,
+            last,
         });
         self.placed = true;
     }
 
     fn stop(&mut self) {
         self.flight = None;
-        self.fling = None;
+        self.glide = None;
+        self.coast = None;
     }
 
-    /// Advances a flight or a glide to `now` (seconds, any steady clock); true while still moving.
+    /// Advances flights, glides and coasts to `now` (seconds, the clock `Tx::clock` and `poll`
+    /// share); true while still moving. A `MoveEnd` follows the last of them.
     pub fn step(&mut self, now: f64) -> bool {
-        if let Some(f) = self.flight.as_mut() {
-            let start = *f.start.get_or_insert(now);
-            let k = ((now - start) / f.duration).clamp(0.0, 1.0);
-            let f = *f;
-            self.camera = flight_at(&f, ease(k));
-            if k >= 1.0 {
-                self.flight = None;
-                self.events.push(MapEvent::MoveEnd);
-            }
-            return true;
-        }
-        let Some(fling) = self.fling.as_mut() else {
+        let was = self.flight.is_some() || self.glide.is_some() || self.coast.is_some();
+        if !was {
             return false;
-        };
-        let last = fling.last.replace(now).unwrap_or(now - 1.0 / 60.0);
-        // A stale clock (the first frame after rest) steps one frame, not the whole pause.
-        let dt = match (now - last) * 1000.0 {
-            ms if ms > 100.0 => 1000.0 / 60.0,
-            ms => ms.max(0.0),
-        };
-        let travel = |v: f64| v * (PAN_RATE.powf(dt) - 1.0) / PAN_RATE.ln();
-        let (dx, dy) = (travel(fling.vx), travel(fling.vy));
-        fling.vx *= PAN_RATE.powf(dt);
-        fling.vy *= PAN_RATE.powf(dt);
-        let done = fling.vx.hypot(fling.vy) < 0.012;
-        self.camera = self.clamp(self.camera.pan_by(dx, dy));
-        if done {
-            self.fling = None;
+        }
+        self.step_flight(now);
+        self.step_glide(now);
+        self.step_coast(now);
+        let moving = self.flight.is_some() || self.glide.is_some() || self.coast.is_some();
+        if !moving && !self.grab.is_some_and(|g| g.moved) {
             self.events.push(MapEvent::MoveEnd);
         }
-        !done
+        true
+    }
+
+    fn step_flight(&mut self, now: f64) {
+        let Some(f) = self.flight.as_mut() else {
+            return;
+        };
+        let start = *f.start.get_or_insert(now);
+        let k = ((now - start) / f.duration).clamp(0.0, 1.0);
+        let e = match f.curve {
+            Curve::InOut => ease_in_out(k),
+            Curve::Out => ease_out(k),
+        };
+        self.camera = f.path.at(e).sized(self.camera.width, self.camera.height);
+        if k >= 1.0 {
+            self.flight = None;
+        }
+    }
+
+    fn step_glide(&mut self, now: f64) {
+        let Some(g) = self.glide.as_mut() else {
+            return;
+        };
+        let ms = step_ms(g.last.replace(now), now);
+        let gap = g.target - self.camera.zoom;
+        let zoom = if gap.abs() < 0.002 {
+            g.target
+        } else {
+            g.target - gap * (-ms / 1000.0 / g.tau).exp()
+        };
+        let g = *g;
+        self.camera = self.clamp(self.camera.with_zoom(zoom).keep_under(
+            g.ground[0],
+            g.ground[1],
+            g.anchor[0],
+            g.anchor[1],
+        ));
+        if zoom == g.target {
+            self.glide = None;
+        }
+    }
+
+    fn step_coast(&mut self, now: f64) {
+        let Some(c) = self.coast.as_mut() else {
+            return;
+        };
+        let ms = step_ms(c.last.replace(now), now);
+        let (dx, dy) = (
+            travel(c.pan[0], PAN_RATE, ms),
+            travel(c.pan[1], PAN_RATE, ms),
+        );
+        let (dz, dt) = (travel(c.zoom, SPIN_RATE, ms), travel(c.turn, SPIN_RATE, ms));
+        c.pan = c.pan.map(|v| v * PAN_RATE.powf(ms));
+        c.zoom *= SPIN_RATE.powf(ms);
+        c.turn *= SPIN_RATE.powf(ms);
+        let c = *c;
+        let [ax, ay] = c.around;
+        let mut cam = self.camera.pan_by(dx, dy);
+        if dz != 0.0 {
+            cam = cam.zoom_around(dz, ax, ay);
+        }
+        if dt != 0.0 {
+            cam = cam.rotate_around(dt, ax, ay);
+        }
+        self.camera = self.clamp(cam);
+        if c.is_over() {
+            self.coast = None;
+        }
+    }
+
+    /// Starts a coast with what a gesture threw, unless it threw nothing (or motion is reduced).
+    fn throw(&mut self, coast: Coast) {
+        if self.reduce_motion || coast.is_over() {
+            self.events.push(MapEvent::MoveEnd);
+            return;
+        }
+        self.coast = Some(coast);
     }
 
     // ------------------------------------------------------------ gestures
@@ -295,6 +579,7 @@ impl MapModel {
     pub fn press(&mut self, x: f64, y: f64, turn: bool) {
         // A press catches the map mid-glide, like a thumb on a spinning list.
         self.stop();
+        self.pan_track.clear();
         let mode = if turn { DragMode::Turn } else { DragMode::Pan };
         self.grab = Some(Grab {
             mode,
@@ -307,11 +592,18 @@ impl MapModel {
 
     /// The pointer moved to (x, y) while pressed.
     pub fn drag_to(&mut self, x: f64, y: f64) {
+        self.drag_to_at(x, y, f64::NAN);
+    }
+
+    /// The pointer moved to (x, y) while pressed, at time `t` (seconds, `step`'s clock): the
+    /// samples a release measures its throw from.
+    pub fn drag_to_at(&mut self, x: f64, y: f64, t: f64) {
         let Some(grab) = self.grab.as_mut() else {
             return;
         };
         let (dx, dy) = (x - grab.start[0], y - grab.start[1]);
         grab.moved |= dx.hypot(dy) > TAP_SLOP;
+        self.pan_track.push(t, [x, y, 0.0]);
         if !grab.moved {
             return;
         }
@@ -332,14 +624,44 @@ impl MapModel {
     /// The press ended at (x, y). `velocity` is the pointer's (CSS px per second), `clicks` which
     /// click of a run this was (2 for a double click), `touch` whether a finger made it.
     pub fn release(&mut self, x: f64, y: f64, velocity: [f64; 2], clicks: u32, touch: bool) {
+        self.release_at(x, y, velocity, clicks, touch, f64::NAN);
+    }
+
+    /// `release` at time `t` (seconds, `step`'s clock). The throw is measured from the drag's
+    /// last 100 ms when it has them, else taken from `velocity`, and capped.
+    pub fn release_at(
+        &mut self,
+        x: f64,
+        y: f64,
+        velocity: [f64; 2],
+        clicks: u32,
+        touch: bool,
+        t: f64,
+    ) {
         let Some(grab) = self.grab.take() else { return };
         if grab.moved {
-            let (vx, vy) = (velocity[0] / 1000.0, velocity[1] / 1000.0);
-            if grab.mode == DragMode::Pan && vx.hypot(vy) > 0.05 {
-                self.fling = Some(Fling { vx, vy, last: None });
-            } else {
+            if grab.mode != DragMode::Pan {
                 self.events.push(MapEvent::MoveEnd);
+                return;
             }
+            self.pan_track.push(t, [x, y, 0.0]);
+            let measured = self.pan_track.velocity(t).map(|v| [v[0], v[1]]);
+            let [vx, vy] = measured.unwrap_or([velocity[0] / 1000.0, velocity[1] / 1000.0]);
+            let pan = [
+                clamp_speed(vx, MAX_PAN_SPEED),
+                clamp_speed(vy, MAX_PAN_SPEED),
+            ];
+            // Slower than this is a placement, not a throw.
+            let pan = if pan[0].hypot(pan[1]) > 0.05 {
+                pan
+            } else {
+                [0.0; 2]
+            };
+            self.throw(Coast {
+                pan,
+                last: t.is_finite().then_some(t),
+                ..Coast::default()
+            });
             return;
         }
         if clicks >= 2 {
@@ -347,6 +669,14 @@ impl MapModel {
             return;
         }
         self.tap(x, y, touch);
+    }
+
+    /// The system took the press away: the map stays where it is and nothing is thrown or tapped.
+    pub fn cancel_drag(&mut self) {
+        self.pan_track.clear();
+        if self.grab.take().is_some_and(|g| g.moved) {
+            self.events.push(MapEvent::MoveEnd);
+        }
     }
 
     fn tap(&mut self, x: f64, y: f64, touch: bool) {
@@ -362,28 +692,142 @@ impl MapModel {
     /// A wheel or two-finger scroll of (dx, dy) px at (x, y). A touchscreen's two-finger pan
     /// (`touch`) moves the map; anything else zooms around the pointer.
     pub fn wheel(&mut self, dx: f64, dy: f64, x: f64, y: f64, touch: bool) {
-        self.stop();
-        self.camera = if touch {
-            self.clamp(self.camera.pan_by(dx, dy))
-        } else {
-            self.clamp(self.camera.zoom_around(-dy * WHEEL_ZOOM, x, y))
-        };
-        self.placed = true;
+        self.scroll(
+            dx,
+            dy,
+            x,
+            y,
+            Scroll {
+                touch,
+                ..Scroll::default()
+            },
+        );
     }
 
-    /// A pinch: scale by `1 + delta` around (x, y).
+    /// A scroll of (dx, dy) px at (x, y). A wheel or trackpad glides the zoom toward a target
+    /// that each event moves, keeping the ground under the pointer; a touchscreen pan moves the
+    /// map with the fingers and coasts when they lift.
+    pub fn scroll(&mut self, dx: f64, dy: f64, x: f64, y: f64, s: Scroll) {
+        if !s.touch {
+            if dy != 0.0 {
+                let tau = if s.precise { PRECISE_TAU } else { WHEEL_TAU };
+                self.glide_zoom(-dy * WHEEL_ZOOM, [x, y], tau);
+            }
+            return;
+        }
+        if s.phase == GesturePhase::Began {
+            self.stop();
+            self.pan_track.clear();
+            self.touch_sum = [0.0; 2];
+        }
+        self.flight = None;
+        self.glide = None;
+        self.coast = None;
+        self.camera = self.clamp(self.camera.pan_by(dx, dy));
+        self.placed = true;
+        self.touch_sum = [self.touch_sum[0] + dx, self.touch_sum[1] + dy];
+        self.pan_track
+            .push(s.t, [self.touch_sum[0], self.touch_sum[1], 0.0]);
+        match s.phase {
+            GesturePhase::Ended => {
+                let v = self.pan_track.velocity(s.t).unwrap_or([0.0; 3]);
+                self.pan_track.clear();
+                self.throw(Coast {
+                    pan: [
+                        clamp_speed(v[0], MAX_PAN_SPEED),
+                        clamp_speed(v[1], MAX_PAN_SPEED),
+                    ],
+                    last: s.t.is_finite().then_some(s.t),
+                    ..Coast::default()
+                });
+            }
+            GesturePhase::Cancelled => self.events.push(MapEvent::MoveEnd),
+            _ => {}
+        }
+    }
+
+    /// A pinch: scale by `1 + delta` around (x, y), straight away.
     pub fn magnify(&mut self, delta: f64, x: f64, y: f64) {
-        self.stop();
+        self.pinch(delta, x, y, f64::NAN, GesturePhase::Moved);
+    }
+
+    /// A Ctrl + wheel notch's zoom (`MagnifyEvent::wheel`): scale by `1 + delta`, gliding.
+    pub fn magnify_glide(&mut self, delta: f64, x: f64, y: f64) {
+        self.glide_zoom((1.0 + delta).max(0.01).log2(), [x, y], WHEEL_TAU);
+    }
+
+    /// A pinch event at time `t`: the zoom follows the fingers about their centre (x, y), the
+    /// ground under the centre moves with it, and the zoom coasts on when they lift.
+    pub fn pinch(&mut self, delta: f64, x: f64, y: f64, t: f64, phase: GesturePhase) {
+        if phase == GesturePhase::Began {
+            self.begin_spin();
+        }
+        self.coast = None;
+        let dz = (1.0 + delta).max(0.01).log2();
+        // Untimed events stand alone; a timed pinch carries the ground from its last centre.
+        let from = self.pinch_at.filter(|_| t.is_finite()).unwrap_or([x, y]);
+        let [gx, gy] = self.camera.unproject(from[0], from[1]);
         self.camera = self.clamp(
             self.camera
-                .zoom_around((1.0 + delta).max(0.01).log2(), x, y),
+                .with_zoom(self.camera.zoom + dz)
+                .keep_under(gx, gy, x, y),
         );
+        self.pinch_at = t.is_finite().then_some([x, y]);
+        self.spin_sum[0] += dz;
+        self.spin_track
+            .push(t, [self.spin_sum[0], self.spin_sum[1], 0.0]);
+        self.end_spin(x, y, t, phase);
     }
 
     /// A two-finger turn of `degrees` (positive counterclockwise) around (x, y).
     pub fn rotate(&mut self, degrees: f64, x: f64, y: f64) {
+        self.twist(degrees, x, y, f64::NAN, GesturePhase::Moved);
+    }
+
+    /// A twist event at time `t`: the map turns with the fingers about (x, y), and coasts on when
+    /// they lift.
+    pub fn twist(&mut self, degrees: f64, x: f64, y: f64, t: f64, phase: GesturePhase) {
+        if phase == GesturePhase::Began {
+            self.begin_spin();
+        }
+        self.flight = None;
+        self.glide = None;
+        self.coast = None;
+        let turn = degrees * PI / 180.0;
+        self.camera = self.clamp(self.camera.rotate_around(turn, x, y));
+        self.spin_sum[1] += turn;
+        self.spin_track
+            .push(t, [self.spin_sum[0], self.spin_sum[1], 0.0]);
+        self.end_spin(x, y, t, phase);
+    }
+
+    fn begin_spin(&mut self) {
         self.stop();
-        self.camera = self.clamp(self.camera.rotate_around(degrees * PI / 180.0, x, y));
+        self.spin_track.clear();
+        self.spin_sum = [0.0; 2];
+        self.pinch_at = None;
+    }
+
+    /// At a pinch's or twist's end, throws its zoom and turn.
+    fn end_spin(&mut self, x: f64, y: f64, t: f64, phase: GesturePhase) {
+        self.flight = None;
+        self.glide = None;
+        self.placed = true;
+        let thrown = match phase {
+            GesturePhase::Ended => self.spin_track.velocity(t).unwrap_or([0.0; 3]),
+            GesturePhase::Cancelled => [0.0; 3],
+            _ => return,
+        };
+        self.spin_track.clear();
+        self.spin_sum = [0.0; 2];
+        self.pinch_at = None;
+        self.throw(Coast {
+            zoom: clamp_speed(thrown[0], MAX_ZOOM_SPEED),
+            turn: clamp_speed(thrown[1], MAX_TURN_SPEED),
+            around: [x, y],
+            last: t.is_finite().then_some(t),
+            ..Coast::default()
+        });
     }
 
     /// The mouse moved to (x, y) with no button down.
@@ -399,7 +843,8 @@ impl MapModel {
     }
 }
 
-fn ease(t: f64) -> f64 {
+/// Slow in, slow out (cubic): a flight.
+fn ease_in_out(t: f64) -> f64 {
     if t < 0.5 {
         4.0 * t * t * t
     } else {
@@ -407,17 +852,44 @@ fn ease(t: f64) -> f64 {
     }
 }
 
-fn flight_at(f: &Flight, e: f64) -> Camera {
-    let (a, b) = (f.from, f.to);
-    let lerp = |x: f64, y: f64| x + (y - x) * e;
-    Camera {
-        x: lerp(a.x, b.x),
-        y: lerp(a.y, b.y),
-        pitch: lerp(a.pitch, b.pitch),
-        ..a
+/// DESIGN.md's transition curve, `cubic-bezier(.2, .8, .2, 1)`, at time fraction `t`.
+fn ease_out(t: f64) -> f64 {
+    cubic_bezier([0.2, 0.8], [0.2, 1.0], t)
+}
+
+/// A CSS `cubic-bezier(p1, p2)` at time fraction `t`: solves x(s) = t by Newton then bisection.
+fn cubic_bezier(p1: [f64; 2], p2: [f64; 2], t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    let axis = |a: f64, b: f64, s: f64| {
+        let u = 1.0 - s;
+        3.0 * u * u * s * a + 3.0 * u * s * s * b + s * s * s
+    };
+    let slope = |a: f64, b: f64, s: f64| {
+        let u = 1.0 - s;
+        3.0 * u * u * a + 6.0 * u * s * (b - a) + 3.0 * s * s * (1.0 - b)
+    };
+    let mut s = t;
+    for _ in 0..8 {
+        let dx = slope(p1[0], p2[0], s);
+        if dx.abs() < 1e-6 {
+            break;
+        }
+        s = (s - (axis(p1[0], p2[0], s) - t) / dx).clamp(0.0, 1.0);
     }
-    .with_zoom(lerp(a.zoom, b.zoom) - f.bump * (PI * e).sin())
-    .with_bearing(a.bearing + angle_delta(a.bearing, b.bearing) * e)
+    let (mut lo, mut hi) = (0.0, 1.0);
+    for _ in 0..30 {
+        let x = axis(p1[0], p2[0], s);
+        if (x - t).abs() < 1e-7 {
+            break;
+        }
+        if x < t {
+            lo = s
+        } else {
+            hi = s
+        }
+        s = (lo + hi) / 2.0;
+    }
+    axis(p1[1], p2[1], s)
 }
 
 #[cfg(test)]
@@ -514,12 +986,224 @@ mod tests {
         let mut m = model();
         let g = m.camera.unproject(30.0, 40.0);
         m.wheel(0.0, -100.0, 30.0, 40.0, false);
-        assert!((m.camera.zoom - 15.28).abs() < 1e-9);
-        let p = m.camera.project(g[0], g[1]).unwrap();
-        assert!((p[0] - 30.0).abs() < 0.01 && (p[1] - 40.0).abs() < 0.01);
+        assert_eq!(m.camera.zoom, 15.0, "a notch glides rather than jumps");
+        let mut t = 0.0;
+        let mut zooms = vec![m.camera.zoom];
+        while m.step(t) {
+            t += 1.0 / 120.0;
+            // The ground under the pointer stays under it at every step.
+            let p = m.camera.project(g[0], g[1]).unwrap();
+            assert!(
+                (p[0] - 30.0).abs() < 0.01 && (p[1] - 40.0).abs() < 0.01,
+                "{p:?}"
+            );
+            zooms.push(m.camera.zoom);
+        }
+        assert!((m.camera.zoom - 15.28).abs() < 1e-9, "lands on the target");
+        assert!(zooms.windows(2).all(|w| w[1] >= w[0]), "no overshoot");
+        assert!(t < 0.5, "glides in well under half a second: {t}");
+        assert_eq!(m.take_events(), vec![MapEvent::MoveEnd]);
         let z = m.camera.zoom;
         m.wheel(10.0, 0.0, 30.0, 40.0, true);
         assert_eq!(m.camera.zoom, z);
+    }
+
+    #[test]
+    fn wheel_notches_add_up_and_the_last_pointer_anchors() {
+        let mut m = model();
+        for _ in 0..3 {
+            m.wheel(0.0, -100.0, 200.0, 150.0, false);
+        }
+        let g = m.camera.unproject(100.0, 80.0);
+        m.wheel(0.0, -100.0, 100.0, 80.0, false);
+        let mut t = 0.0;
+        while m.step(t) {
+            t += 1.0 / 60.0;
+            let p = m.camera.project(g[0], g[1]).unwrap();
+            assert!((p[0] - 100.0).abs() < 0.01 && (p[1] - 80.0).abs() < 0.01);
+        }
+        assert!((m.camera.zoom - (15.0 + 4.0 * 0.28)).abs() < 1e-9);
+    }
+
+    /// Steps the model at `hz` until it rests; returns the resting camera and the events.
+    fn settle(m: &mut MapModel, hz: f64, start: f64) -> (Camera, Vec<MapEvent>) {
+        let mut t = start;
+        while m.step(t) {
+            t += 1.0 / hz;
+            assert!(t < start + 20.0, "comes to rest");
+        }
+        (m.camera, m.take_events())
+    }
+
+    #[test]
+    fn a_throw_ends_in_the_same_place_at_60_and_120_hz() {
+        let throw = |hz: f64| {
+            let mut m = wide();
+            m.press(100.0, 100.0, false);
+            for i in 1..=6 {
+                let t = 10.0 + f64::from(i) * 0.016;
+                m.drag_to_at(100.0 + f64::from(i) * 12.0, 100.0, t);
+            }
+            m.release_at(172.0, 100.0, [0.0; 2], 1, false, 10.1);
+            settle(&mut m, hz, 10.1)
+        };
+        let (a, ea) = throw(60.0);
+        let (b, eb) = throw(120.0);
+        let (c, _) = throw(144.0);
+        let px = |p: Camera, q: Camera| (p.x - q.x).hypot(p.y - q.y) * p.scale();
+        assert!(
+            px(a, b) < 1.0 && px(a, c) < 1.0,
+            "{} {}",
+            px(a, b),
+            px(a, c)
+        );
+        assert_eq!((ea, eb), (vec![MapEvent::MoveEnd], vec![MapEvent::MoveEnd]));
+        // The throw was measured from the samples (0.75 px/ms) and carried the map well on.
+        let start = model().camera.pan_by(-72.0, 0.0);
+        assert!(px(a, start) > 100.0);
+    }
+
+    #[test]
+    fn a_rest_before_lifting_throws_nothing_and_absurd_speeds_are_capped() {
+        let mut m = model();
+        m.press(100.0, 100.0, false);
+        m.drag_to_at(160.0, 100.0, 1.0);
+        m.drag_to_at(200.0, 100.0, 1.02);
+        m.release_at(200.0, 100.0, [0.0; 2], 1, false, 1.5);
+        assert!(!m.is_moving());
+        assert_eq!(m.take_events(), vec![MapEvent::MoveEnd]);
+        let mut m = wide();
+        m.press(100.0, 100.0, false);
+        m.drag_to_at(110.0, 100.0, 1.0);
+        m.drag_to_at(5000.0, 100.0, 1.01);
+        m.release_at(5000.0, 100.0, [0.0; 2], 1, false, 1.01);
+        let dragged = m.camera;
+        let (rest, _) = settle(&mut m, 60.0, 1.01);
+        let coast = (rest.x - dragged.x).hypot(rest.y - dragged.y) * rest.scale();
+        // 6 px/ms at 0.998/ms coasts at most 6 / -ln(0.998) = 3000 px.
+        assert!(coast < 3000.0 && coast > 2000.0, "{coast}");
+    }
+
+    #[test]
+    fn a_pinch_follows_its_centre_and_coasts_after_the_fingers_lift() {
+        let mut m = model();
+        let g = m.camera.unproject(200.0, 150.0);
+        m.pinch(0.0, 200.0, 150.0, 1.0, GesturePhase::Began);
+        let mut t = 1.0;
+        for i in 1..=5 {
+            t += 0.016;
+            let at = 200.0 + f64::from(i) * 4.0;
+            m.pinch(0.05, at, 150.0, t, GesturePhase::Moved);
+            let p = m.camera.project(g[0], g[1]).unwrap();
+            assert!((p[0] - at).abs() < 0.01 && (p[1] - 150.0).abs() < 0.01);
+        }
+        let lifted = m.camera.zoom;
+        m.pinch(0.0, 220.0, 150.0, t, GesturePhase::Ended);
+        assert!(m.is_moving());
+        let (rest, events) = settle(&mut m, 120.0, t);
+        assert!(
+            rest.zoom > lifted + 0.05,
+            "the zoom coasts on: {lifted} → {}",
+            rest.zoom
+        );
+        assert_eq!(events, vec![MapEvent::MoveEnd]);
+    }
+
+    #[test]
+    fn a_twist_coasts_and_a_cancelled_one_does_not() {
+        let mut m = model();
+        m.twist(0.0, 200.0, 150.0, 1.0, GesturePhase::Began);
+        for i in 1..=5 {
+            m.twist(
+                3.0,
+                200.0,
+                150.0,
+                1.0 + f64::from(i) * 0.016,
+                GesturePhase::Moved,
+            );
+        }
+        let lifted = m.camera.bearing;
+        m.twist(0.0, 200.0, 150.0, 1.08, GesturePhase::Ended);
+        let (rest, events) = settle(&mut m, 60.0, 1.08);
+        assert!(rest.bearing > lifted + 0.05);
+        assert_eq!(events, vec![MapEvent::MoveEnd]);
+        let mut m = model();
+        m.twist(0.0, 200.0, 150.0, 1.0, GesturePhase::Began);
+        m.twist(5.0, 200.0, 150.0, 1.016, GesturePhase::Moved);
+        m.twist(0.0, 200.0, 150.0, 1.03, GesturePhase::Cancelled);
+        assert!(!m.is_moving());
+        assert_eq!(m.take_events(), vec![MapEvent::MoveEnd]);
+    }
+
+    /// A model over an island wide enough that no limit stops a coast or a flight.
+    fn wide() -> MapModel {
+        let mut m = model();
+        m.scene.basemap = Some(Arc::new(Basemap {
+            bounds: Bounds::new(-50_000.0, -50_000.0, 50_000.0, 50_000.0),
+            ..Basemap::default()
+        }));
+        m
+    }
+
+    #[test]
+    fn a_long_flight_backs_out_mid_way_and_lands_exactly_once() {
+        let mut m = wide();
+        m.fly_to(12_000.0, 9_000.0, 16.0, 0.9);
+        let mut t = 0.0;
+        let mut lowest = f64::INFINITY;
+        let mut frames = 0;
+        while m.step(t) {
+            t += 1.0 / 120.0;
+            lowest = lowest.min(m.camera.zoom);
+            frames += 1;
+        }
+        assert!(lowest < 13.0, "backs out to see both ends: {lowest}");
+        assert!(
+            t > 0.9 && t < 0.9 * FLY_STRETCH + 0.05,
+            "longer than asked, within the cap: {t}"
+        );
+        assert!(frames > 100);
+        assert_eq!(
+            (m.camera.x, m.camera.y, m.camera.zoom),
+            (12_000.0, 9_000.0, 16.0)
+        );
+        assert_eq!(m.take_events(), vec![MapEvent::MoveEnd]);
+        assert!(!m.step(t + 1.0), "at rest");
+    }
+
+    #[test]
+    fn reduced_motion_lands_flights_at_once_and_throws_nothing() {
+        let mut m = model();
+        m.reduce_motion = true;
+        m.fly_to(1000.0, 2000.0, 16.0, 0.9);
+        assert_eq!(
+            (m.camera.x, m.camera.y, m.camera.zoom),
+            (1000.0, 2000.0, 16.0)
+        );
+        assert!(!m.is_moving());
+        m.press(100.0, 100.0, false);
+        m.drag_to_at(150.0, 100.0, 1.0);
+        m.drag_to_at(200.0, 100.0, 1.016);
+        m.release_at(200.0, 100.0, [0.0; 2], 1, false, 1.016);
+        assert!(!m.is_moving());
+        m.wheel(0.0, -100.0, 30.0, 40.0, false);
+        assert!((m.camera.zoom - 16.28).abs() < 1e-9 && !m.is_moving());
+    }
+
+    #[test]
+    fn a_turn_uses_the_design_curve_and_lands() {
+        assert!((cubic_bezier([0.2, 0.8], [0.2, 1.0], 0.0)).abs() < 1e-9);
+        assert!((cubic_bezier([0.2, 0.8], [0.2, 1.0], 1.0) - 1.0).abs() < 1e-9);
+        assert!(
+            ease_out(0.2) > 0.6,
+            "fast out of the gate: {}",
+            ease_out(0.2)
+        );
+        let mut m = model();
+        m.set_bearing(1.0, 0.28);
+        let (rest, events) = settle(&mut m, 120.0, 0.0);
+        assert!((rest.bearing - 1.0).abs() < 1e-12);
+        assert_eq!(events, vec![MapEvent::MoveEnd]);
     }
 
     #[test]
