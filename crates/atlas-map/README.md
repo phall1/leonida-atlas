@@ -89,7 +89,7 @@ build time:
 
 ```sh
 cargo run -p atlas-map --features build --bin atlas-map-basemap -- \
-  --geojson public/basemap --out basemap.bin [--sample data/atlas.json sample.bin]
+  --geojson data/basemap --out basemap.bin [--sample data/atlas.json sample.bin]
 ```
 
 `sample.bin` holds every place and area name from `atlas.json` for the demo, with tiers and

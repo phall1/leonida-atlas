@@ -31,7 +31,7 @@ An app that has its own compositor can call the renderer directly:
 
 ## Data
 
-The renderer reads the world build's output (`scripts/world/build.ts`, served from `public/3d`), relative to `WorldConfig::base`:
+The renderer reads the world build's output (`pipeline/world/build.ts`, served from `data/world/3d`), relative to `WorldConfig::base`:
 
 | File | What it is |
 | --- | --- |
@@ -57,7 +57,7 @@ In the browser, `base` is a URL prefix. Natively, it is a directory.
 
 ```sh
 cargo gc test -p atlas-world          # includes tests/headless.rs: a real frame, sky over ground, day and night
-ATLAS_WORLD=public/3d cargo gc test -p atlas-world real_tiles_decode
+ATLAS_WORLD=data/world/3d cargo gc test -p atlas-world real_tiles_decode
 cargo gc clippy -p atlas-world --all-targets -- -D warnings
-bash <rune>/scripts/web-build.sh atlas-world --example world_demo --out <dir>   # then link public/3d to <dir>/3d
+bash <rune>/scripts/web-build.sh atlas-world --example world_demo --out <dir>   # then link data/world/3d to <dir>/3d
 ```

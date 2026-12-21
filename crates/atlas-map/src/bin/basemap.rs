@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! cargo run -p atlas-map --features build --bin atlas-map-basemap -- \
-//!     --geojson public/basemap --out dist/basemap.bin [--sample data/atlas.json sample.bin]
+//!     --geojson data/basemap --out dist/basemap.bin [--sample data/atlas.json sample.bin]
 //! ```
 
 use std::path::{Path, PathBuf};
@@ -20,7 +20,7 @@ struct Args {
 
 fn args() -> Result<Args, String> {
     let mut it = std::env::args().skip(1);
-    let (mut geojson, mut out, mut sample) = (PathBuf::from("public/basemap"), PathBuf::from("basemap.bin"), None);
+    let (mut geojson, mut out, mut sample) = (PathBuf::from("data/basemap"), PathBuf::from("basemap.bin"), None);
     while let Some(arg) = it.next() {
         let mut next = || it.next().map(PathBuf::from).ok_or(format!("{arg} needs a value"));
         match arg.as_str() {

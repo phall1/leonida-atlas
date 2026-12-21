@@ -1,6 +1,6 @@
-//! Build time only (`build` feature): the basemap GeoJSON (`public/basemap/*.geojson`, written by
+//! Build time only (`build` feature): the basemap GeoJSON (`data/basemap/*.geojson`, written by
 //! `scripts/build-basemap.ts`) to a triangulated [`Basemap`]. Positions there are degrees, where a
-//! degree is `METRES_PER_DEGREE` game metres on both axes (`public/basemap/meta.json`).
+//! degree is `METRES_PER_DEGREE` game metres on both axes (`data/basemap/meta.json`).
 
 use serde_json::Value;
 

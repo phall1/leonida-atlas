@@ -28,7 +28,7 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
 }
 
 fn island() -> Basemap {
-    let read = |n: &str| std::fs::read_to_string(format!("{ROOT}/public/basemap/{n}")).expect("basemap GeoJSON");
+    let read = |n: &str| std::fs::read_to_string(format!("{ROOT}/data/basemap/{n}")).expect("basemap GeoJSON");
     let (meta, land, landcover, roads, paths) = (read("meta.json"), read("land.geojson"), read("landcover.geojson"), read("roads.geojson"), read("paths.geojson"));
     let map = basemap(&Sources { meta: &meta, land: &land, landcover: &landcover, roads: &roads, paths: &paths }).expect("basemap builds");
     Basemap::from_bytes(&map.to_bytes().expect("encodes")).expect("decodes")
