@@ -39,3 +39,47 @@ jobs:
       - run: cargo clippy --locked -p atlas-core -p atlas-site -p atlas-worker --all-targets -- -D warnings
       - run: cargo test --locked -p atlas-core -p atlas-site -p atlas-worker
       - run: cargo clippy --locked -p atlas-app -p atlas-worker --lib --target wasm32-unknown-unknown -- -D warnings
+
+  deploy:
+    name: Deploy to gta.phall.io
+    needs: [pipeline, rust]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: deploy-prod
+      cancel-in-progress: false
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      WRANGLER_HIDE_BANNER: "true"
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: deploy
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: extractions/setup-just@v3
+      - uses: taiki-e/install-action@v2
+        with:
+          # wasm-bindgen must equal the version in Cargo.lock.
+          tool: wasm-bindgen@0.2.130,worker-build@0.9.0
+      - run: npm install -g esbuild@0.28.2
+      # The recipes run Cargo through cargo-gc (a local build-cache tool); on CI plain Cargo does.
+      - name: cargo gc shim
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          printf '#!/bin/sh\nshift\nexec cargo "$@"\n' > "$HOME/.local/bin/cargo-gc"
+          chmod +x "$HOME/.local/bin/cargo-gc"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: bun install --frozen-lockfile
+      - run: just deploy
+      - name: Smoke-test the live site
+        run: |
+          curl -fsS --retry 5 --retry-delay 5 --retry-all-errors https://gta.phall.io/api/health
+          curl -fsS https://gta.phall.io/llms.txt | head -1
+          curl -fsS 'https://gta.phall.io/api/v1/entities?type=chapter&limit=1' > /dev/null
+          curl -fsS -o /dev/null https://gta.phall.io/app/app_bg.wasm

@@ -24,7 +24,7 @@ wasm:
 pipeline:
     bun run pipeline:check
 
-# The 3D world tiles (gitignored; needs .cache from `bun run data:fetch`).
+# Rebuild the committed 3D world tiles (needs .cache from `bun run data:fetch`).
 world:
     bun run world:build
 
