@@ -1,0 +1,34 @@
+[package]
+name = "atlas-world"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Leonida Atlas 3D world renderer for Rune: streamed terrain, roads, recorded buildings, sun and sky."
+
+[dependencies]
+rune = { workspace = true, features = ["full-runtime", "text-full", "embedded-fonts", "web-browser"] }
+rune-gpu = { workspace = true }
+bytemuck = { workspace = true }
+# Pure-Rust inflate for the gzipped tiles.
+miniz_oxide = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Time-of-day lighting runs as a HoloRune program (`sky.holo`).
+holorune-core = { git = "https://github.com/phall1/holorune", rev = "3e6eed90b42bee3a61bc5f205fe48cb5f7da7ea1" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { workspace = true }
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Window", "Response", "Location", "console"] }
+
+[dev-dependencies]
+rune = { workspace = true, features = ["full-runtime", "text-full", "embedded-fonts", "web-browser", "headless"] }
+
+# The headless test renders on the Mac's GPU through Rune's Metal backend.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+rune = { workspace = true, features = ["metal-backend", "metal-wgsl-compiler"] }
+
+[[example]]
+name = "world_demo"
+crate-type = ["cdylib"]

@@ -1,0 +1,463 @@
+//! The world renderer: streams tiles around the camera, builds their meshes within a time budget,
+//! renders the frame offscreen (HDR colour and reversed-Z depth) and paints it into an
+//! `El::effect` slot inside Rune's own pass.
+//!
+//! Per frame: [`WorldRenderer::prepare`] (or [`WorldRenderer::update`] then
+//! [`WorldRenderer::encode`]) before `f.ui.draw_with`, and [`WorldRenderer::paint`] inside it.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
+
+use rune::compose::Frame;
+use rune_gpu as g;
+
+use crate::camera::{self, MapView, Vec3};
+use crate::fetch::{Fetcher, Job};
+use crate::format::{Building, Manifest, Tile, TileKey, decode_tile};
+use crate::gpu::{Globals, Gpu, PLACE_STRIDE, PLACES, Place, TileBuffers};
+use crate::ground::Ground;
+use crate::inflate::gunzip;
+use crate::math::{self, Frustum};
+use crate::mesh;
+use crate::palette::WorldPalette;
+use crate::sky::{Sky, SkyState};
+use crate::stream::{Quadtree, Selection, TileState};
+
+/// How the renderer is set up.
+#[derive(Clone, Debug)]
+pub struct WorldConfig {
+    /// Where the world's files are: a URL prefix in the browser (`/3d`), a directory natively.
+    pub base: String,
+    /// The `El::effect` mark of the slot the world paints into.
+    pub mark: u32,
+    pub palette: WorldPalette,
+    /// Multisampling of the offscreen frame: 1 or 4.
+    pub samples: u32,
+    /// How eagerly tiles refine (split below `detail` tile sizes of distance).
+    pub detail: f64,
+    /// Milliseconds a frame may spend building and uploading tile meshes.
+    pub budget_ms: f64,
+    /// Tiles kept before the least recently drawn go.
+    pub max_tiles: usize,
+}
+
+impl Default for WorldConfig {
+    fn default() -> WorldConfig {
+        WorldConfig { base: "/3d".into(), mark: 0x3D, palette: WorldPalette::default(), samples: 4, detail: 1.7, budget_ms: 5.0, max_tiles: 320 }
+    }
+}
+
+/// What the renderer did lately, for overlays and logs.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WorldStats {
+    /// Tiles whose terrain drew last frame.
+    pub drawn: usize,
+    /// Tiles on the GPU.
+    pub resident: usize,
+    /// Fetches in flight.
+    pub pending: usize,
+    /// Tiles decoded and waiting for their meshes.
+    pub queued: usize,
+    pub failed: usize,
+    pub triangles: u64,
+    pub gpu_bytes: u64,
+    pub fetched_bytes: usize,
+    /// Smoothed frame interval and CPU time in `prepare`, milliseconds.
+    pub frame_ms: f64,
+    pub prepare_ms: f64,
+}
+
+/// A building under the pointer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BuildingPick {
+    pub tile: TileKey,
+    pub index: usize,
+    pub building: Building,
+    /// Where the ray met it, scene metres.
+    pub point: Vec3,
+    pub distance: f64,
+}
+
+struct Resident {
+    tile: Arc<Tile>,
+    buffers: Option<TileBuffers>,
+    drawn: u64,
+}
+
+pub struct WorldRenderer {
+    config: WorldConfig,
+    fetcher: Fetcher,
+    manifest: Option<Manifest>,
+    tree: Option<Quadtree>,
+    tiles: HashMap<TileKey, Resident>,
+    /// Decoded tiles waiting for meshes, nearest first.
+    queue: VecDeque<TileKey>,
+    ground: Ground,
+    sky: Sky,
+    gpu: Option<Gpu>,
+    selection: Selection,
+    frame: u64,
+    paints: u64,
+    seconds: f64,
+    stats: WorldStats,
+    error: Option<String>,
+}
+
+/// Milliseconds on a monotonic clock.
+pub fn now_ms() -> f64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        js_sys::Date::now()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use std::sync::OnceLock;
+        use std::time::Instant;
+        static START: OnceLock<Instant> = OnceLock::new();
+        START.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.0
+    }
+}
+
+fn smooth(old: f64, new: f64) -> f64 {
+    if old == 0.0 { new } else { old * 0.9 + new * 0.1 }
+}
+
+impl WorldRenderer {
+    /// A renderer that starts fetching the manifest at once; `ground` is shared with the controls.
+    pub fn new(config: WorldConfig, ground: Ground) -> WorldRenderer {
+        let mut fetcher = Fetcher::new(config.base.clone());
+        fetcher.start(Job::Manifest);
+        WorldRenderer {
+            config,
+            fetcher,
+            manifest: None,
+            tree: None,
+            tiles: HashMap::new(),
+            queue: VecDeque::new(),
+            ground,
+            sky: Sky::new(),
+            gpu: None,
+            selection: Selection::default(),
+            frame: 0,
+            paints: 0,
+            seconds: 0.0,
+            stats: WorldStats::default(),
+            error: None,
+        }
+    }
+
+    pub fn config(&self) -> &WorldConfig {
+        &self.config
+    }
+
+    pub fn ground(&self) -> Ground {
+        self.ground.clone()
+    }
+
+    pub fn manifest(&self) -> Option<&Manifest> {
+        self.manifest.as_ref()
+    }
+
+    pub fn stats(&self) -> WorldStats {
+        self.stats
+    }
+
+    /// The last thing that went wrong (a manifest that would not load, a bad sky program).
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    pub fn set_palette(&mut self, palette: WorldPalette) {
+        self.config.palette = palette;
+    }
+
+    /// The lighting at `hours`.
+    pub fn sky_at(&mut self, hours: f64) -> Option<SkyState> {
+        self.sky.at(hours).map_err(|e| self.error = Some(e)).ok()
+    }
+
+    /// Whether frames should keep coming: files in flight or meshes to build.
+    pub fn animating(&self) -> bool {
+        self.fetcher.pending() > 0 || !self.queue.is_empty() || self.tree.is_none() && self.error.is_none()
+    }
+
+    /// Drops every GPU resource (the device went away); tiles rebuild on the next device.
+    pub fn release_gpu(&mut self) {
+        self.gpu = None;
+        for r in self.tiles.values_mut() {
+            r.buffers = None;
+        }
+        self.queue = self.tiles.keys().copied().collect();
+    }
+
+    /// CPU work for a frame: take arrived files, choose tiles for `view`, ask for missing ones.
+    pub fn update(&mut self, view: &MapView, aspect: f64, dt: f64) {
+        self.frame += 1;
+        self.seconds = (self.seconds + dt) % 3600.0;
+        self.stats.frame_ms = smooth(self.stats.frame_ms, dt * 1000.0);
+        for (job, result) in self.fetcher.take() {
+            self.arrived(job, result);
+        }
+        let Some(tree) = self.tree.as_ref() else { return };
+        let vp = view_projection(view, aspect);
+        let eye = camera::eye(view);
+        let selection = tree.select(eye, Some(&Frustum::new(&vp, [0.0; 3])));
+        self.fetcher.start_wanted(&selection.wanted);
+        for &key in &selection.draw {
+            if let Some(r) = self.tiles.get_mut(&key) {
+                r.drawn = self.frame;
+            }
+        }
+        for &key in &selection.features {
+            if let Some(r) = self.tiles.get_mut(&key) {
+                r.drawn = self.frame;
+            }
+        }
+        self.selection = selection;
+        self.order_queue(eye);
+        self.evict();
+        self.stats.pending = self.fetcher.pending();
+        self.stats.fetched_bytes = self.fetcher.bytes;
+    }
+
+    fn arrived(&mut self, job: Job, result: Result<Vec<u8>, String>) {
+        match (job, result) {
+            (Job::Manifest, Ok(bytes)) => self.manifest_arrived(&bytes),
+            (Job::Manifest, Err(e)) => self.error = Some(e),
+            (Job::Tile(key), Ok(bytes)) => self.tile_arrived(key, &bytes),
+            (Job::Tile(key), Err(_)) => self.fail(key),
+        }
+    }
+
+    fn manifest_arrived(&mut self, bytes: &[u8]) {
+        let parsed = std::str::from_utf8(bytes).map_err(|e| e.to_string()).and_then(Manifest::parse);
+        match parsed {
+            Ok(m) => {
+                let mut tree = Quadtree::new(&m);
+                tree.detail = self.config.detail;
+                self.tree = Some(tree);
+                self.manifest = Some(m);
+            }
+            Err(e) => self.error = Some(format!("world.json: {e}")),
+        }
+    }
+
+    fn fail(&mut self, key: TileKey) {
+        self.stats.failed += 1;
+        if let Some(t) = self.tree.as_mut() {
+            t.set_state(key, TileState::Failed);
+        }
+    }
+
+    fn tile_arrived(&mut self, key: TileKey, bytes: &[u8]) {
+        let Ok(tile) = gunzip(bytes).map_err(|e| e.to_string()).and_then(|raw| decode_tile(&raw).map_err(|e| e.to_string())) else {
+            return self.fail(key);
+        };
+        let tile = Arc::new(Tile { key, ..tile });
+        self.ground.insert(Arc::clone(&tile));
+        let Some(tree) = self.tree.as_mut() else { return };
+        tree.set_heights(key, f64::from(tile.min_height.min(0.0)), f64::from(tile.top()));
+        tree.set_state(key, TileState::Arrived);
+        self.tiles.insert(key, Resident { tile, buffers: None, drawn: self.frame });
+        self.queue.push_back(key);
+    }
+
+    fn order_queue(&mut self, eye: Vec3) {
+        let Some(tree) = self.tree.as_ref() else { return };
+        let mut keys: Vec<TileKey> = self.queue.drain(..).filter(|k| self.tiles.contains_key(k)).collect();
+        keys.sort_by(|a, b| {
+            let da = f64::from(a.level) * 2000.0 + tree.bounds(*a).distance(eye);
+            let db = f64::from(b.level) * 2000.0 + tree.bounds(*b).distance(eye);
+            da.total_cmp(&db)
+        });
+        keys.dedup();
+        self.queue = keys.into();
+        self.stats.queued = self.queue.len();
+    }
+
+    /// Drops the least recently drawn tiles past `max_tiles` (never the level-0 roots).
+    fn evict(&mut self) {
+        let over = self.tiles.len().saturating_sub(self.config.max_tiles);
+        if over == 0 {
+            return;
+        }
+        let mut old: Vec<(u64, TileKey)> = self.tiles.iter().filter(|(k, r)| k.level > 0 && r.drawn + 2 < self.frame).map(|(k, r)| (r.drawn, *k)).collect();
+        old.sort();
+        for (_, key) in old.into_iter().take(over) {
+            self.tiles.remove(&key);
+            self.ground.remove(key);
+            if let Some(t) = self.tree.as_mut() {
+                t.set_state(key, TileState::Idle);
+            }
+        }
+    }
+
+    /// GPU work for a frame: build meshes within the budget, then render the world for `view` at
+    /// `hours` into the offscreen frame of `size` pixels.
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode(&mut self, device: &g::Device, queue: &g::Queue, key: rune::compose::DeviceKey, encoder: &mut g::CommandEncoder, view: &MapView, hours: f64, size: [u32; 2]) {
+        if self.gpu.as_ref().is_none_or(|gpu| gpu.key != key) {
+            self.release_gpu();
+            self.gpu = Some(Gpu::new(device, queue, key, self.config.samples));
+        }
+        self.build_meshes(device, queue);
+        let aspect = f64::from(size[0].max(1)) / f64::from(size[1].max(1));
+        let Some(sky) = self.sky_at(hours) else { return };
+        let globals = self.globals(view, aspect, &sky);
+        let gpu = self.gpu.as_mut().expect("made above");
+        queue.write_buffer(&gpu.globals, 0, bytemuck::bytes_of(&globals));
+        gpu.target(device, size);
+        let gpu = self.gpu.as_ref().expect("made above");
+        let (drawn, triangles) = record(gpu, encoder, &self.tiles, &self.selection);
+        self.stats.drawn = drawn;
+        self.stats.triangles = triangles;
+        self.stats.resident = self.tiles.values().filter(|r| r.buffers.is_some()).count();
+        self.stats.gpu_bytes = self.tiles.values().filter_map(|r| r.buffers.as_ref()).map(|b| b.bytes).sum();
+    }
+
+    fn build_meshes(&mut self, device: &g::Device, queue: &g::Queue) {
+        let Some(gpu) = self.gpu.as_ref() else { return };
+        let start = now_ms();
+        while let Some(key) = self.queue.pop_front() {
+            let Some(r) = self.tiles.get_mut(&key) else { continue };
+            let tile = Arc::clone(&r.tile);
+            let terrain = mesh::terrain(&tile);
+            let roads = mesh::roads(&tile, &|x, y| tile.height_at(x, y));
+            let buildings = mesh::buildings(&tile.buildings);
+            r.buffers = Some(gpu.upload(device, queue, &terrain, &roads, &buildings));
+            if let Some(t) = self.tree.as_mut() {
+                t.set_state(key, TileState::Ready);
+            }
+            if now_ms() - start > self.config.budget_ms {
+                break;
+            }
+        }
+        self.stats.queued = self.queue.len();
+    }
+
+    fn globals(&self, view: &MapView, aspect: f64, sky: &SkyState) -> Globals {
+        let vp = view_projection(view, aspect);
+        let eye = camera::eye(view);
+        let w = |v: [f32; 3], w: f32| [v[0], v[1], v[2], w];
+        Globals {
+            view_proj: vp,
+            inv_view_proj: math::inverse(&math::mul(&math::projection(aspect as f32), &math::view(view, eye))),
+            eye: [eye[0] as f32, eye[1] as f32, eye[2] as f32, self.seconds as f32],
+            light_dir: w(sky.light_dir, sky.night),
+            sun_dir: w(sky.sun_dir, sky.golden),
+            light: w(sky.light, sky.haze),
+            zenith: w(sky.zenith, sky.exposure),
+            horizon: w(sky.horizon, sky.windows),
+            ambient: w(sky.ambient, 0.0),
+            palette: self.config.palette.slots(),
+        }
+    }
+
+    /// Everything for one frame of a compositor: finds the slot tagged `config.mark`, then
+    /// [`Self::update`] and [`Self::encode`]. Call before `f.ui.draw_with`. Returns false when the
+    /// slot is not on screen this frame.
+    pub fn prepare<S>(&mut self, f: &mut Frame<'_, S>, view: &MapView, hours: f64) -> bool {
+        let start = now_ms();
+        let Some(slot) = f.effect_slot(self.config.mark) else { return false };
+        let size = [slot.rect[2].round().max(1.0) as u32, slot.rect[3].round().max(1.0) as u32];
+        let aspect = f64::from(size[0]) / f64::from(size[1]);
+        self.update(view, aspect, f.dt);
+        let key = f.device_key();
+        self.encode(f.device, f.queue, key, f.encoder, view, hours, size);
+        self.stats.prepare_ms = smooth(self.stats.prepare_ms, now_ms() - start);
+        true
+    }
+
+    /// Paints the frame into the slot: call from `f.ui.draw_with`'s hook for every site (it
+    /// ignores sites with another mark).
+    pub fn paint(&mut self, device: &g::Device, queue: &g::Queue, pass: &mut g::RenderPass<'_>, site: &rune::render::EffectSite<'_>) {
+        if site.mark != self.config.mark {
+            return;
+        }
+        let Some(gpu) = self.gpu.as_mut() else { return };
+        let Some(target) = gpu.target.as_ref() else { return };
+        let [x, y, w, h] = site.instance.rect;
+        let exposure = self.sky.last().map_or(1.0, |s| s.exposure);
+        let place = Place {
+            rect: [x - site.origin[0], y - site.origin[1], w, h],
+            viewport: [site.size[0] as f32, site.size[1] as f32, if site.srgb_blend { 1.0 } else { 0.0 }, exposure],
+        };
+        let offset = (self.paints % PLACES) * PLACE_STRIDE;
+        self.paints += 1;
+        queue.write_buffer(&gpu.place, offset, bytemuck::bytes_of(&place));
+        let group = target.paint_group.clone();
+        pass.set_pipeline(gpu.paint_for(device, site.format));
+        pass.set_bind_group(0, &group, &[offset as u32]);
+        pass.draw(0..4, 0..1);
+    }
+
+    /// The nearest recorded building along the pointer ray at `(nx, ny)` (−1 … 1, y up).
+    pub fn pick(&self, view: &MapView, aspect: f64, nx: f64, ny: f64) -> Option<BuildingPick> {
+        let (from, dir) = camera::screen_ray(view, aspect, nx, ny);
+        let mut best: Option<BuildingPick> = None;
+        for &key in &self.selection.features {
+            let Some(r) = self.tiles.get(&key) else { continue };
+            for (index, b) in r.tile.buildings.iter().enumerate() {
+                let Some(t) = crate::pick::ray_building(from, dir, b) else { continue };
+                if best.as_ref().is_some_and(|p| p.distance <= t) {
+                    continue;
+                }
+                let point = [from[0] + dir[0] * t, from[1] + dir[1] * t, from[2] + dir[2] * t];
+                best = Some(BuildingPick { tile: key, index, building: b.clone(), point, distance: t });
+            }
+        }
+        best
+    }
+}
+
+/// The camera's view-projection for `aspect` (scene space, reversed-Z, infinite far plane).
+pub fn view_projection(view: &MapView, aspect: f64) -> math::Mat4 {
+    math::mul(&math::projection(aspect as f32), &math::view(view, [0.0; 3]))
+}
+
+/// Records the world pass: sky, terrain, ocean, roads, buildings.
+fn record(gpu: &Gpu, encoder: &mut g::CommandEncoder, tiles: &HashMap<TileKey, Resident>, selection: &Selection) -> (usize, u64) {
+    let target = gpu.target.as_ref().expect("sized before recording");
+    let mut pass = encoder.begin_render_pass(&g::RenderPassDescriptor {
+        label: Some("world"),
+        color_attachments: &[Some(g::RenderPassColorAttachment {
+            view: &target.color,
+            depth_slice: None,
+            resolve_target: target.resolve.as_ref(),
+            ops: g::Operations { load: g::LoadOp::Clear(g::Color::BLACK), store: if target.resolve.is_some() { g::StoreOp::Discard } else { g::StoreOp::Store } },
+        })],
+        depth_stencil_attachment: Some(g::RenderPassDepthStencilAttachment {
+            view: &target.depth,
+            depth_ops: Some(g::Operations { load: g::LoadOp::Clear(0.0), store: g::StoreOp::Discard }),
+            stencil_ops: None,
+        }),
+        ..Default::default()
+    });
+    pass.set_bind_group(0, &gpu.globals_group, &[]);
+    pass.set_pipeline(&gpu.sky);
+    pass.draw(0..3, 0..1);
+    let buffers = |keys: &[TileKey]| keys.iter().filter_map(|k| tiles.get(k)?.buffers.as_ref()).collect::<Vec<_>>();
+    let ground = buffers(&selection.draw);
+    let features = buffers(&selection.features);
+    let mut triangles = 0u64;
+    pass.set_pipeline(&gpu.terrain);
+    pass.set_index_buffer(gpu.terrain_index.slice(..), g::IndexFormat::Uint32);
+    for b in &ground {
+        pass.set_vertex_buffer(0, b.terrain.slice(..));
+        pass.draw_indexed(0..gpu.terrain_index_count, 0, 0..1);
+        triangles += u64::from(gpu.terrain_index_count / 3);
+    }
+    pass.set_pipeline(&gpu.ocean);
+    pass.draw(0..4, 0..1);
+    for (pipeline, pick) in [(&gpu.road, 0), (&gpu.building, 1)] {
+        pass.set_pipeline(pipeline);
+        for b in &features {
+            let Some((vertices, indices, count)) = (if pick == 0 { b.roads.as_ref() } else { b.buildings.as_ref() }) else { continue };
+            pass.set_vertex_buffer(0, vertices.slice(..));
+            pass.set_index_buffer(indices.slice(..), g::IndexFormat::Uint32);
+            pass.draw_indexed(0..*count, 0, 0..1);
+            triangles += u64::from(*count / 3);
+        }
+    }
+    (ground.len(), triangles)
+}
