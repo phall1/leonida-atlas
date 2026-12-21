@@ -41,10 +41,15 @@ fn fs_transmittance(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32
     return vec4<f32>(transmittance_to_top(pos, dir), 1.0);
 }
 
+// Sunlight reaching `pos`: the air's transmittance, and none in the Earth's shadow (the table
+// itself ignores the ground, Hillaire's convention, so twilight air past the terminator is dark).
 fn transmittance_at(pos: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
     let r = length(pos);
     let mu = dot(pos / r, sun);
-    return textureSampleLevel(transmittance_lut, lut_sampler, transmittance_uv(r, mu), 0.0).rgb;
+    let b = dot(pos, sun);
+    let closest = sqrt(max(r * r - b * b, 0.0));
+    let lit = select(ss(R_GROUND - 0.01, R_GROUND + 0.02, closest), 1.0, b >= 0.0);
+    return textureSampleLevel(transmittance_lut, lut_sampler, transmittance_uv(r, mu), 0.0).rgb * lit;
 }
 
 fn multiscatter_at(pos: vec3<f32>, sun: vec3<f32>) -> vec3<f32> {
@@ -172,11 +177,15 @@ fn fs_light(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let pos = eye_position();
     let sun = normalize(g.sun_dir.xyz);
     let night = g.light_dir.w;
-    let sun_up = ss(-0.035, 0.0, sun.y);
+    // The sun's disc sets over about half a degree; once it is down, only the sky lights the
+    // ground (the eye, high above, may still see it, but the city is in the Earth's shadow).
+    let sun_up = ss(-0.005, 0.005, sun.y);
     let sunlight = transmittance_at(vec3<f32>(0.0, R_GROUND + 0.01, 0.0), sun) * SUN_ILLUMINANCE * sun_up;
     // At night the moon lights the scene (sky.holo's moonlight), and the night sky glows a little.
-    let moonlight = g.light.rgb * night * 0.3;
-    let moon_sky = g.ambient.rgb * night * 0.25;
+    // sky.holo's light is the sun's colour through twilight and the moon's only once it is dark.
+    let moon = ss(0.55, 1.0, night);
+    let moonlight = g.light.rgb * moon * 0.3;
+    let moon_sky = g.ambient.rgb * moon * 0.25;
     if (which == 0) {
         let moon_side = step(sun.y, -0.052);
         return vec4<f32>(mix(sunlight, moonlight, moon_side), 1.0);

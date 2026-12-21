@@ -43,7 +43,7 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
     let h = hash2(id);
     let star = ss(0.18, 0.0, length(fract(cell) - 0.5)) * step(0.985, h) * (hash2(id + 3.3) * 1.6 + 0.3);
     sky += vec3<f32>(star) * 0.25 * g.light_dir.w * ss(0.05, 0.4, dir.y);
-    return vec4<f32>(sky, 0.0);
+    return vec4<f32>(balance(sky), 0.0);
 }
 
 struct OceanOut {
@@ -65,6 +65,6 @@ fn vs_ocean(@builtin(vertex_index) i: u32) -> OceanOut {
 @fragment
 fn fs_ocean(in: OceanOut) -> @location(0) vec4<f32> {
     let p = in.world;
-    let lit = water(p, 60.0, -1000.0, shadow(p, vec3<f32>(0.0, 1.0, 0.0)));
+    let lit = water(p, 60.0, -1000.0, shadow(p, vec3<f32>(0.0, 1.0, 0.0)), 0.0);
     return finish(lit, vec3<f32>(0.0), p);
 }

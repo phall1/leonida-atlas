@@ -79,9 +79,9 @@ def smooth(name, a, b, x):
     return node(name, "mul", name+"T2", name+"Shape")
 
 KEYS = [
-  (-18, (0.09,0.13,0.26), (0.003,0.006,0.02), (0.016,0.026,0.06), (0.03,0.045,0.09), 2.4),
+  (-18, (0.09,0.13,0.26), (0.003,0.006,0.02), (0.016,0.026,0.06), (0.03,0.045,0.09), 1.8),
   (-8, (0.12,0.15,0.3), (0.01,0.016,0.05), (0.08,0.05,0.11), (0.045,0.055,0.11), 2.2),
-  (-2, (0.7,0.24,0.1), (0.035,0.05,0.16), (0.75,0.28,0.17), (0.09,0.08,0.14), 1.7),
+  (-2, (0.7,0.24,0.1), (0.035,0.05,0.16), (0.75,0.28,0.17), (0.09,0.08,0.14), 2.8),
   (3, (2.6,1.05,0.38), (0.08,0.14,0.36), (1.15,0.52,0.27), (0.12,0.13,0.22), 1.05),
   (10, (3.1,1.85,0.95), (0.1,0.22,0.55), (0.95,0.72,0.55), (0.17,0.2,0.32), 0.9),
   (25, (3.4,3.0,2.5), (0.08,0.22,0.65), (0.55,0.68,0.85), (0.22,0.28,0.42), 0.82),
@@ -116,7 +116,7 @@ haze = node("haze", "mul", "hazeBoth", k(1/30000))
 node("aerosolLow", "sub", k(1.0), steps[4])
 node("aerosolLowScaled", "mul", "aerosolLow", k(0.6))
 node("aerosolBase", "add", "aerosolLowScaled", k(1.1))
-node("aerosolGolden", "mul", golden, k(0.3))
+node("aerosolGolden", "mul", golden, k(0.15))
 aerosol = node("aerosol", "add", "aerosolBase", "aerosolGolden")
 # The share of windows lit: most in the evening, few in the small hours, some again at dawn.
 node("fromNoonRaw", "add", "hoursWrapped", k(12.0))

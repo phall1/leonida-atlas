@@ -26,8 +26,10 @@ fn sky_radiance(dir: vec3<f32>) -> vec3<f32> {
     let d = normalize(vec3<f32>(dir.x, max(dir.y, 0.0), dir.z));
     let day = textureSampleLevel(sky_lut, lut_sampler, sky_uv(d), 0.0).rgb * SUN_ILLUMINANCE;
     let up = pow(max(d.y, 0.0), 0.45);
-    let night = mix(g.horizon.rgb, g.zenith.rgb, up) * g.light_dir.w * 0.5;
-    return day + night;
+    let night = mix(g.horizon.rgb, g.zenith.rgb, up) * ss(0.55, 1.0, g.light_dir.w) * 0.5;
+    // The city's lights glow in the low haze at night.
+    let city_glow = pal(29) * 0.004 * g.light_dir.w * ss(0.35, 0.0, d.y) * aerosol();
+    return day + night + city_glow;
 }
 
 // Irradiance from the sky (and the ground's bounce) on a face with normal `n`.
@@ -143,10 +145,13 @@ fn light(s: Surface, p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, shade: f32) -> Li
     let nv = dot(n, v);
     let f = fresnel_rough(nv, f0, s.rough);
     let r = reflect(-v, n);
-    // Rough surfaces reflect a blurred, dimmer sky; the horizon's when the reflection points down.
-    let reflected = mix(sky_radiance(r), light_texel(5), clamp(s.rough * 1.2, 0.0, 1.0));
-    let spec_occlusion = s.ao * ss(-0.25, 0.15, r.y);
-    out.ambient = (diffuse * sky_irradiance(n) * (1.0 - f) + f * reflected * spec_occlusion * (1.0 - s.rough * 0.6)) * s.ao;
+    // Rough surfaces reflect the sky blurred toward its average over the hemisphere (not the
+    // horizon's, which at dusk is a red band far brighter than the rest); reflections pointing
+    // down see the ground.
+    let sky_seen = mix(sky_radiance(r), light_texel(1) / PI, ss(0.15, 0.7, s.rough));
+    let ground_seen = light_texel(4) * 0.14 / PI;
+    let reflected = mix(ground_seen, sky_seen, ss(-0.12, 0.08, r.y));
+    out.ambient = (diffuse * sky_irradiance(n) * (1.0 - f) + f * reflected * (1.0 - s.rough * 0.6)) * s.ao;
     return out;
 }
 
@@ -155,8 +160,23 @@ fn light(s: Surface, p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, shade: f32) -> Li
 fn aerial(color: vec3<f32>, p: vec3<f32>) -> vec4<f32> {
     let t = air_transmittance(p);
     let dir = normalize(p - g.eye.xyz);
-    let air = sky_radiance(vec3<f32>(dir.x, max(dir.y, 0.0) * 0.5 + 0.01, dir.z));
-    return vec4<f32>(color * t + air * (1.0 - t), luma(t));
+    // The air between: lit like the sky toward the horizon while the sun is up. Once it has set,
+    // the low air is in the Earth's shadow and only the sky lights it (the horizon's colour
+    // comes from air hundreds of kilometres away, still in sunlight).
+    let sunlit = ss(-0.012, 0.02, g.sun_dir.y);
+    let shaded = light_texel(1) * 0.7 / PI;
+    let air = mix(shaded, sky_radiance(vec3<f32>(dir.x, max(dir.y, 0.0) * 0.5 + 0.01, dir.z)), sunlit);
+    return vec4<f32>(balance(color * t + air * (1.0 - t)), luma(t));
+}
+
+// A camera's white balance, most of the way to the light falling on the city: golden hour and
+// dusk stay warm instead of turning the whole frame maroon. Night is left alone (street lights
+// should stay sodium).
+fn balance(c: vec3<f32>) -> vec3<f32> {
+    let illuminant = light_texel(0) * 0.5 + light_texel(1) + light_texel(2);
+    let white = illuminant / max(luma(illuminant), 1e-6);
+    let strength = 0.7 * (1.0 - ss(0.5, 1.0, g.light_dir.w));
+    return c / mix(vec3<f32>(1.0), clamp(white, vec3<f32>(0.25), vec3<f32>(4.0)), strength);
 }
 
 // The colour a surface ends up with, and the share of it that ambient occlusion may darken.
@@ -194,20 +214,26 @@ fn wave_normal(p: vec2<f32>, dist: f32, calm: f32) -> vec3<f32> {
 // Water at world point `p` with `depth` metres below it and `shore` the signed distance to land
 // (negative offshore): the body's colour by depth, the sky's Fresnel reflection, the sun's
 // glint, and foam where the waves meet the shore.
-fn water(p: vec3<f32>, depth: f32, shore: f32, shade: f32) -> Lit {
+// `bed` is what lies under the water: clean sand on the coast, dark peat under lakes and the
+// Everglades, whose water is stained brown with tannin.
+fn water(p: vec3<f32>, depth: f32, shore: f32, shade: f32, inland: f32) -> Lit {
     let v = view_dir(p);
     let dist = length(g.eye.xyz - p);
     // Sheltered water (near land, shallow) is calmer.
     let calm = mix(0.55, 1.0, ss(2.0, 30.0, depth));
     let n = wave_normal(p.xz, dist, calm);
     let nv = max(dot(n, v), 0.0);
-    // The body: light scattered back from under the surface, turquoise over sand, navy offshore.
-    let murk = 1.0 - exp(-depth * 0.12);
-    let body = mix(pal(13), pal(14), murk);
+    // Under the surface: the sea bed seen through the water (red goes first, so shallows over
+    // sand turn turquoise), and light scattered back by the water itself, navy where it is deep.
     let sun = sun_light();
     let down = sun * max(g.light_dir.y, 0.0) * mix(1.0, shade, 0.7) + light_texel(1);
-    // Water sends back only a few per cent of the light that enters it.
-    let scatter = body * down * 0.1 / PI;
+    let absorb = mix(vec3<f32>(0.45, 0.085, 0.06), vec3<f32>(0.9, 1.2, 1.8), inland);
+    let through = exp(-absorb * depth * 2.0);
+    // Clean sand along the shore, darker sediment and seagrass further out; peat inland.
+    let bed = mix(pal(9) * mix(0.7, 0.16, ss(-12.0, -90.0, shore)), vec3<f32>(0.05, 0.04, 0.025), inland);
+    let murk = 1.0 - exp(-depth * 0.09);
+    let volume = mix(mix(pal(13), pal(14), murk) * 0.07, vec3<f32>(0.012, 0.01, 0.006), inland);
+    let scatter = (bed * through + volume * (1.0 - through)) * down / PI;
     let r = reflect(-v, n);
     let reflected = sky_radiance(vec3<f32>(r.x, abs(r.y), r.z));
     let f = 0.02 + 0.98 * pow(1.0 - nv, 5.0);

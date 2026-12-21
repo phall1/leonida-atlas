@@ -53,9 +53,9 @@ fn agx(color: vec3<f32>) -> vec3<f32> {
 
 // The look (a little more contrast and saturation than AgX's base), then back to linear.
 fn agx_finish(v: vec3<f32>) -> vec3<f32> {
-    let l = dot(v, vec3<f32>(0.2126, 0.7152, 0.0722));
-    let punch = pow(max(v, vec3<f32>(0.0)), vec3<f32>(1.12));
-    let looked = vec3<f32>(l) + (punch - vec3<f32>(l)) * 1.18;
+    let punch = pow(max(v, vec3<f32>(0.0)), vec3<f32>(1.22));
+    let l = dot(punch, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let looked = vec3<f32>(l) + (punch - vec3<f32>(l)) * 1.1;
     let outset = mat3x3<f32>(
         1.19687900512017, -0.0528968517574562, -0.0529716355144438,
         -0.0980208811401368, 1.15190312990417, -0.0980434501171241,

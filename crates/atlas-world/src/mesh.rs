@@ -111,7 +111,9 @@ pub fn terrain(tile: &Tile) -> Vec<TerrainVertex> {
             let (x, y) = (ox + i as f64 * step, oy + j as f64 * step);
             let h = tile.height_at(x, y);
             let f = |k| tile.field_sample(k, i, j);
-            let wet = f(0) < 0.0;
+            // Water where the fields say so, and wherever the ground lies below the sea (a
+            // coast drawn a little off its heights would otherwise leave pits under the sea).
+            let wet = f(0) < 0.0 || h < -0.3;
             let top = if wet { h.max(0.0) } else { h };
             surface[j * n + i] = top;
             vertices.push(TerrainVertex {

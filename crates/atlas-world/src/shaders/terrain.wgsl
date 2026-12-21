@@ -29,6 +29,29 @@ fn vs_terrain(v: TerrainIn) -> TerrainOut {
     return out;
 }
 
+// A Voronoi patchwork: x a stable number per cell, y the distance to the cell's edge (cells).
+fn lots(q: vec2<f32>) -> vec2<f32> {
+    let base = floor(q);
+    var best = 9.0;
+    var second = 9.0;
+    var id = 0.0;
+    for (var j = -1; j <= 1; j++) {
+        for (var i = -1; i <= 1; i++) {
+            let c = base + vec2<f32>(f32(i), f32(j));
+            let o = vec2<f32>(hash2(c), hash2(c + 19.7)) * 0.8 + 0.1;
+            let d = length(q - c - o);
+            if (d < best) {
+                second = best;
+                best = d;
+                id = hash2(c + 7.3);
+            } else if (d < second) {
+                second = d;
+            }
+        }
+    }
+    return vec2<f32>(id, (second - best) * 0.5);
+}
+
 // Tilts normal `n` by a height gradient `d` (metres per metre along world x and z).
 fn bump(n: vec3<f32>, d: vec2<f32>) -> vec3<f32> {
     return normalize(n - vec3<f32>(d.x, 0.0, d.y));
@@ -54,11 +77,21 @@ fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
     let wet = ss(-10.0, 10.0, in.extra.x + n1 * 12.0);
     let shore_sand = ss(16.0, 3.0, land) * (1.0 - urban * 0.8);
     let beachy = max(sand, shore_sand);
-    let scrub = mix(pal(0), pal(1), grain * 0.5 + 0.5);
+    let scrub = mix(pal(0), pal(1), grain * 0.35 + 0.5);
     let canopy = mix(pal(2), pal(3), ss(-0.4, 0.6, n3 + n2 * 0.6));
     let marsh = mix(pal(4), pal(5), ss(0.1, 0.5, n2 + n1 * 0.5));
     let paving = mix(pal(7), pal(8), ss(-0.5, 0.6, n3));
-    let city = mix(paving, pal(6), ss(0.35, 0.6, n2) * 0.6);
+    // City ground is a patchwork of lots: paving, parking asphalt, lawn and gravel, each lot
+    // its own, fading to their average where a pixel spans several.
+    let lot = lots(p.xz / 45.0);
+    let lot_kind = lot.x;
+    let lot_detail = ss(9.0, 3.0, px);
+    var lot_albedo = mix(pal(7), pal(8), fract(lot_kind * 7.0));
+    lot_albedo = select(lot_albedo, mix(pal(23), pal(24), 0.5) * 1.6, lot_kind > 0.55 && lot_kind < 0.7);
+    lot_albedo = select(lot_albedo, mix(paving, pal(6), 0.35), lot_kind >= 0.7 && lot_kind < 0.84);
+    lot_albedo = select(lot_albedo, mix(pal(8), pal(10), 0.4), lot_kind >= 0.84);
+    // Only a hint of the patchwork: lots differ, but no one lot should stand out.
+    let city = mix(paving, lot_albedo, 0.4 * lot_detail) * (0.92 + 0.16 * (n3 * 0.5 + 0.5));
     // Sand darkens and glosses where the swash wets it.
     let swash = ss(6.0, 1.0, land) * (1.0 - urban);
     let beach = mix(pal(9), pal(10), swash);
@@ -96,8 +129,10 @@ fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
     let glow = pal(29) * urban * g.light_dir.w * 0.004 * (0.7 + 0.3 * n2);
     // Water: the sea (heights below 0 give its depth) and lakes (depth from the shore).
     let depth = max(in.extra.y, -land * 0.08);
-    let sea = water(p, depth, land, sh);
-    let is_water = ss(0.6, -0.6, land);
+    // Lakes, and water in the wetland (the Everglades), are inland: dark and tannin-stained.
+    let inland = max(ss(0.05, 0.5, in.extra.y), ss(-80.0, -10.0, in.extra.x));
+    let sea = water(p, depth, land, sh, inland);
+    let is_water = max(ss(0.6, -0.6, land), ss(0.3, 1.0, in.extra.y));
     var out: Lit;
     out.direct = mix(lit_land.direct, sea.direct, is_water);
     out.ambient = mix(lit_land.ambient, sea.ambient, is_water);
