@@ -23,6 +23,7 @@ use crate::palette::WorldPalette;
 use crate::shadow::Cascades;
 use crate::sky::{Sky, SkyState};
 use crate::stream::{Quadtree, Selection, TileState};
+use crate::trees;
 
 /// How the renderer is set up.
 #[derive(Clone, Debug)]
@@ -369,19 +370,52 @@ impl WorldRenderer {
         gpu.target(device, size);
         gpu.record_luts(encoder, sky.hours, sky.aerosol);
         let gpu = self.gpu.as_ref().expect("made above");
+        // Full trees on the finest tiles near the eye, crowns only beyond.
+        let eye = camera::eye(view);
+        let near_trees: Vec<(TileKey, bool)> = self
+            .selection
+            .draw
+            .iter()
+            .map(|k| {
+                let near = k.level >= 3
+                    && self
+                        .tree
+                        .as_ref()
+                        .is_some_and(|t| t.bounds(*k).distance(eye) < trees::NEAR);
+                (*k, near)
+            })
+            .collect();
         if strength > 0.0 {
             let tree = self.tree.as_ref();
             let tiles = &self.tiles;
             let features = &self.selection.features;
-            gpu.record_shadows(encoder, &|c| {
+            let reaches =
+                |c: usize, k: TileKey| tree.is_none_or(|t| cascades.reaches(c, &t.bounds(k)));
+            let draws = |c: usize| -> Vec<&TileBuffers> {
                 features
                     .iter()
-                    .filter(|k| tree.is_none_or(|t| cascades.reaches(c, &t.bounds(**k))))
+                    .filter(|k| reaches(c, **k))
                     .filter_map(|k| tiles.get(k)?.buffers.as_ref())
                     .collect()
-            });
+            };
+            // Trees cast only into the two nearest cascades, and only from near tiles.
+            let forests = |c: usize| -> Vec<(&TileBuffers, bool)> {
+                if c >= 2 {
+                    return Vec::new();
+                }
+                near_trees
+                    .iter()
+                    .filter(|(k, near)| *near && reaches(c, *k))
+                    .filter_map(|(k, _)| Some((tiles.get(k)?.buffers.as_ref()?, true)))
+                    .collect()
+            };
+            gpu.record_shadows(encoder, &draws, &forests);
         }
-        let (drawn, triangles) = record(gpu, encoder, &self.tiles, &self.selection);
+        let forest: Vec<(&TileBuffers, bool)> = near_trees
+            .iter()
+            .filter_map(|(k, near)| Some((self.tiles.get(k)?.buffers.as_ref()?, *near)))
+            .collect();
+        let (drawn, triangles) = record(gpu, encoder, &self.tiles, &self.selection, &forest);
         gpu.record_post(encoder);
         self.stats.drawn = drawn;
         self.stats.triangles = triangles;
@@ -398,6 +432,13 @@ impl WorldRenderer {
         let Some(gpu) = self.gpu.as_ref() else { return };
         let start = now_ms();
         while let Some(key) = self.queue.pop_front() {
+            // The ancestors own the larger roads and buildings over this tile: trees keep clear.
+            let ancestors: Vec<Arc<Tile>> = std::iter::successors(Some(key), |k| {
+                (k.level > 0).then(|| TileKey::new(k.level - 1, k.col / 2, k.row / 2))
+            })
+            .skip(1)
+            .filter_map(|k| Some(Arc::clone(&self.tiles.get(&k)?.tile)))
+            .collect();
             let Some(r) = self.tiles.get_mut(&key) else {
                 continue;
             };
@@ -405,7 +446,9 @@ impl WorldRenderer {
             let terrain = mesh::terrain(&tile);
             let roads = mesh::roads(&tile, &|x, y| tile.height_at(x, y));
             let buildings = mesh::buildings(&tile.buildings);
-            r.buffers = Some(gpu.upload(device, queue, &terrain, &roads, &buildings));
+            let others: Vec<&Tile> = ancestors.iter().map(|t| t.as_ref()).collect();
+            let forest = trees::place(&tile, &others);
+            r.buffers = Some(gpu.upload(device, queue, &terrain, &roads, &buildings, &forest));
             if let Some(t) = self.tree.as_mut() {
                 t.set_state(key, TileState::Ready);
             }
@@ -571,6 +614,7 @@ fn record(
     encoder: &mut g::CommandEncoder,
     tiles: &HashMap<TileKey, Resident>,
     selection: &Selection,
+    forest: &[(&TileBuffers, bool)],
 ) -> (usize, u64) {
     let target = gpu.target.as_ref().expect("sized before recording");
     let mut pass = encoder.begin_render_pass(&g::RenderPassDescriptor {
@@ -635,5 +679,7 @@ fn record(
             triangles += u64::from(*count / 3);
         }
     }
+    pass.set_pipeline(&gpu.tree);
+    gpu.draw_trees(&mut pass, forest);
     (ground.len(), triangles)
 }

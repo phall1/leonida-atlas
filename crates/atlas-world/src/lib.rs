@@ -26,6 +26,7 @@ pub mod scene;
 pub mod shadow;
 pub mod sky;
 pub mod stream;
+pub mod trees;
 
 use rune::compose::{Compositor, Frame};
 

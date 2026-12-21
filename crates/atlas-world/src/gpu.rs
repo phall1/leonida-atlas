@@ -14,6 +14,7 @@ use rune_gpu as g;
 
 use crate::mesh::{self, BuildingVertex, RoadVertex, TerrainVertex};
 use crate::palette::PALETTE_SLOTS;
+use crate::trees::{self, Forest, Shapes, TreeInstance, TreeVertex};
 
 /// The offscreen frame's colour format: HDR, tone mapped when painted. Alpha carries the share
 /// of each pixel's light that ambient occlusion may darken.
@@ -32,6 +33,7 @@ const LUT_SIZES: [[u32; 2]; 4] = [[256, 64], [32, 32], [192, 108], [6, 1]];
 const GLOBALS: &str = include_str!("shaders/globals.wgsl");
 const ATMOSPHERE: &str = include_str!("shaders/atmosphere.wgsl");
 const LIGHTING: &str = include_str!("shaders/lighting.wgsl");
+const TREE_SHAPE: &str = include_str!("shaders/tree_shape.wgsl");
 
 /// The frame's uniforms (`Globals` in `globals.wgsl`).
 #[repr(C)]
@@ -73,8 +75,17 @@ pub struct TileBuffers {
     pub terrain: g::Buffer,
     pub roads: Option<(g::Buffer, g::Buffer, u32)>,
     pub buildings: Option<(g::Buffer, g::Buffer, u32)>,
+    /// Trees standing on the tile's terrain.
+    pub trees: Option<TreeBuffers>,
     /// Bytes on the GPU.
     pub bytes: u64,
+}
+
+/// A tile's tree instances: palms first, then broadleaf.
+pub struct TreeBuffers {
+    pub instances: g::Buffer,
+    pub count: u32,
+    pub palms: u32,
 }
 
 /// The offscreen frame at one size, and the passes that read it.
@@ -112,6 +123,7 @@ struct Shadows {
     groups: Vec<g::BindGroup>,
     road: g::RenderPipeline,
     building: g::RenderPipeline,
+    tree: g::RenderPipeline,
 }
 
 pub struct Gpu {
@@ -126,6 +138,10 @@ pub struct Gpu {
     pub terrain: g::RenderPipeline,
     pub road: g::RenderPipeline,
     pub building: g::RenderPipeline,
+    pub tree: g::RenderPipeline,
+    tree_vertices: g::Buffer,
+    tree_indices: g::Buffer,
+    tree_shapes: Shapes,
     pub terrain_index: g::Buffer,
     pub terrain_index_count: u32,
     pub place: g::Buffer,
@@ -471,8 +487,12 @@ impl Gpu {
         }
         let luts = Luts {
             views: std::array::from_fn(lut_view),
-            groups: lut_groups.try_into().ok().expect("four"),
-            pipelines: lut_pipelines.try_into().ok().expect("four"),
+            groups: lut_groups
+                .try_into()
+                .unwrap_or_else(|_| unreachable!("four")),
+            pipelines: lut_pipelines
+                .try_into()
+                .unwrap_or_else(|_| unreachable!("four")),
             made_for: None,
         };
 
@@ -538,7 +558,25 @@ impl Gpu {
                 target: None,
             })
         };
+        let tree_shadow_module = module(
+            device,
+            "world tree shadow",
+            &[TREE_SHAPE, include_str!("shaders/tree_shadow.wgsl")],
+        );
+        let tree_attrs = tree_attributes();
+        let tree_buffers = tree_layouts(&tree_attrs);
+        let tree_shadow = shadow_pipes.make(Pipe {
+            label: "world shadow tree",
+            module: &tree_shadow_module,
+            entry: ("vs_tree_shadow", None),
+            buffers: &tree_buffers,
+            depth: Some(shadow_depth.clone()),
+            topology: g::PrimitiveTopology::TriangleList,
+            samples: 1,
+            target: None,
+        });
         let shadows = Shadows {
+            tree: tree_shadow,
             layers,
             buffers,
             groups,
@@ -579,6 +617,17 @@ impl Gpu {
         let terrain_module = scene("world terrain", include_str!("shaders/terrain.wgsl"));
         let road_module = scene("world road", include_str!("shaders/road.wgsl"));
         let building_module = scene("world building", include_str!("shaders/building.wgsl"));
+        let tree_module = module(
+            device,
+            "world tree",
+            &[
+                GLOBALS,
+                ATMOSPHERE,
+                LIGHTING,
+                TREE_SHAPE,
+                include_str!("shaders/tree.wgsl"),
+            ],
+        );
         let pipes = Pipes::new(device, "world", &[&world_layout]);
         use g::CompareFunction::{Always, GreaterEqual};
         let list = g::PrimitiveTopology::TriangleList;
@@ -634,6 +683,28 @@ impl Gpu {
             &building_buffers,
             depth(true, GreaterEqual),
             list,
+        );
+
+        let tree = scene_pipe(
+            "world tree",
+            &tree_module,
+            ("vs_tree", "fs_tree"),
+            &tree_buffers,
+            depth(true, GreaterEqual),
+            list,
+        );
+        let (shape_vertices, shape_indices, tree_shapes) = trees::shapes();
+        let tree_vertices = buffer(
+            device,
+            queue,
+            g::BufferUsages::VERTEX,
+            bytemuck::cast_slice(&shape_vertices),
+        );
+        let tree_indices = buffer(
+            device,
+            queue,
+            g::BufferUsages::INDEX,
+            bytemuck::cast_slice(&shape_indices),
         );
 
         // Ambient occlusion and bloom.
@@ -717,6 +788,10 @@ impl Gpu {
             terrain,
             road,
             building,
+            tree,
+            tree_vertices,
+            tree_indices,
+            tree_shapes,
             terrain_index,
             terrain_index_count: indices.len() as u32,
             place,
@@ -892,10 +967,12 @@ impl Gpu {
     }
 
     /// Draws each cascade's casters: `draws(cascade)` lists the tiles' (roads, buildings).
+    /// `forests(cascade)` lists the tiles whose trees cast into it, each with whether it is near.
     pub fn record_shadows<'a>(
         &self,
         encoder: &mut g::CommandEncoder,
         draws: &dyn Fn(usize) -> Vec<&'a TileBuffers>,
+        forests: &dyn Fn(usize) -> Vec<(&'a TileBuffers, bool)>,
     ) {
         for c in 0..CASCADES {
             let mut pass = encoder.begin_render_pass(&g::RenderPassDescriptor {
@@ -927,6 +1004,29 @@ impl Gpu {
                     pass.set_index_buffer(indices.slice(..), g::IndexFormat::Uint32);
                     pass.draw_indexed(0..*count, 0, 0..1);
                 }
+            }
+            pass.set_pipeline(&self.shadows.tree);
+            self.draw_trees(&mut pass, &forests(c));
+        }
+    }
+
+    /// Draws the trees of `tiles` with the bound pipeline: the full shapes on near tiles, crowns
+    /// only on the others.
+    pub fn draw_trees(&self, pass: &mut g::RenderPass<'_>, tiles: &[(&TileBuffers, bool)]) {
+        pass.set_vertex_buffer(0, self.tree_vertices.slice(..));
+        pass.set_index_buffer(self.tree_indices.slice(..), g::IndexFormat::Uint32);
+        for (t, near) in tiles
+            .iter()
+            .filter_map(|(b, near)| Some((b.trees.as_ref()?, *near)))
+        {
+            pass.set_vertex_buffer(1, t.instances.slice(..));
+            let lod = if near { 0 } else { 2 };
+            for (kind, range) in [(0, 0..t.palms), (1, t.palms..t.count)] {
+                if range.is_empty() {
+                    continue;
+                }
+                let (first, count) = self.tree_shapes.ranges[lod + kind];
+                pass.draw_indexed(first..first + count, 0, range);
             }
         }
     }
@@ -1019,6 +1119,7 @@ impl Gpu {
         terrain: &[TerrainVertex],
         roads: &mesh::Mesh<RoadVertex>,
         buildings: &mesh::Mesh<BuildingVertex>,
+        forest: &Forest,
     ) -> TileBuffers {
         use g::BufferUsages as B;
         let indexed = |vertices: &[u8], indices: &[u32]| {
@@ -1034,7 +1135,8 @@ impl Gpu {
             + size_of_val(&roads.vertices[..])
             + roads.indices.len() * 4
             + size_of_val(&buildings.vertices[..])
-            + buildings.indices.len() * 4;
+            + buildings.indices.len() * 4
+            + size_of_val(&forest.instances[..]);
         TileBuffers {
             terrain: buffer(device, queue, B::VERTEX, bytemuck::cast_slice(terrain)),
             roads: indexed(bytemuck::cast_slice(&roads.vertices), &roads.indices),
@@ -1042,7 +1144,42 @@ impl Gpu {
                 bytemuck::cast_slice(&buildings.vertices),
                 &buildings.indices,
             ),
+            trees: (!forest.is_empty()).then(|| TreeBuffers {
+                instances: buffer(
+                    device,
+                    queue,
+                    B::VERTEX,
+                    bytemuck::cast_slice(&forest.instances),
+                ),
+                count: forest.instances.len() as u32,
+                palms: forest.palms as u32,
+            }),
             bytes: bytes as u64,
         }
     }
+}
+
+type TreeAttributes = ([g::VertexAttribute; 3], [g::VertexAttribute; 2]);
+
+fn tree_attributes() -> TreeAttributes {
+    (
+        g::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2],
+        g::vertex_attr_array![3 => Float32x3, 4 => Float32x4],
+    )
+}
+
+/// The tree shapes (per vertex) and their instances (per instance).
+fn tree_layouts(attrs: &TreeAttributes) -> [Option<g::VertexBufferLayout<'_>>; 2] {
+    [
+        Some(g::VertexBufferLayout {
+            array_stride: size_of::<TreeVertex>() as u64,
+            step_mode: g::VertexStepMode::Vertex,
+            attributes: &attrs.0,
+        }),
+        Some(g::VertexBufferLayout {
+            array_stride: size_of::<TreeInstance>() as u64,
+            step_mode: g::VertexStepMode::Instance,
+            attributes: &attrs.1,
+        }),
+    ]
 }
