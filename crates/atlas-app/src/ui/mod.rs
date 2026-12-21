@@ -141,14 +141,32 @@ fn search_row(s: &State, k: K, desktop: bool) -> El {
     .on_edit(|s: &mut State| &mut s.search)
     .on_input_change(|s: &mut State, _: &mut Tx| s.typed())
     .on_input_key(|s: &mut State, e: &rune::KeyEvent, tx: &mut Tx| {
-        if e.key != rune::Key::Escape {
-            return false;
+        let by = match e.key {
+            rune::Key::Escape => {
+                tx.blur();
+                s.go_back();
+                return true;
+            }
+            // Shift+Enter frames every result; Enter opens the focused one.
+            rune::Key::Enter if e.mods.shift => {
+                s.submit();
+                return true;
+            }
+            rune::Key::Enter => {
+                s.open_focused();
+                return true;
+            }
+            rune::Key::Down => 1,
+            rune::Key::Up => -1,
+            _ => return false,
+        };
+        s.results_move(by);
+        if let Some(key) = s.focused_row_key() {
+            tx.scroll_into_view(key);
         }
-        tx.blur();
-        s.go_back();
         true
     })
-    .on_submit(|s: &mut State, _| s.submit());
+    .on_submit(|s: &mut State, _| s.open_focused());
     let clear = if s.search.text.is_empty() {
         let hint = if desktop {
             text("/")
