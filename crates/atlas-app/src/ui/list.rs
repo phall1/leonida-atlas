@@ -601,7 +601,7 @@ fn metric(s: &State, k: K, v: &ListView, e: &Entity) -> El {
                 .gap(5.0)
                 .items_end()
                 .child(figure(format!("{n:.1}")))
-                .child(bar(k, (n / 10.0) as f32, tone, 3.0)),
+                .child(bar(k, (n / 10.0) as f32, k.ui.text3, 2.0)),
             None => unknown(),
         },
         Metric::Money(lo, hi) => match (num(lo), hi.and_then(num)) {
@@ -635,7 +635,7 @@ fn metric(s: &State, k: K, v: &ListView, e: &Entity) -> El {
                 .gap(5.0)
                 .items_end()
                 .child(trailing(k, format!("{found}/{total}")))
-                .child(bar(k, found as f32 / total as f32, tone, 3.0))
+                .child(bar(k, found as f32 / total as f32, tone, 2.0))
         }
     }
 }

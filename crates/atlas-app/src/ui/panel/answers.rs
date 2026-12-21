@@ -203,9 +203,17 @@ pub(super) fn planner(s: &State, k: K, plan: &atlas_core::planner::PlannerResult
             "What a chapter opens up, ranked",
             s.current_route().to_url(),
         ))
-        .child(chapter_plates(s, k));
+        .child(
+            col().w_full().gap(10.0).child(chapter_plates(s, k)).child(footnote(
+                k,
+                format!(
+                    "Records a source puts after chapter {} are left out. Most have no sourced chapter; they stay in, unconfirmed.",
+                    s.chapter
+                ),
+            )),
+        );
     for section in plan.sections.iter().filter(|s| !s.candidates.is_empty()) {
-        c = c.child(plan_section(s, k, section));
+        c = c.child(plan_section(k, section));
     }
     for note in &plan.unknowns {
         c = c.child(
@@ -226,18 +234,7 @@ pub(super) fn planner(s: &State, k: K, plan: &atlas_core::planner::PlannerResult
     c
 }
 
-/// A section's note, and for cars what the chapter left out.
-fn section_note(s: &State, kind: &str, note: &str) -> String {
-    match kind {
-        "hypercar" | "truck" => format!(
-            "{note} Cars a source puts after chapter {} are left out; cars no source dates stay in, unconfirmed.",
-            s.chapter
-        ),
-        _ => note.to_owned(),
-    }
-}
-
-fn plan_section(s: &State, k: K, section: &atlas_core::planner::Section) -> El {
+fn plan_section(k: K, section: &atlas_core::planner::Section) -> El {
     let aside =
         (section.total > section.candidates.len() as u64).then(|| section.total.to_string());
     let mut list = col().w_full().px(4.0);
@@ -249,7 +246,7 @@ fn plan_section(s: &State, k: K, section: &atlas_core::planner::Section) -> El {
         .gap(4.0)
         .child(section_head(k, format::plan_section(&section.kind), aside))
         .child(
-            text(section_note(s, &section.kind, &section.note))
+            text(section.note.clone())
                 .font(k.small())
                 .color(k.ui.subtle)
                 .wrap()
@@ -266,20 +263,17 @@ fn fact_num(cand: &atlas_core::planner::Candidate, key: &str) -> Option<f64> {
         .and_then(|f| f.value.as_num())
 }
 
-/// A candidate's quiet line: for cars, the chapter a source gives (or that none does).
+/// A candidate's quiet line: for cars, the chapter a source gives; for trucks, their seats.
 fn plan_sub(kind: &str, cand: &atlas_core::planner::Candidate) -> Option<String> {
-    let chapter = match fact_num(cand, "availableFromChapter") {
-        Some(c) => format!("From chapter {c}"),
-        None => "Chapter not on record".to_owned(),
-    };
-    match kind {
-        "hypercar" => Some(chapter),
-        "truck" => {
-            let seats = fact_num(cand, "seats").map(|n| format!("{n} seats"));
-            Some([Some(chapter), seats].into_iter().flatten().collect::<Vec<_>>().join(", "))
-        }
-        _ => None,
+    if kind != "hypercar" && kind != "truck" {
+        return None;
     }
+    let chapter = fact_num(cand, "availableFromChapter").map(|c| format!("From chapter {c}"));
+    let seats = fact_num(cand, "seats")
+        .filter(|_| kind == "truck")
+        .map(|n| format!("{n} seats"));
+    let parts: Vec<String> = [chapter, seats].into_iter().flatten().collect();
+    (!parts.is_empty()).then(|| parts.join(", "))
 }
 
 /// The value at a candidate's end. Trucks rank by cargo; where no source gives it, that says so
@@ -311,18 +305,20 @@ fn plan_row(k: K, kind: &str, cand: &atlas_core::planner::Candidate) -> El {
 
 // ---------------------------------------------------------------- best car
 
-fn reach_text(a: &crate::best::Assessment) -> String {
+/// Only what sets a car apart: a sourced chapter, or that no spawn is mapped. Undated is the
+/// rule, said once under the list.
+fn reach_text(a: &crate::best::Assessment) -> Option<String> {
     use crate::best::Reach;
     match a.reach {
-        Reach::Dated => format!("From chapter {}", a.chapter.unwrap_or(1.0)),
-        Reach::Spawns => "Chapter not on record".to_owned(),
-        Reach::Unknown => "Chapter and spawns not on record".to_owned(),
+        Reach::Dated => a.chapter.map(|c| format!("From chapter {c}")),
+        Reach::Spawns => None,
+        Reach::Unknown => Some("No spawn mapped".to_owned()),
     }
 }
 
 fn best_meta(a: &crate::best::Assessment) -> String {
     [
-        Some(reach_text(a)),
+        reach_text(a),
         (a.spawns > 0).then(|| spawns_text(a.spawns as f64)),
         a.tracker.as_ref().map(|t| match t.as_str() {
             "None" => "No tracker".to_owned(),
@@ -554,10 +550,15 @@ pub(super) fn hunt_row(s: &State, k: K, h: &PlaceHit) -> El {
         });
     let open = h.place.id.clone();
     let sub = distance_from(s.me, place_xy(h)).map(format::distance);
+    let routed = s.hunt_target.as_deref() == Some(h.place.id.as_str());
     let mut r = press_row(k, format!("hunt/{open}"), name.clone())
         .on_press(move |s: &mut State| s.open_place(&open))
-        .child(two_lines(k, &name, sub))
-        .child(check);
+        .child(two_lines(k, &name, sub));
+    if routed {
+        // The place being routed to: the route's own colour.
+        r = r.child(glyph(&icons::ROUTE, 18.0, k.ui.signal).label("Routing here"));
+    }
+    r = r.child(check);
     if found {
         r = r.opacity(0.55);
     }

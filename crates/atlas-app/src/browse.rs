@@ -84,7 +84,7 @@ pub const LISTS: &[ListKind] = &[
         sorts: &[
             by("Fastest", "speedRating", true),
             BY_NAME,
-            by("Quickest off the line", "accelerationRating", true),
+            by("Acceleration", "accelerationRating", true),
             by("Most spawns", "spawnCount", true),
             by("Sell value", "sellValue", true),
         ],
