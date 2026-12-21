@@ -447,10 +447,12 @@ fn first_view(src: &Sources) -> Vec<Item> {
     recent.chain(actions).chain(lists(Group::Lists)).collect()
 }
 
+/// Every type's list; under "Browse a type" the head already says they are lists.
 fn lists(group: Group) -> impl Iterator<Item = Item> {
+    let sub = if group == Group::Types { "" } else { "List" };
     LISTS
         .iter()
-        .map(move |l| Item::new(group, l.title, "List", Action::List(l.kind.to_owned())))
+        .map(move |l| Item::new(group, l.title, sub, Action::List(l.kind.to_owned())))
 }
 
 /// A title matched, else its other words, a good deal lower: a hidden word must not beat a
