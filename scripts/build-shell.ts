@@ -6,7 +6,7 @@
  *
  *   bun scripts/build-shell.ts
  */
-import { type Pt, signedArea, simplifyLine, simplifyRing } from "./basemap/geometry.ts"
+import { type Pt, signedArea, simplifyLine, simplifyRing } from "../pipeline/basemap/geometry.ts"
 import { SHELL_BOUNDS } from "../src/web/shell.ts"
 
 type Geometry = { readonly type: string; readonly coordinates: any }
@@ -14,7 +14,7 @@ type Collection = { readonly features: ReadonlyArray<{ readonly properties: Reco
 
 const root = new URL("../", import.meta.url).pathname
 const METRES_PER_DEGREE = 111_319.490_793
-const read = async (file: string) => (await Bun.file(`${root}public/basemap/${file}`).json()) as Collection
+const read = async (file: string) => (await Bun.file(`${root}data/basemap/${file}`).json()) as Collection
 
 /** Degrees to SVG units: game metres / 10 from the top-left of the bounds, y down. */
 const UNIT = 10

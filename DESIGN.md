@@ -113,7 +113,7 @@ Decided December 2026, after a rainbow of filled discs (yellow star, red $,
 green car, purple bus) was judged cheesy. Categories get seven muted tones,
 desaturated and of about the same lightness (CIE L* 67–74, chroma under 30),
 so no layer shouts over another. Related layers share a tone; the glyph tells
-them apart. A layer declares a tone, not a colour (`scripts/build/taxonomy.ts`);
+them apart. A layer declares a tone, not a colour (`pipeline/build/taxonomy.ts`);
 each theme says what the tone looks like, so a theme recolours every layer
 without rebuilding the data. The API carries `tone` and, for clients that
 predate it, `color` (the tone in night). The web reads `var(--tone-<tone>)`,

@@ -40,15 +40,18 @@ Each fact is `{key, value, status, source}`, with status `confirmed`, `community
 
 ## Develop
 
+The runtime is being rewritten in Rust (`docs/REWRITE.md`). The data pipeline stays on Bun under `pipeline/` and writes `data/`:
+
 ```sh
 bun install
-bun run serve    # API + MCP on :8791
-bun run dev      # app on :5173
-bun run check    # types, lint, tests
-bun run deploy
+bun run data:fetch       # upstream sources into .cache/sources
+bun run data:build       # data/atlas.json, data/roads.json
+bun run basemap:build    # data/basemap/*.geojson
+bun run world:build      # data/world/map (2D packs), data/world/3d (3D tiles)
+bun run pipeline:check   # types, lint, data tests
 ```
 
-Data: `bun run data:fetch`, then `bun run data:build`. Sources are registered in `scripts/sources.ts`. Hand-curated places go in `data/curated/*.json` and building footprints in `data/buildings/*.json` (`bun run buildings:import`), both validated by CI. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Sources are registered in `pipeline/sources.ts`. Hand-curated places go in `data/curated/*.json` and building footprints in `data/buildings/*.json` (`bun run buildings:import`), both validated by CI. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Stack: Effect 4, Bun, a custom WebGL2 map engine, Cloudflare Workers with a SQLite Durable Object, deployed by Alchemy. `src/domain` is the single contract for the API, MCP and web client.
 
