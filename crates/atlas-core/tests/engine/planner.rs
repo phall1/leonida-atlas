@@ -474,3 +474,27 @@ fn an_access_filter_evaluates_inventory_before_paging_and_ranking() {
 fn unknown_values_are_null_not_zero() {
     assert!(FactValue::Null.is_null());
 }
+
+#[test]
+fn a_chapter_plan_leaves_out_cars_sourced_for_a_later_chapter() {
+    let ids = |n: f64, kind: &str| -> Vec<String> {
+        let result = atlas().plan(&PlannerParams {
+            goal: "chapter-plan".into(),
+            state: Some(chapter(n)),
+            limit: Some(50.0),
+            ..Default::default()
+        });
+        section(&result, kind)
+            .candidates
+            .iter()
+            .map(|c| c.id.clone())
+            .collect()
+    };
+    // The Thrax is sourced as available from chapter 3.
+    assert!(!ids(1.0, "hypercar").contains(&"vehicle:thrax".to_owned()));
+    assert!(!ids(2.0, "hypercar").contains(&"vehicle:thrax".to_owned()));
+    assert_eq!(ids(3.0, "hypercar")[0], "vehicle:thrax");
+    // No source gives a truck's chapter: they stay, conditional, rather than vanish.
+    let trucks = ids(1.0, "truck");
+    assert!(!trucks.is_empty());
+}
