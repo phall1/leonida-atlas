@@ -179,13 +179,13 @@ fn mix_clamped(a: f32, b: f32, t: f32) -> f32 {
 }
 
 // A place: a small dot of its tone, then a blip (plate, rim, centre) from its icon zoom.
-// meta is layer | tier << 8; state bit 0 hides it (decluttered), bit 1 dims it.
+// info is layer | tier << 8; state bit 0 hides it (decluttered), bit 1 dims it.
 @vertex
 fn point_vs(@builtin(vertex_index) vi: u32, @location(0) pos: vec2<f32>, @location(1) color: vec4<f32>,
-            @location(2) meta: u32, @location(3) state: u32) -> PointOut {
+            @location(2) info: u32, @location(3) state: u32) -> PointOut {
     var out: PointOut;
-    let layer = meta & 255u;
-    let tier = (meta >> 8u) & 255u;
+    let layer = info & 255u;
+    let tier = (info >> 8u) & 255u;
     var c = frame.vp * vec4<f32>(pos, 0.0, 1.0);
     if c.w < 0.5 || ((frame.layers >> layer) & 1u) == 0u || (state & 1u) == 1u {
         out.position = offscreen();
