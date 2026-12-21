@@ -107,7 +107,9 @@ pub struct Live {
     pub things: EntityPage,
     /// "… near me": sorted by distance from the player.
     pub near_me: bool,
-    pub ms: f64,
+    /// The lines the sidebar shows, ranked (`command::live_items`), and the focused row.
+    pub items: Vec<crate::command::Item>,
+    pub focus: usize,
 }
 
 pub struct State {
@@ -1154,7 +1156,6 @@ pub fn is_near_me(q: &str) -> bool {
 
 /// Everything a few typed words answer: the places, the goal behind them, the records.
 pub fn live(atlas: &Atlas, raw: &str, me: Option<Point>) -> Live {
-    let start = platform::now_ms();
     let near_me = is_near_me(raw) && me.is_some();
     let q = if near_me {
         raw.to_lowercase().replace("near me", " ").trim().to_owned()
@@ -1201,11 +1202,12 @@ pub fn live(atlas: &Atlas, raw: &str, me: Option<Point>) -> Live {
     Live {
         query: raw.to_owned(),
         intent: intent_for(raw),
+        items: crate::command::live_items(atlas, &q, &search, &suggest),
         search,
         suggest,
         things,
         near_me,
-        ms: platform::now_ms() - start,
+        focus: 0,
     }
 }
 

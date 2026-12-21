@@ -64,7 +64,6 @@ pub struct Compare {
 pub struct Palette {
     pub items: Vec<Item>,
     pub active: usize,
-    pub ms: f64,
 }
 
 /// Markers a list lights on the map at most, from its first rows: the top of what it answers,
@@ -313,7 +312,6 @@ impl State {
         let mut p = Palette {
             items: Vec::new(),
             active: 0,
-            ms: 0.0,
         };
         p.items = self.palette_items("");
         self.palette = Some(Box::new(p));
@@ -349,16 +347,16 @@ impl State {
         } else {
             Vec::new()
         };
-        let records: Vec<Entity> = Vec::new();
-        let all = &atlas.data().entities;
-        let records = if q.trim().is_empty() { &records } else { all };
+        let hidden = command::hidden_records(atlas, q);
         command::rank(
             q,
             &command::Sources {
                 offers: &offers,
-                records,
+                records: &atlas.data().entities,
+                hidden: &hidden,
                 places: &places,
                 recent: &self.palette_recent,
+                wide: false,
             },
         )
     }
@@ -368,12 +366,10 @@ impl State {
             return;
         }
         let q = self.palette_edit.text.clone();
-        let start = platform::now_ms();
         let items = self.palette_items(&q);
         if let Some(p) = &mut self.palette {
             p.items = items;
             p.active = 0;
-            p.ms = platform::now_ms() - start;
         }
     }
 
@@ -637,7 +633,7 @@ mod tests {
         };
         s.open_palette();
         assert!(!s.palette.as_ref().unwrap().items.is_empty());
-        s.palette_edit = TextEdit::new("flamingos");
+        s.palette_edit = TextEdit::new("show flamingos");
         s.palette_typed();
         s.palette_run(None);
         assert!(s.palette.is_none());
