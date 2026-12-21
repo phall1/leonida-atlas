@@ -1,0 +1,22 @@
+{
+  "origin": {
+    "x": -3584,
+    "y": 768
+  },
+  "quant": 0.5,
+  "lo": {
+    "file": "lo.80e3038f1c86.bin",
+    "bytes": 404540,
+    "gzip": 168667
+  },
+  "hi": {
+    "file": "hi.0fe5e5c8d3d6.bin",
+    "bytes": 1893600,
+    "gzip": 775284
+  },
+  "ids": {
+    "file": "ids.e354bfbac3a8.bin",
+    "bytes": 1023876,
+    "gzip": 213396
+  }
+}
