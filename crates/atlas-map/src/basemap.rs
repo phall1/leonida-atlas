@@ -54,7 +54,13 @@ pub enum LineClass {
 }
 
 impl LineClass {
-    pub const ALL: [LineClass; 5] = [LineClass::Coast, LineClass::Major, LineClass::Minor, LineClass::Track, LineClass::Path];
+    pub const ALL: [LineClass; 5] = [
+        LineClass::Coast,
+        LineClass::Major,
+        LineClass::Minor,
+        LineClass::Track,
+        LineClass::Path,
+    ];
 
     /// The class a road's GeoJSON `class` names (`major`, `minor`, `track`), or `path`.
     pub fn from_name(name: &str) -> Option<LineClass> {
@@ -134,7 +140,9 @@ impl Basemap {
         }
         let version = r.u32()?;
         if version != VERSION {
-            return Err(BasemapError(format!("version {version}, expected {VERSION}")));
+            return Err(BasemapError(format!(
+                "version {version}, expected {VERSION}"
+            )));
         }
         let origin = (r.f64()?, r.f64()?);
         let quant = r.f32()?;
@@ -151,7 +159,16 @@ impl Basemap {
             let n = r.u32()? as usize;
             *lengths = (0..n).map(|_| r.u32()).collect::<Result<_, _>>()?;
         }
-        let map = Basemap { origin, quant, bounds, land, cover, cover_ranges, line_points, line_lengths };
+        let map = Basemap {
+            origin,
+            quant,
+            bounds,
+            land,
+            cover,
+            cover_ranges,
+            line_points,
+            line_lengths,
+        };
         map.check()?;
         Ok(map)
     }
@@ -159,7 +176,10 @@ impl Basemap {
     /// Encodes `basemap.bin`; fails when a position doesn't fit the format.
     pub fn to_bytes(&self) -> Result<Vec<u8>, BasemapError> {
         self.check()?;
-        let mut w = Writer { out: Vec::new(), quant: self.quant };
+        let mut w = Writer {
+            out: Vec::new(),
+            quant: self.quant,
+        };
         w.out.extend_from_slice(MAGIC);
         w.u32(VERSION);
         for v in [self.origin.0, self.origin.1] {
@@ -192,12 +212,23 @@ impl Basemap {
                 return Err(BasemapError(format!("{name} mesh has a bad index")));
             }
         }
-        if self.cover_ranges.iter().any(|&(s, c)| (s + c) as usize > self.cover.indices.len()) {
+        if self
+            .cover_ranges
+            .iter()
+            .any(|&(s, c)| (s + c) as usize > self.cover.indices.len())
+        {
             return Err(BasemapError("cover range past the mesh".into()));
         }
-        let total: u64 = self.line_lengths.iter().flatten().map(|&n| u64::from(n)).sum();
+        let total: u64 = self
+            .line_lengths
+            .iter()
+            .flatten()
+            .map(|&n| u64::from(n))
+            .sum();
         if total != self.line_points.len() as u64 {
-            return Err(BasemapError("polylines don't add up to the line pool".into()));
+            return Err(BasemapError(
+                "polylines don't add up to the line pool".into(),
+            ));
         }
         Ok(())
     }
@@ -210,7 +241,11 @@ struct Reader<'a> {
 
 impl Reader<'_> {
     fn take(&mut self, n: usize) -> Result<&[u8], BasemapError> {
-        let end = self.at.checked_add(n).filter(|&e| e <= self.bytes.len()).ok_or_else(|| BasemapError("truncated".into()))?;
+        let end = self
+            .at
+            .checked_add(n)
+            .filter(|&e| e <= self.bytes.len())
+            .ok_or_else(|| BasemapError("truncated".into()))?;
         let s = &self.bytes[self.at..end];
         self.at = end;
         Ok(s)
@@ -234,16 +269,32 @@ impl Reader<'_> {
 
     fn points(&mut self, quant: f32) -> Result<Vec<[f32; 2]>, BasemapError> {
         let n = self.u32()? as usize;
-        let raw = self.take(n.checked_mul(4).ok_or_else(|| BasemapError("too many points".into()))?)?;
+        let raw = self.take(
+            n.checked_mul(4)
+                .ok_or_else(|| BasemapError("too many points".into()))?,
+        )?;
         let unit = |b: &[u8]| f32::from(i16::from_le_bytes([b[0], b[1]])) * quant;
-        Ok(raw.as_chunks::<4>().0.iter().map(|c| [unit(&c[..2]), unit(&c[2..])]).collect())
+        Ok(raw
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| [unit(&c[..2]), unit(&c[2..])])
+            .collect())
     }
 
     fn mesh(&mut self, quant: f32) -> Result<Mesh, BasemapError> {
         let positions = self.points(quant)?;
         let n = self.u32()? as usize;
-        let raw = self.take(n.checked_mul(4).ok_or_else(|| BasemapError("too many indices".into()))?)?;
-        let indices = raw.as_chunks::<4>().0.iter().map(|&c| u32::from_le_bytes(c)).collect();
+        let raw = self.take(
+            n.checked_mul(4)
+                .ok_or_else(|| BasemapError("too many indices".into()))?,
+        )?;
+        let indices = raw
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&c| u32::from_le_bytes(c))
+            .collect();
         Ok(Mesh { positions, indices })
     }
 }
@@ -261,7 +312,10 @@ impl Writer {
     fn unit(&self, v: f32) -> Result<i16, BasemapError> {
         let q = (v / self.quant).round();
         if q < f32::from(i16::MIN) || q > f32::from(i16::MAX) {
-            return Err(BasemapError(format!("{v} m from the origin doesn't fit at {} m per unit", self.quant)));
+            return Err(BasemapError(format!(
+                "{v} m from the origin doesn't fit at {} m per unit",
+                self.quant
+            )));
         }
         Ok(q as i16)
     }
@@ -293,10 +347,22 @@ mod tests {
             origin: (100.0, -50.0),
             quant: 0.5,
             bounds: Bounds::new(0.0, -150.0, 200.0, 50.0),
-            land: Mesh { positions: vec![[-50.0, -50.0], [50.0, -50.0], [50.0, 50.0], [-50.0, 50.0]], indices: vec![0, 1, 2, 0, 2, 3] },
-            cover: Mesh { positions: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]], indices: vec![0, 1, 2] },
+            land: Mesh {
+                positions: vec![[-50.0, -50.0], [50.0, -50.0], [50.0, 50.0], [-50.0, 50.0]],
+                indices: vec![0, 1, 2, 0, 2, 3],
+            },
+            cover: Mesh {
+                positions: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]],
+                indices: vec![0, 1, 2],
+            },
             cover_ranges: [(0, 3), (3, 0), (3, 0), (3, 0)],
-            line_points: vec![[-50.0, -50.0], [50.0, -50.0], [0.0, 0.0], [10.5, 3.0], [20.0, 0.0]],
+            line_points: vec![
+                [-50.0, -50.0],
+                [50.0, -50.0],
+                [0.0, 0.0],
+                [10.5, 3.0],
+                [20.0, 0.0],
+            ],
             line_lengths: [vec![2], vec![3], vec![], vec![], vec![]],
         }
     }

@@ -55,7 +55,11 @@ pub fn serialize_js_number<S: Serializer>(v: f64, s: S) -> Result<S::Ok, S::Erro
         }
         return s.serialize_i64(v as i64);
     }
-    if v.is_finite() { s.serialize_f64(v) } else { s.serialize_unit() }
+    if v.is_finite() {
+        s.serialize_f64(v)
+    } else {
+        s.serialize_unit()
+    }
 }
 
 impl Serialize for Num {
@@ -96,7 +100,11 @@ pub fn js_number_string(n: f64) -> String {
         return "NaN".into();
     }
     if n.is_infinite() {
-        return if n > 0.0 { "Infinity".into() } else { "-Infinity".into() };
+        return if n > 0.0 {
+            "Infinity".into()
+        } else {
+            "-Infinity".into()
+        };
     }
     if n == 0.0 {
         return "0".into();
@@ -113,7 +121,14 @@ fn shortest_digits(n: f64) -> (String, i32) {
     let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
     let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
     let digits = digits.trim_end_matches('0').to_owned();
-    (if digits.is_empty() { "0".into() } else { digits }, exponent.parse::<i32>().unwrap_or(0) + 1)
+    (
+        if digits.is_empty() {
+            "0".into()
+        } else {
+            digits
+        },
+        exponent.parse::<i32>().unwrap_or(0) + 1,
+    )
 }
 
 /// ECMAScript Number::toString layout for digits `d` and point position `n`.
@@ -130,7 +145,11 @@ fn place_point(d: &str, n: i32) -> String {
         return format!("0.{}{d}", "0".repeat((-n) as usize));
     }
     let e = n - 1;
-    let exponent = if e >= 0 { format!("e+{e}") } else { format!("e-{}", -e) };
+    let exponent = if e >= 0 {
+        format!("e+{e}")
+    } else {
+        format!("e-{}", -e)
+    };
     match d.split_at(1) {
         (first, "") => format!("{first}{exponent}"),
         (first, rest) => format!("{first}.{rest}{exponent}"),
@@ -220,7 +239,9 @@ impl<'de> Deserialize<'de> for Scalar {
             serde_json::Value::String(v) => Ok(Scalar::Str(v)),
             serde_json::Value::Bool(v) => Ok(Scalar::Bool(v)),
             serde_json::Value::Number(v) => Ok(Scalar::Num(v.as_f64().unwrap_or(0.0))),
-            other => Err(de::Error::custom(format!("expected a string, number or boolean, got {other}"))),
+            other => Err(de::Error::custom(format!(
+                "expected a string, number or boolean, got {other}"
+            ))),
         }
     }
 }
@@ -433,6 +454,9 @@ mod tests {
     #[test]
     fn json_is_written_as_json_stringify_writes_it() {
         let value = serde_json::json!({ "a": [0.0000051, 2, "x\u{2028}\""], "b": null, "c": 1.5 });
-        assert_eq!(to_js_json(&value), "{\"a\":[0.0000051,2,\"x\u{2028}\\\"\"],\"b\":null,\"c\":1.5}");
+        assert_eq!(
+            to_js_json(&value),
+            "{\"a\":[0.0000051,2,\"x\u{2028}\\\"\"],\"b\":null,\"c\":1.5}"
+        );
     }
 }

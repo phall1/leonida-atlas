@@ -88,15 +88,27 @@ pub struct PlaceIndexEntry {
 
 impl Atlas {
     fn ordered_layers(&self) -> Vec<Layer> {
-        self.lookup.layers.iter().map(|&i| self.data.layers[i].clone()).collect()
+        self.lookup
+            .layers
+            .iter()
+            .map(|&i| self.data.layers[i].clone())
+            .collect()
     }
 
     fn ordered_categories(&self) -> impl Iterator<Item = &Category> {
-        self.lookup.categories.iter().map(|&i| &self.data.categories[i])
+        self.lookup
+            .categories
+            .iter()
+            .map(|&i| &self.data.categories[i])
     }
 
     pub fn overview(&self) -> Overview {
-        let layer_count = |id: &str| self.ordered_categories().filter(|c| c.layer == id).map(|c| c.count.0 as u64).sum();
+        let layer_count = |id: &str| {
+            self.ordered_categories()
+                .filter(|c| c.layer == id)
+                .map(|c| c.count.0 as u64)
+                .sum()
+        };
         Overview {
             name: "Leonida Atlas".into(),
             built_at: self.data.built_at.clone(),
@@ -108,7 +120,14 @@ impl Atlas {
                 weapons: self.data.weapons.len() as u64,
                 species: self.data.species.len() as u64,
             },
-            layers: self.ordered_layers().into_iter().map(|layer| LayerCount { count: layer_count(&layer.id), layer }).collect(),
+            layers: self
+                .ordered_layers()
+                .into_iter()
+                .map(|layer| LayerCount {
+                    count: layer_count(&layer.id),
+                    layer,
+                })
+                .collect(),
             sources: self.data.sources.clone(),
         }
     }
@@ -124,7 +143,9 @@ impl Atlas {
 
     /// Every region, or those whose name matches every word of `q`.
     pub fn regions(&self, q: Option<&str>) -> Vec<Region> {
-        let Some(q) = q.filter(|q| !q.is_empty()) else { return self.data.regions.clone() };
+        let Some(q) = q.filter(|q| !q.is_empty()) else {
+            return self.data.regions.clone();
+        };
         let tokens = stemmed_tokens(q);
         self.data
             .regions
@@ -137,7 +158,11 @@ impl Atlas {
 
     /// Every place of a layer as GeoJSON points in map degrees.
     pub fn layer_features(&self, layer: &str) -> FeatureCollection {
-        let places = self.places.by_layer.get(layer).map_or(&[][..], Vec::as_slice);
+        let places = self
+            .places
+            .by_layer
+            .get(layer)
+            .map_or(&[][..], Vec::as_slice);
         let features = places
             .iter()
             .map(|&i| {
@@ -146,7 +171,10 @@ impl Atlas {
                 Feature {
                     kind: "Feature",
                     id: place.id.clone(),
-                    geometry: Geometry { kind: "Point", coordinates: [Coord(round7(lng)), Coord(round7(lat))] },
+                    geometry: Geometry {
+                        kind: "Point",
+                        coordinates: [Coord(round7(lng)), Coord(round7(lat))],
+                    },
                     properties: FeatureProperties {
                         id: place.id.clone(),
                         name: place.name.clone(),
@@ -156,19 +184,33 @@ impl Atlas {
                 }
             })
             .collect();
-        FeatureCollection { kind: "FeatureCollection", features }
+        FeatureCollection {
+            kind: "FeatureCollection",
+            features,
+        }
     }
 
     /// Every place id and name (by id), or one category's places (by name).
     pub fn place_index(&self, category: Option<&str>) -> Vec<PlaceIndexEntry> {
         let entry = |i: u32| {
             let p = self.place_at(i);
-            PlaceIndexEntry { id: p.id.clone(), name: p.name.clone(), category: p.category.clone() }
+            PlaceIndexEntry {
+                id: p.id.clone(),
+                name: p.name.clone(),
+                category: p.category.clone(),
+            }
         };
         match category {
             None => self.places_by_id.iter().map(|&i| entry(i)).collect(),
             Some(id) => {
-                let mut list: Vec<u32> = self.data.places.iter().enumerate().filter(|(_, p)| p.category == id).map(|(i, _)| i as u32).collect();
+                let mut list: Vec<u32> = self
+                    .data
+                    .places
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| p.category == id)
+                    .map(|(i, _)| i as u32)
+                    .collect();
                 list.sort_by(|&a, &b| self.place_at(a).name.cmp(&self.place_at(b).name));
                 list.into_iter().map(entry).collect()
             }

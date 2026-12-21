@@ -26,4 +26,4 @@ pub mod wire;
 pub use atlas::Atlas;
 pub use bundle::{Bundle, BundleError, FORMAT_VERSION};
 pub use queries::QueryError;
-pub use tools::{call, tools, ToolError};
+pub use tools::{ToolError, call, tools};

@@ -19,7 +19,8 @@ use atlas_theme::{THEME_KEY, THEME_PARAM, Theme};
 
 const TITLE: &str = "Leonida Atlas · GTA VI map, data API and MCP server";
 const DESCRIPTION: &str = "Open GTA VI data for people and AI agents: every known place in Leonida plus vehicles, robbery targets, missions, chapters, properties and characters, each fact with its source and verification status. Interactive map, HTTP API, MCP server and plain pages.";
-const OG_DESCRIPTION: &str = "Every known place in GTA VI: fastest cars, biggest scores, collectible hunts and routes.";
+const OG_DESCRIPTION: &str =
+    "Every known place in GTA VI: fastest cars, biggest scores, collectible hunts and routes.";
 const SITE: &str = "https://gta.phall.io";
 
 fn main() {
@@ -46,16 +47,31 @@ fn main() {
 
 /// The `?v=` token after `marker` in the build's page, or empty.
 fn version(html: &str, marker: &str) -> String {
-    html.split_once(marker).map(|(_, rest)| rest.chars().take_while(char::is_ascii_alphanumeric).collect()).unwrap_or_default()
+    html.split_once(marker)
+        .map(|(_, rest)| {
+            rest.chars()
+                .take_while(char::is_ascii_alphanumeric)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn hex(c: rune::Color) -> String {
     let h = c.hex();
-    if h.ends_with("ff") && h.len() == 9 { h[..7].to_owned() } else { h }
+    if h.ends_with("ff") && h.len() == 9 {
+        h[..7].to_owned()
+    } else {
+        h
+    }
 }
 
 fn linear_hex(p: [f32; 4]) -> String {
-    hex(rune::Color { r: p[0], g: p[1], b: p[2], a: p[3] })
+    hex(rune::Color {
+        r: p[0],
+        g: p[1],
+        b: p[2],
+        a: p[3],
+    })
 }
 
 /// One rule per theme: the first paint's colours as custom properties.
@@ -84,7 +100,10 @@ fn theme_css() -> String {
 /// The theme's faces, text then display, as (family, url): the family inside each file.
 fn faces() -> [(&'static str, &'static str); 2] {
     let ty = Theme::fallback().typography();
-    [(ty.text_face(), atlas_app::FONTS[0]), (ty.display_face(), atlas_app::FONTS[1])]
+    [
+        (ty.text_face(), atlas_app::FONTS[0]),
+        (ty.display_face(), atlas_app::FONTS[1]),
+    ]
 }
 
 /// The page fetches the faces alongside the wasm; Rune's `font_url` then reads them from cache.
@@ -99,8 +118,14 @@ fn font_faces() -> String {
 
 /// `Theme::pick` in the page, so the first paint is already in the app's theme.
 fn theme_script() -> String {
-    let light = Theme::all().iter().find(|t| !t.is_dark()).map_or(String::new(), |t| t.id().to_owned());
-    let ids: Vec<String> = Theme::all().iter().map(|t| format!("\"{}\"", t.id())).collect();
+    let light = Theme::all()
+        .iter()
+        .find(|t| !t.is_dark())
+        .map_or(String::new(), |t| t.id().to_owned());
+    let ids: Vec<String> = Theme::all()
+        .iter()
+        .map(|t| format!("\"{}\"", t.id()))
+        .collect();
     format!(
         "(()=>{{const ids=[{ids}];let q=null,s=null;try{{q=new URLSearchParams(location.search).get(\"{THEME_PARAM}\");s=localStorage.getItem(\"{THEME_KEY}\")}}catch(e){{}}\
 const t=ids.includes(q)?q:ids.includes(s)?s:(\"{light}\"&&matchMedia(\"(prefers-color-scheme: light)\").matches?\"{light}\":\"{default}\");\
@@ -205,7 +230,10 @@ mod tests {
     #[test]
     fn the_page_mounts_the_app_with_its_versions() {
         let built = "import init from './app.js?v=84fa2b1d';\nawait init({ module_or_path: './app_bg.wasm?v=e5169eb7' });";
-        let (js, wasm) = (version(built, "app.js?v="), version(built, "app_bg.wasm?v="));
+        let (js, wasm) = (
+            version(built, "app.js?v="),
+            version(built, "app_bg.wasm?v="),
+        );
         assert_eq!((js.as_str(), wasm.as_str()), ("84fa2b1d", "e5169eb7"));
         let html = page(&js, &wasm);
         assert!(html.contains(r#"<div id="atlas" data-route=""></div>"#));
@@ -214,7 +242,9 @@ mod tests {
         for t in Theme::all() {
             assert!(html.contains(&format!("html[data-theme=\"{}\"]", t.id())));
         }
-        assert!(html.contains(r#"@font-face{font-family:"Atlas Display";src:url(/fonts/atlas-display-2.woff2)"#));
+        assert!(html.contains(
+            r#"@font-face{font-family:"Atlas Display";src:url(/fonts/atlas-display-2.woff2)"#
+        ));
         assert!(html.contains(r#"<link rel="preload" href="/fonts/atlas-text-2.woff2""#));
     }
 }

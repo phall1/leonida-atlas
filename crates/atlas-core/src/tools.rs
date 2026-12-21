@@ -3,8 +3,8 @@
 //! logic of its own.
 
 use crate::atlas::Atlas;
-use crate::planner::tour::TourParams;
 use crate::planner::PlannerParams;
+use crate::planner::tour::TourParams;
 use crate::queries::area::AreaParams;
 use crate::queries::entities::EntityQuery;
 use crate::queries::places::NearbyParams;
@@ -12,7 +12,7 @@ use crate::queries::route::RouteParams;
 use crate::queries::search::SearchParams;
 use crate::queries::suggest::SuggestParams;
 use crate::queries::things::{SpeciesParams, VehicleParams, WeaponParams};
-use crate::queries::{parse, QueryError};
+use crate::queries::{QueryError, parse};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -33,7 +33,9 @@ pub struct Tool {
 /// Every tool, in the order `tools/list` lists them.
 pub fn tools() -> &'static [Tool] {
     static TOOLS: OnceLock<Vec<Tool>> = OnceLock::new();
-    TOOLS.get_or_init(|| serde_json::from_str(include_str!("tools.json")).expect("tools.json is valid"))
+    TOOLS.get_or_init(|| {
+        serde_json::from_str(include_str!("tools.json")).expect("tools.json is valid")
+    })
 }
 
 /// Why a tool call failed.
@@ -65,11 +67,18 @@ impl From<QueryError> for ToolError {
 }
 
 fn args<T: DeserializeOwned>(value: Value) -> Result<T, ToolError> {
-    let value = if value.is_null() { Value::Object(Default::default()) } else { value };
+    let value = if value.is_null() {
+        Value::Object(Default::default())
+    } else {
+        value
+    };
     parse(value).map_err(ToolError::InvalidArguments)
 }
 
-fn checked<T: DeserializeOwned>(value: Value, validate: impl Fn(&T) -> Result<(), String>) -> Result<T, ToolError> {
+fn checked<T: DeserializeOwned>(
+    value: Value,
+    validate: impl Fn(&T) -> Result<(), String>,
+) -> Result<T, ToolError> {
     let parsed = args(value)?;
     validate(&parsed).map_err(ToolError::InvalidArguments)?;
     Ok(parsed)

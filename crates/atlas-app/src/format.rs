@@ -10,11 +10,19 @@ use atlas_theme::Tone;
 use crate::route::Intent;
 
 pub fn distance(m: f64) -> String {
-    if m < 1000.0 { format!("{} m", m.round()) } else { format!("{:.1} km", (m / 100.0).round() / 10.0) }
+    if m < 1000.0 {
+        format!("{} m", m.round())
+    } else {
+        format!("{:.1} km", (m / 100.0).round() / 10.0)
+    }
 }
 
 pub fn duration(s: f64) -> String {
-    if s < 90.0 { format!("{} s", s.round()) } else { format!("{} min", (s / 60.0).round()) }
+    if s < 90.0 {
+        format!("{} s", s.round())
+    } else {
+        format!("{} min", (s / 60.0).round())
+    }
 }
 
 /// 1234567 → "1,234,567".
@@ -41,7 +49,11 @@ pub fn thousands(n: f64) -> String {
 pub fn money(n: f64) -> String {
     if n >= 1_000_000.0 {
         let m = n / 1_000_000.0;
-        return if n % 1_000_000.0 == 0.0 { format!("${m:.0}M") } else { format!("${m:.1}M") };
+        return if n % 1_000_000.0 == 0.0 {
+            format!("${m:.0}M")
+        } else {
+            format!("${m:.1}M")
+        };
     }
     if n >= 10_000.0 {
         return format!("${}k", (n / 1000.0).round());
@@ -50,7 +62,13 @@ pub fn money(n: f64) -> String {
 }
 
 /// Verification statuses, strongest first.
-pub const STATUSES: [&str; 5] = ["confirmed", "community-reported", "estimated", "speculative", "unknown"];
+pub const STATUSES: [&str; 5] = [
+    "confirmed",
+    "community-reported",
+    "estimated",
+    "speculative",
+    "unknown",
+];
 
 pub fn status_name(status: &str) -> &'static str {
     match status {
@@ -95,7 +113,18 @@ pub fn type_name(kind: &str) -> &str {
 }
 
 /// Bookkeeping keys a card leaves out.
-const HIDDEN: [&str; 10] = ["mapped", "targetKind", "sites", "kind", "type", "availableFromChapter", "chapter", "habitats", "storyDependent", "order"];
+const HIDDEN: [&str; 10] = [
+    "mapped",
+    "targetKind",
+    "sites",
+    "kind",
+    "type",
+    "availableFromChapter",
+    "chapter",
+    "habitats",
+    "storyDependent",
+    "order",
+];
 
 fn shown(f: &Fact) -> bool {
     let empty_list = matches!(&f.value, FactValue::List(l) if l.is_empty());
@@ -129,7 +158,13 @@ pub struct FactLine {
 
 impl FactLine {
     fn of(f: &Fact) -> FactLine {
-        FactLine { key: f.key.clone(), label: f.label.clone(), value: fact_value(f), status: f.status.clone(), source: f.source.clone() }
+        FactLine {
+            key: f.key.clone(),
+            label: f.label.clone(),
+            value: fact_value(f),
+            status: f.status.clone(),
+            source: f.source.clone(),
+        }
     }
 }
 
@@ -138,11 +173,31 @@ pub fn fact_lines(entity: &Entity) -> Vec<FactLine> {
     let facts: Vec<&Fact> = entity.facts.iter().filter(|f| shown(f)).collect();
     let min = facts.iter().find(|f| f.key == "payoutMin");
     let max = facts.iter().find(|f| f.key == "payoutMax");
-    let mut out: Vec<FactLine> = facts.iter().filter(|f| f.key != "payoutMin" && f.key != "payoutMax").map(|f| FactLine::of(f)).collect();
-    if let (Some(lo), Some(hi)) = (min.and_then(|f| f.value.as_num()), max.and_then(|f| f.value.as_num())) {
+    let mut out: Vec<FactLine> = facts
+        .iter()
+        .filter(|f| f.key != "payoutMin" && f.key != "payoutMax")
+        .map(|f| FactLine::of(f))
+        .collect();
+    if let (Some(lo), Some(hi)) = (
+        min.and_then(|f| f.value.as_num()),
+        max.and_then(|f| f.value.as_num()),
+    ) {
         let max = max.expect("max present");
-        let value = if lo == hi { format!("${}", thousands(hi)) } else { format!("${}–${}", thousands(lo), thousands(hi)) };
-        out.insert(0, FactLine { key: "payout".into(), label: "Take".into(), value, status: max.status.clone(), source: max.source.clone() });
+        let value = if lo == hi {
+            format!("${}", thousands(hi))
+        } else {
+            format!("${}–${}", thousands(lo), thousands(hi))
+        };
+        out.insert(
+            0,
+            FactLine {
+                key: "payout".into(),
+                label: "Take".into(),
+                value,
+                status: max.status.clone(),
+                source: max.source.clone(),
+            },
+        );
     } else if let Some(max) = max {
         out.insert(0, FactLine::of(max));
     }
@@ -162,18 +217,30 @@ pub fn unknown_labels(detail: &EntityDetail) -> Vec<String> {
 
 /// The story chapter it opens up in, and how that is known.
 pub fn chapter_of(entity: &Entity) -> (Option<u32>, String) {
-    let fact = entity.facts.iter().find(|f| f.key == "availableFromChapter" || f.key == "chapter");
+    let fact = entity
+        .facts
+        .iter()
+        .find(|f| f.key == "availableFromChapter" || f.key == "chapter");
     if let Some(n) = fact.and_then(|f| f.value.as_num()) {
-        return (Some(n as u32), fact.map(|f| f.status.clone()).unwrap_or_default());
+        return (
+            Some(n as u32),
+            fact.map(|f| f.status.clone()).unwrap_or_default(),
+        );
     }
     if let Some(c) = entity.chapter {
-        return (Some(c.get() as u32), fact.map_or_else(|| "estimated".to_owned(), |f| f.status.clone()));
+        return (
+            Some(c.get() as u32),
+            fact.map_or_else(|| "estimated".to_owned(), |f| f.status.clone()),
+        );
     }
     (None, "unknown".to_owned())
 }
 
 fn fact<'a>(entity: &'a Entity, key: &str) -> Option<&'a Fact> {
-    entity.facts.iter().find(|f| f.key == key && !f.value.is_null())
+    entity
+        .facts
+        .iter()
+        .find(|f| f.key == key && !f.value.is_null())
 }
 
 fn num(entity: &Entity, key: &str) -> Option<f64> {
@@ -199,7 +266,14 @@ pub struct VehicleRow {
 }
 
 pub fn vehicle_row(e: &Entity) -> VehicleRow {
-    VehicleRow { id: e.id.clone(), name: e.name.clone(), kind: text(e, "vehicleClass"), speed: num(e, "speedRating"), spawns: num(e, "spawnCount"), chapter: chapter_of(e).0 }
+    VehicleRow {
+        id: e.id.clone(),
+        name: e.name.clone(),
+        kind: text(e, "vehicleClass"),
+        speed: num(e, "speedRating"),
+        spawns: num(e, "spawnCount"),
+        chapter: chapter_of(e).0,
+    }
 }
 
 /// A robbery target as one row of the ranking.
@@ -223,14 +297,25 @@ pub fn take_of(e: &Entity) -> Option<String> {
 }
 
 pub fn score_row(e: &Entity) -> ScoreRow {
-    let security = text(e, "securityLevel").map(|s| s.to_lowercase()).filter(|s| ["high", "medium", "low"].contains(&s.as_str()));
-    ScoreRow { id: e.id.clone(), name: e.name.clone(), kind: text(e, "targetKind"), security, take: take_of(e), chapter: chapter_of(e).0 }
+    let security = text(e, "securityLevel")
+        .map(|s| s.to_lowercase())
+        .filter(|s| ["high", "medium", "low"].contains(&s.as_str()));
+    ScoreRow {
+        id: e.id.clone(),
+        name: e.name.clone(),
+        kind: text(e, "targetKind"),
+        security,
+        take: take_of(e),
+        chapter: chapter_of(e).0,
+    }
 }
 
 /// One row per name, in rank order (two records of one model keep the first).
 pub fn unique_by_name<T>(rows: Vec<T>, name: impl Fn(&T) -> &str) -> Vec<T> {
     let mut seen = std::collections::HashSet::new();
-    rows.into_iter().filter(|r| seen.insert(name(r).to_lowercase())).collect()
+    rows.into_iter()
+        .filter(|r| seen.insert(name(r).to_lowercase()))
+        .collect()
 }
 
 /// 0–10 ratings worth a bar on a vehicle card.
@@ -256,7 +341,12 @@ pub fn ratings(e: &Entity) -> Vec<Rating> {
         .iter()
         .filter_map(|&(key, label)| {
             let f = fact(e, key)?;
-            Some(Rating { key, label, value: f.value.as_num()?, status: f.status.clone() })
+            Some(Rating {
+                key,
+                label,
+                value: f.value.as_num()?,
+                status: f.status.clone(),
+            })
         })
         .collect()
 }
@@ -274,7 +364,12 @@ pub fn plan_section(kind: &str) -> &str {
 
 /// The one number that matters for a planner candidate, by section.
 pub fn candidate_value(kind: &str, facts: &[Fact]) -> Option<String> {
-    let n = |key: &str| facts.iter().find(|f| f.key == key).and_then(|f| f.value.as_num());
+    let n = |key: &str| {
+        facts
+            .iter()
+            .find(|f| f.key == key)
+            .and_then(|f| f.value.as_num())
+    };
     match kind {
         "missions" => n("cashReward").map(money),
         "gross-takes" => match (n("payoutMin"), n("payoutMax")) {
@@ -285,7 +380,13 @@ pub fn candidate_value(kind: &str, facts: &[Fact]) -> Option<String> {
         "hypercar" => n("speedRating").map(|s| format!("{s:.1} speed")),
         "truck" => n("seats").map(|s| format!("{s} seats")),
         "storage" => {
-            let bays = n("vehicleCapacity").map(|b| if b == 1.0 { "1 bay".to_owned() } else { format!("{b} bays") });
+            let bays = n("vehicleCapacity").map(|b| {
+                if b == 1.0 {
+                    "1 bay".to_owned()
+                } else {
+                    format!("{b} bays")
+                }
+            });
             let price = n("price").map(money);
             let parts: Vec<String> = [bays, price].into_iter().flatten().collect();
             (!parts.is_empty()).then(|| parts.join(", "))
@@ -312,7 +413,13 @@ pub fn places_of(detail: &EntityDetail) -> Vec<EntityPlace> {
         .filter_map(|r| {
             let p = r.position.as_ref()?;
             let area = r.area.as_ref().and_then(|a| a.first().cloned());
-            Some(EntityPlace { id: r.id.trim_start_matches("place:").to_owned(), name: r.name.clone(), area, x: p.x.get(), y: p.y.get() })
+            Some(EntityPlace {
+                id: r.id.trim_start_matches("place:").to_owned(),
+                name: r.name.clone(),
+                area,
+                x: p.x.get(),
+                y: p.y.get(),
+            })
         })
         .collect()
 }
@@ -322,7 +429,10 @@ pub fn linked(detail: &EntityDetail) -> Vec<&RelatedEntity> {
     let mut seen = std::collections::HashSet::from([detail.entity.id.as_str()]);
     let forward = detail.related.iter();
     let back = detail.referenced_by.iter().map(|b| &b.from);
-    forward.chain(back).filter(|r| r.kind != "place" && r.kind != "category" && seen.insert(r.id.as_str())).collect()
+    forward
+        .chain(back)
+        .filter(|r| r.kind != "place" && r.kind != "category" && seen.insert(r.id.as_str()))
+        .collect()
 }
 
 /// Typed words that name an answer, so "fast car" ranks cars instead of matching every place with
@@ -337,13 +447,23 @@ pub fn intent_for(query: &str) -> Option<Intent> {
     if is_scores(words) {
         return Some(Intent::Scores);
     }
-    if matches!(words, ["flamingo" | "flamingos"] | ["cocaine", "flamingo" | "flamingos"]) {
+    if matches!(
+        words,
+        ["flamingo" | "flamingos"] | ["cocaine", "flamingo" | "flamingos"]
+    ) {
         return Some(Intent::Flamingos);
     }
     let plan = matches!(words, ["plan"] | ["plan", "by", "chapter"]);
     let what = matches!(words, ["what", "can" | "should", "i", ..]) && {
-        let tail: Vec<String> = words[3..].iter().map(|w| w.trim_end_matches('?').to_owned()).filter(|w| !w.is_empty()).collect();
-        matches!(tail.iter().map(String::as_str).collect::<Vec<_>>()[..], ["do"] | ["do", "now"])
+        let tail: Vec<String> = words[3..]
+            .iter()
+            .map(|w| w.trim_end_matches('?').to_owned())
+            .filter(|w| !w.is_empty())
+            .collect();
+        matches!(
+            tail.iter().map(String::as_str).collect::<Vec<_>>()[..],
+            ["do"] | ["do", "now"]
+        )
     };
     (plan || what).then_some(Intent::Plan)
 }
@@ -354,15 +474,34 @@ fn is_cars(words: &[&str]) -> bool {
         [w] => ["hypercar", "hypercars", "supercar", "supercars"].contains(w),
         ["hyper" | "super", c] => ["car", "cars"].contains(c),
         [a, c] => ["fast", "fastest", "quickest", "best", "top"].contains(a) && CAR.contains(c),
-        [a, b, c] => ["fast", "fastest", "quickest", "best", "top"].contains(a) && ["sport", "sports", "super", "hyper"].contains(b) && CAR.contains(c),
+        [a, b, c] => {
+            ["fast", "fastest", "quickest", "best", "top"].contains(a)
+                && ["sport", "sports", "super", "hyper"].contains(b)
+                && CAR.contains(c)
+        }
         _ => false,
     }
 }
 
 fn is_scores(words: &[&str]) -> bool {
-    const WHAT: [&str; 10] = ["score", "scores", "heist", "heists", "robbery", "robberies", "job", "jobs", "take", "takes"];
+    const WHAT: [&str; 10] = [
+        "score",
+        "scores",
+        "heist",
+        "heists",
+        "robbery",
+        "robberies",
+        "job",
+        "jobs",
+        "take",
+        "takes",
+    ];
     match words {
-        [a, w] => (["biggest", "best", "top"].contains(a) && WHAT.contains(w)) || (*a == "rob" && *w == "something") || (*a == "robbery" && ["target", "targets"].contains(w)),
+        [a, w] => {
+            (["biggest", "best", "top"].contains(a) && WHAT.contains(w))
+                || (*a == "rob" && *w == "something")
+                || (*a == "robbery" && ["target", "targets"].contains(w))
+        }
         _ => false,
     }
 }
@@ -409,10 +548,32 @@ mod tests {
 
     #[test]
     fn planner_values() {
-        let f = |key: &str, v: f64| Fact { key: key.into(), label: key.into(), value: FactValue::Num(v), unit: None, status: "confirmed".into(), source: None, note: None, corroborated_by: None, alternatives: None };
-        assert_eq!(candidate_value("missions", &[f("cashReward", 25000.0)]), Some("$25k".into()));
-        assert_eq!(candidate_value("gross-takes", &[f("payoutMin", 10000.0), f("payoutMax", 50000.0)]), Some("$10k–50k".into()));
-        assert_eq!(candidate_value("storage", &[f("vehicleCapacity", 1.0)]), Some("1 bay".into()));
+        let f = |key: &str, v: f64| Fact {
+            key: key.into(),
+            label: key.into(),
+            value: FactValue::Num(v),
+            unit: None,
+            status: "confirmed".into(),
+            source: None,
+            note: None,
+            corroborated_by: None,
+            alternatives: None,
+        };
+        assert_eq!(
+            candidate_value("missions", &[f("cashReward", 25000.0)]),
+            Some("$25k".into())
+        );
+        assert_eq!(
+            candidate_value(
+                "gross-takes",
+                &[f("payoutMin", 10000.0), f("payoutMax", 50000.0)]
+            ),
+            Some("$10k–50k".into())
+        );
+        assert_eq!(
+            candidate_value("storage", &[f("vehicleCapacity", 1.0)]),
+            Some("1 bay".into())
+        );
         assert_eq!(candidate_value("storage", &[]), None);
     }
 }

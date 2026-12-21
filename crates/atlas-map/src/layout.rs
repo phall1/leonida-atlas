@@ -22,15 +22,23 @@ pub fn point_shows(scene: &MapScene, i: usize, zoom: f64) -> bool {
 pub fn declutter(scene: &MapScene, camera: &Camera, results: &MarkerLayout) -> Vec<u32> {
     let p = camera.projector();
     let mut taken = Occupancy::new(blip_radius(camera.zoom) * 1.6);
-    results.singles.iter().map(|s| s.at).chain(results.discs.iter().map(|d| d.at)).for_each(|at| taken.take(at));
+    results
+        .singles
+        .iter()
+        .map(|s| s.at)
+        .chain(results.discs.iter().map(|d| d.at))
+        .for_each(|at| taken.take(at));
     let (w, h) = (camera.width, camera.height);
-    let on_screen = |s: [f64; 2]| s[0] > -40.0 && s[1] > -40.0 && s[0] < w + 40.0 && s[1] < h + 40.0;
+    let on_screen =
+        |s: [f64; 2]| s[0] > -40.0 && s[1] > -40.0 && s[0] < w + 40.0 && s[1] < h + 40.0;
     let mut hidden = Vec::new();
     for (i, pt) in scene.points.iter().enumerate() {
         if pt.priority != 0 || !scene.shows_layer(pt.layer) {
             continue;
         }
-        let Some(s) = p.project(pt.x, pt.y, 0.0).filter(|s| on_screen(*s)) else { continue };
+        let Some(s) = p.project(pt.x, pt.y, 0.0).filter(|s| on_screen(*s)) else {
+            continue;
+        };
         if !taken.claim(s) {
             hidden.push(i as u32);
         }
@@ -73,18 +81,33 @@ pub fn disc_radius(count: usize) -> f64 {
 /// Results, gathered into discs where they crowd below `CLUSTER_ZOOM`.
 pub fn markers(scene: &MapScene, camera: &Camera) -> MarkerLayout {
     let p = camera.projector();
-    let screen: Vec<[f64; 2]> = scene.markers.iter().map(|m| p.project(m.x, m.y, 0.0).unwrap_or([f64::NAN; 2])).collect();
+    let screen: Vec<[f64; 2]> = scene
+        .markers
+        .iter()
+        .map(|m| p.project(m.x, m.y, 0.0).unwrap_or([f64::NAN; 2]))
+        .collect();
     let gather = camera.zoom < CLUSTER_ZOOM && screen.len() > 1;
     let mut out = MarkerLayout::default();
     for g in cluster(&screen, if gather { CLUSTER_PX } else { 1e-9 }) {
         if g.members.len() == 1 {
-            out.singles.push(SingleMarker { index: g.members[0], at: screen[g.members[0]] });
+            out.singles.push(SingleMarker {
+                index: g.members[0],
+                at: screen[g.members[0]],
+            });
             continue;
         }
         let n = g.members.len() as f64;
-        let (x, y) = g.members.iter().fold((0.0, 0.0), |(x, y), &i| (x + scene.markers[i].x / n, y + scene.markers[i].y / n));
+        let (x, y) = g.members.iter().fold((0.0, 0.0), |(x, y), &i| {
+            (x + scene.markers[i].x / n, y + scene.markers[i].y / n)
+        });
         let at = p.project(x, y, 0.0).unwrap_or([g.x, g.y]);
-        out.discs.push(Disc { radius: disc_radius(g.members.len()), members: g.members, at, x, y });
+        out.discs.push(Disc {
+            radius: disc_radius(g.members.len()),
+            members: g.members,
+            at,
+            x,
+            y,
+        });
     }
     out
 }
@@ -110,10 +133,26 @@ pub enum Hit {
 
 /// The mark under CSS pixel (sx, sy), within `slack` pixels of its edge: a results disc, then a
 /// result, then the nearest place that shows.
-pub fn pick(scene: &MapScene, index: &PointIndex, camera: &Camera, hidden: &[u32], results: &MarkerLayout, at: [f64; 2], slack: f64) -> Option<Hit> {
+pub fn pick(
+    scene: &MapScene,
+    index: &PointIndex,
+    camera: &Camera,
+    hidden: &[u32],
+    results: &MarkerLayout,
+    at: [f64; 2],
+    slack: f64,
+) -> Option<Hit> {
     let dist = |s: [f64; 2]| (s[0] - at[0]).hypot(s[1] - at[1]);
-    if let Some(d) = results.discs.iter().find(|d| dist(d.at) <= d.radius + slack) {
-        let b = Bounds::around(d.members.iter().map(|&i| (scene.markers[i].x, scene.markers[i].y)));
+    if let Some(d) = results
+        .discs
+        .iter()
+        .find(|d| dist(d.at) <= d.radius + slack)
+    {
+        let b = Bounds::around(
+            d.members
+                .iter()
+                .map(|&i| (scene.markers[i].x, scene.markers[i].y)),
+        );
         return b.map(Hit::Disc);
     }
     if let Some(s) = results.singles.iter().find(|s| dist(s.at) <= 10.0 + slack) {
@@ -123,7 +162,14 @@ pub fn pick(scene: &MapScene, index: &PointIndex, camera: &Camera, hidden: &[u32
 }
 
 /// The index of the nearest showing place within `slack` px of its mark.
-pub fn nearest_point(scene: &MapScene, index: &PointIndex, camera: &Camera, hidden: &[u32], at: [f64; 2], slack: f64) -> Option<usize> {
+pub fn nearest_point(
+    scene: &MapScene,
+    index: &PointIndex,
+    camera: &Camera,
+    hidden: &[u32],
+    at: [f64; 2],
+    slack: f64,
+) -> Option<usize> {
     let p: Projector = camera.projector();
     let zoom = camera.zoom;
     let [gx, gy] = p.unproject(at[0], at[1]);
@@ -135,8 +181,16 @@ pub fn nearest_point(scene: &MapScene, index: &PointIndex, camera: &Camera, hidd
         if !point_shows(scene, i, zoom - 0.25) || hidden.binary_search(&(i as u32)).is_ok() {
             continue;
         }
-        let Some(s) = p.project(pt.x, pt.y, 0.0) else { continue };
-        let r = if pt.priority == 0 { 13.0 } else if zoom > 15.6 { 9.0 } else { 4.0 };
+        let Some(s) = p.project(pt.x, pt.y, 0.0) else {
+            continue;
+        };
+        let r = if pt.priority == 0 {
+            13.0
+        } else if zoom > 15.6 {
+            9.0
+        } else {
+            4.0
+        };
         let d = (s[0] - at[0]).hypot(s[1] - at[1]) - r;
         if d <= slack && best.is_none_or(|(bd, _)| d < bd) {
             best = Some((d, i));
@@ -153,11 +207,22 @@ mod tests {
     use std::sync::Arc;
 
     fn point(id: u32, x: f64, y: f64, priority: u8) -> MapPoint {
-        MapPoint { id, x, y, color: Rgba::hex(0xffffff), layer: 0, priority, label: Arc::from(format!("p{id}")) }
+        MapPoint {
+            id,
+            x,
+            y,
+            color: Rgba::hex(0xffffff),
+            layer: 0,
+            priority,
+            label: Arc::from(format!("p{id}")),
+        }
     }
 
     fn scene(points: Vec<MapPoint>) -> MapScene {
-        MapScene { points: points.into(), ..MapScene::default() }
+        MapScene {
+            points: points.into(),
+            ..MapScene::default()
+        }
     }
 
     fn camera() -> Camera {
@@ -168,12 +233,26 @@ mod tests {
     fn picking_finds_the_nearest_place_within_the_radius() {
         let c = camera();
         let k = c.scale();
-        let s = scene(vec![point(7, 0.0, 0.0, 2), point(8, 30.0 / k, 0.0, 2), point(9, 200.0 / k, 0.0, 2)]);
+        let s = scene(vec![
+            point(7, 0.0, 0.0, 2),
+            point(8, 30.0 / k, 0.0, 2),
+            point(9, 200.0 / k, 0.0, 2),
+        ]);
         let index = PointIndex::new(&s.points);
         let none = MarkerLayout::default();
-        assert_eq!(pick(&s, &index, &c, &[], &none, [212.0, 200.0], 6.0), Some(Hit::Point(7)));
-        assert_eq!(pick(&s, &index, &c, &[], &none, [226.0, 200.0], 6.0), Some(Hit::Point(8)));
-        assert_eq!(pick(&s, &index, &c, &[], &none, [320.0, 200.0], 6.0), None, "nothing within reach");
+        assert_eq!(
+            pick(&s, &index, &c, &[], &none, [212.0, 200.0], 6.0),
+            Some(Hit::Point(7))
+        );
+        assert_eq!(
+            pick(&s, &index, &c, &[], &none, [226.0, 200.0], 6.0),
+            Some(Hit::Point(8))
+        );
+        assert_eq!(
+            pick(&s, &index, &c, &[], &none, [320.0, 200.0], 6.0),
+            None,
+            "nothing within reach"
+        );
     }
 
     #[test]
@@ -185,15 +264,29 @@ mod tests {
         // Tier 3 shows from 14.4: at zoom 12 only... nothing; tier 0 shows from 12.2.
         assert_eq!(pick(&s, &index, &c, &[], &none, [200.0, 200.0], 6.0), None);
         let c = c.with_zoom(13.0);
-        assert_eq!(pick(&s, &index, &c, &[], &none, [200.0, 200.0], 6.0), Some(Hit::Point(2)));
+        assert_eq!(
+            pick(&s, &index, &c, &[], &none, [200.0, 200.0], 6.0),
+            Some(Hit::Point(2))
+        );
         s.layers = 0;
         assert_eq!(pick(&s, &index, &c, &[], &none, [200.0, 200.0], 6.0), None);
     }
 
     #[test]
     fn results_gather_into_discs_when_zoomed_out_and_spread_when_close() {
-        let markers: Arc<[Marker]> = (0..3).map(|i| Marker { id: i, x: f64::from(i) * 5.0, y: 0.0, label: None, color: None }).collect();
-        let s = MapScene { markers, ..MapScene::default() };
+        let markers: Arc<[Marker]> = (0..3)
+            .map(|i| Marker {
+                id: i,
+                x: f64::from(i) * 5.0,
+                y: 0.0,
+                label: None,
+                color: None,
+            })
+            .collect();
+        let s = MapScene {
+            markers,
+            ..MapScene::default()
+        };
         let far = markers_at(&s, 12.0);
         assert_eq!(far.discs.len(), 1);
         assert_eq!(far.discs[0].members, vec![0, 1, 2]);
@@ -201,7 +294,10 @@ mod tests {
         assert_eq!((near.discs.len(), near.singles.len()), (0, 3));
         let index = PointIndex::new(&s.points);
         let c = camera().with_zoom(12.0);
-        assert!(matches!(pick(&s, &index, &c, &[], &far, far.discs[0].at, 2.0), Some(Hit::Disc(_))));
+        assert!(matches!(
+            pick(&s, &index, &c, &[], &far, far.discs[0].at, 2.0),
+            Some(Hit::Disc(_))
+        ));
     }
 
     fn markers_at(s: &MapScene, zoom: f64) -> MarkerLayout {
@@ -212,7 +308,12 @@ mod tests {
     fn crowded_highlights_give_way_in_order() {
         let c = camera();
         let k = c.scale();
-        let s = scene(vec![point(1, 0.0, 0.0, 0), point(2, 5.0 / k, 0.0, 0), point(3, 100.0 / k, 0.0, 0), point(4, 1.0 / k, 0.0, 2)]);
+        let s = scene(vec![
+            point(1, 0.0, 0.0, 0),
+            point(2, 5.0 / k, 0.0, 0),
+            point(3, 100.0 / k, 0.0, 0),
+            point(4, 1.0 / k, 0.0, 2),
+        ]);
         assert_eq!(declutter(&s, &c, &MarkerLayout::default()), vec![1]);
     }
 }

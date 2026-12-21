@@ -159,7 +159,11 @@ struct RoadBuilder<'a> {
 
 impl RoadBuilder<'_> {
     fn vertex(&mut self, game: [f32; 3], normal: [f32; 3], road: [f32; 4]) -> u32 {
-        self.mesh.vertices.push(RoadVertex { position: to_scene_f32(game[0], game[1], game[2]), normal, road });
+        self.mesh.vertices.push(RoadVertex {
+            position: to_scene_f32(game[0], game[1], game[2]),
+            normal,
+            road,
+        });
         (self.mesh.vertices.len() - 1) as u32
     }
 
@@ -179,12 +183,24 @@ impl RoadBuilder<'_> {
         let mut prev: Option<[u32; 4]> = None;
         for i in 0..n {
             let [x, y, z] = pts[i];
-            let seg = if i > 0 { (x - pts[i - 1][0]).hypot(y - pts[i - 1][1]) } else { 0.0 };
+            let seg = if i > 0 {
+                (x - pts[i - 1][0]).hypot(y - pts[i - 1][1])
+            } else {
+                0.0
+            };
             u += seg;
             let (nx, ny) = mitre(pts, i, half);
             let surface = z + lift;
-            let left = self.vertex([x + nx, y + ny, surface], [0.0, 1.0, 0.0], [u, -1.0, kind, half]);
-            let right = self.vertex([x - nx, y - ny, surface], [0.0, 1.0, 0.0], [u, 1.0, kind, half]);
+            let left = self.vertex(
+                [x + nx, y + ny, surface],
+                [0.0, 1.0, 0.0],
+                [u, -1.0, kind, half],
+            );
+            let right = self.vertex(
+                [x - nx, y - ny, surface],
+                [0.0, 1.0, 0.0],
+                [u, 1.0, kind, half],
+            );
             let sides = elevated.then(|| self.deck(x, y, z, nx, ny, surface, u, half));
             if let Some([pl, pr, ..]) = prev {
                 self.quad(pl, pr, left, right);
@@ -195,8 +211,17 @@ impl RoadBuilder<'_> {
                 self.quad(pbr, pbr - 1, br, sr);
                 self.mesh.indices.extend([pbl, bl, pbr, pbr, bl, br]);
             }
-            if elevated && z - (self.ground)(f64::from(x), f64::from(y)) > 4.0 && (u / 36.0).floor() != ((u - seg) / 36.0).floor() {
-                self.pillar(x, y, surface - deck_depth(z, (self.ground)(f64::from(x), f64::from(y))), u, half);
+            if elevated
+                && z - (self.ground)(f64::from(x), f64::from(y)) > 4.0
+                && (u / 36.0).floor() != ((u - seg) / 36.0).floor()
+            {
+                self.pillar(
+                    x,
+                    y,
+                    surface - deck_depth(z, (self.ground)(f64::from(x), f64::from(y))),
+                    u,
+                    half,
+                );
             }
             let s = sides.unwrap_or([0; 4]);
             prev = Some([left, right, s[1], s[3]]);
@@ -205,7 +230,17 @@ impl RoadBuilder<'_> {
 
     /// Deck sides at one road vertex: (top left, bottom left, top right, bottom right).
     #[allow(clippy::too_many_arguments)]
-    fn deck(&mut self, x: f32, y: f32, z: f32, nx: f32, ny: f32, surface: f32, u: f32, half: f32) -> [u32; 4] {
+    fn deck(
+        &mut self,
+        x: f32,
+        y: f32,
+        z: f32,
+        nx: f32,
+        ny: f32,
+        surface: f32,
+        u: f32,
+        half: f32,
+    ) -> [u32; 4] {
         let depth = deck_depth(z, (self.ground)(f64::from(x), f64::from(y)));
         let data = [u, 0.0, DECK_SIDE, half];
         let n = [0.0, 0.2, 0.0];
@@ -220,7 +255,12 @@ impl RoadBuilder<'_> {
     fn pillar(&mut self, x: f32, y: f32, top: f32, u: f32, half: f32) {
         let g = (self.ground)(f64::from(x), f64::from(y)) - 3.0;
         let s = 1.3;
-        let corners = [[x + s, y + s], [x - s, y + s], [x - s, y - s], [x + s, y - s]];
+        let corners = [
+            [x + s, y + s],
+            [x - s, y + s],
+            [x - s, y - s],
+            [x + s, y - s],
+        ];
         for e in 0..4 {
             let ([px, py], [qx, qy]) = (corners[e], corners[(e + 1) % 4]);
             let (mx, my) = ((px + qx) / 2.0 - x, (py + qy) / 2.0 - y);
@@ -244,8 +284,16 @@ fn deck_depth(z: f32, ground: f32) -> f32 {
 fn mitre(pts: &[[f32; 3]], i: usize, half: f32) -> (f32, f32) {
     let n = pts.len();
     let [x, y, _] = pts[i];
-    let (ax, ay) = if i > 0 { (x - pts[i - 1][0], y - pts[i - 1][1]) } else { (pts[i + 1][0] - x, pts[i + 1][1] - y) };
-    let (bx, by) = if i < n - 1 { (pts[i + 1][0] - x, pts[i + 1][1] - y) } else { (ax, ay) };
+    let (ax, ay) = if i > 0 {
+        (x - pts[i - 1][0], y - pts[i - 1][1])
+    } else {
+        (pts[i + 1][0] - x, pts[i + 1][1] - y)
+    };
+    let (bx, by) = if i < n - 1 {
+        (pts[i + 1][0] - x, pts[i + 1][1] - y)
+    } else {
+        (ax, ay)
+    };
     let la = ax.hypot(ay).max(1e-6);
     let lb = bx.hypot(by).max(1e-6);
     let (mut dx, mut dy) = (ax / la + bx / lb, ay / la + by / lb);
@@ -263,7 +311,10 @@ fn mitre(pts: &[[f32; 3]], i: usize, half: f32) -> (f32, f32) {
 /// Road ribbons for a tile: one strip per road with mitred joins, lifted just above the ground;
 /// elevated roads get deck sides and pillars down to `ground` (game x, y → height).
 pub fn roads(tile: &Tile, ground: &dyn Fn(f64, f64) -> f32) -> Mesh<RoadVertex> {
-    let mut b = RoadBuilder { mesh: Mesh::default(), ground };
+    let mut b = RoadBuilder {
+        mesh: Mesh::default(),
+        ground,
+    };
     for r in &tile.roads {
         b.road(r.cls, r.elevated, &r.points);
     }
@@ -298,8 +349,20 @@ fn building(mesh: &mut Mesh<BuildingVertex>, b: &Building, which: f32) {
     let tint = building_seed(b);
     let known = if b.known() { 1.0 } else { 0.0 };
     let (bottom, top) = (b.z - SINK, b.z + b.height);
-    let push = |mesh: &mut Mesh<BuildingVertex>, x: f32, y: f32, z: f32, normal: [f32; 3], along: f32, up: f32| {
-        mesh.vertices.push(BuildingVertex { position: to_scene_f32(x, y, z), normal, building: [along, up, b.height, known], tint, which });
+    let push = |mesh: &mut Mesh<BuildingVertex>,
+                x: f32,
+                y: f32,
+                z: f32,
+                normal: [f32; 3],
+                along: f32,
+                up: f32| {
+        mesh.vertices.push(BuildingVertex {
+            position: to_scene_f32(x, y, z),
+            normal,
+            building: [along, up, b.height, known],
+            tint,
+            which,
+        });
         (mesh.vertices.len() - 1) as u32
     };
     // Walls: one quad per edge, normals outward (the ring is counter-clockwise).
@@ -330,10 +393,12 @@ fn building(mesh: &mut Mesh<BuildingVertex>, b: &Building, which: f32) {
 
 /// Twice the signed area of a ring (positive counter-clockwise).
 fn signed_area(ring: &[[f32; 2]]) -> f32 {
-    (0..ring.len()).map(|i| {
-        let ([ax, ay], [bx, by]) = (ring[i], ring[(i + 1) % ring.len()]);
-        ax * by - bx * ay
-    }).sum()
+    (0..ring.len())
+        .map(|i| {
+            let ([ax, ay], [bx, by]) = (ring[i], ring[(i + 1) % ring.len()]);
+            ax * by - bx * ay
+        })
+        .sum()
 }
 
 /// The ring counter-clockwise, without a repeated closing vertex.
@@ -355,9 +420,15 @@ pub fn triangulate(ring: &[[f32; 2]]) -> Vec<[u32; 3]> {
     let mut guard = 0;
     while left.len() > 3 && guard < ring.len() * ring.len() {
         guard += 1;
-        let Some(ear) = (0..left.len()).find(|&i| is_ear(ring, &left, i)) else { break };
+        let Some(ear) = (0..left.len()).find(|&i| is_ear(ring, &left, i)) else {
+            break;
+        };
         let n = left.len();
-        out.push([left[(ear + n - 1) % n] as u32, left[ear] as u32, left[(ear + 1) % n] as u32]);
+        out.push([
+            left[(ear + n - 1) % n] as u32,
+            left[ear] as u32,
+            left[(ear + 1) % n] as u32,
+        ]);
         left.remove(ear);
     }
     // What is left (a triangle, or a degenerate remainder) as a fan.
@@ -369,7 +440,11 @@ pub fn triangulate(ring: &[[f32; 2]]) -> Vec<[u32; 3]> {
 
 fn is_ear(ring: &[[f32; 2]], left: &[usize], i: usize) -> bool {
     let n = left.len();
-    let (a, b, c) = (ring[left[(i + n - 1) % n]], ring[left[i]], ring[left[(i + 1) % n]]);
+    let (a, b, c) = (
+        ring[left[(i + n - 1) % n]],
+        ring[left[i]],
+        ring[left[(i + 1) % n]],
+    );
     if cross(a, b, c) <= 0.0 {
         return false;
     }
@@ -409,10 +484,26 @@ mod tests {
 
     #[test]
     fn an_l_shaped_roof_triangulates_inside_its_footprint() {
-        let ring = [[0.0, 0.0], [20.0, 0.0], [20.0, 10.0], [10.0, 10.0], [10.0, 20.0], [0.0, 20.0]];
+        let ring = [
+            [0.0, 0.0],
+            [20.0, 0.0],
+            [20.0, 10.0],
+            [10.0, 10.0],
+            [10.0, 20.0],
+            [0.0, 20.0],
+        ];
         let tris = triangulate(&ring);
         assert_eq!(tris.len(), 4);
-        let area: f32 = tris.iter().map(|t| cross(ring[t[0] as usize], ring[t[1] as usize], ring[t[2] as usize]) / 2.0).sum();
+        let area: f32 = tris
+            .iter()
+            .map(|t| {
+                cross(
+                    ring[t[0] as usize],
+                    ring[t[1] as usize],
+                    ring[t[2] as usize],
+                ) / 2.0
+            })
+            .sum();
         assert!((area - 300.0).abs() < 1e-3);
         for t in tris {
             let c = [0, 1].map(|axis| (0..3).map(|k| ring[t[k] as usize][axis]).sum::<f32>() / 3.0);
@@ -422,14 +513,30 @@ mod tests {
 
     #[test]
     fn a_building_stands_at_its_recorded_height() {
-        let b = Building { z: 2.0, height: 87.0, kind: HeightKind::Measured, name: String::new(), footprint: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]] };
+        let b = Building {
+            z: 2.0,
+            height: 87.0,
+            kind: HeightKind::Measured,
+            name: String::new(),
+            footprint: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+        };
         let mesh = buildings(&[b]);
-        let top = mesh.vertices.iter().map(|v| v.position[1]).fold(f32::MIN, f32::max);
+        let top = mesh
+            .vertices
+            .iter()
+            .map(|v| v.position[1])
+            .fold(f32::MIN, f32::max);
         assert_eq!(top, 89.0);
         assert_eq!(mesh.indices.len(), 4 * 6 + 2 * 3);
         // The roof faces up in scene space.
-        let p: Vec<[f32; 3]> = mesh.indices[24..27].iter().map(|&i| mesh.vertices[i as usize].position).collect();
-        let (e1, e2) = ([p[1][0] - p[0][0], p[1][2] - p[0][2]], [p[2][0] - p[0][0], p[2][2] - p[0][2]]);
+        let p: Vec<[f32; 3]> = mesh.indices[24..27]
+            .iter()
+            .map(|&i| mesh.vertices[i as usize].position)
+            .collect();
+        let (e1, e2) = (
+            [p[1][0] - p[0][0], p[1][2] - p[0][2]],
+            [p[2][0] - p[0][0], p[2][2] - p[0][2]],
+        );
         // y of the normal of (e1 × e2) with x, z in a right-handed scene: z·x − x·z.
         assert!(e1[1] * e2[0] - e1[0] * e2[1] > 0.0);
     }

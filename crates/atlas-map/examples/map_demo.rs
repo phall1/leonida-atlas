@@ -41,7 +41,10 @@ fn lens(s: &mut State) -> &mut MapModel {
 
 fn view(s: &State, _: &mut Cx<State>) -> El {
     let bg = s.map.scene.palette.water.rune();
-    el().w_full().h_full().fill(bg).child(map_view(&s.map, MARK, lens))
+    el().w_full()
+        .h_full()
+        .fill(bg)
+        .child(map_view(&s.map, MARK, lens))
 }
 
 /// Lands the fetched data in the model.
@@ -59,7 +62,13 @@ fn land(s: &mut State, basemap: &[u8], sample: &[u8]) {
             .points
             .iter()
             .filter(|p| p.layer == layer)
-            .map(|p| Marker { id: p.id, x: p.x, y: p.y, label: Some(Arc::clone(&p.label)), color: None })
+            .map(|p| Marker {
+                id: p.id,
+                x: p.x,
+                y: p.y,
+                label: Some(Arc::clone(&p.label)),
+                color: None,
+            })
             .collect();
     }
     s.map.scene.points = sample.points.into();
@@ -68,11 +77,20 @@ fn land(s: &mut State, basemap: &[u8], sample: &[u8]) {
     if let Some(at) = s.at {
         s.map.jump(at);
     }
-    log(&format!("map-demo: {} places, {} regions", s.map.scene.points.len(), s.map.scene.regions.len()));
+    log(&format!(
+        "map-demo: {} places, {} regions",
+        s.map.scene.points.len(),
+        s.map.scene.regions.len()
+    ));
 }
 
 /// The bench loop: a few flights over the island, with frame times logged every two seconds.
-const LEGS: [(f64, f64, f64); 4] = [(-1200.0, 1500.0, 15.5), (-6500.0, 5800.0, 13.0), (-2500.0, -4500.0, 16.5), (-3584.0, 768.0, 11.5)];
+const LEGS: [(f64, f64, f64); 4] = [
+    (-1200.0, 1500.0, 15.5),
+    (-6500.0, 5800.0, 13.0),
+    (-2500.0, -4500.0, 16.5),
+    (-3584.0, 768.0, 11.5),
+];
 
 fn bench(s: &mut State, now: f64) {
     let b = &mut s.bench;
@@ -88,7 +106,12 @@ fn bench(s: &mut State, now: f64) {
         let mut f = std::mem::take(&mut b.frames);
         f.sort_by(f64::total_cmp);
         let mean = f.iter().sum::<f64>() / f.len() as f64;
-        log(&format!("bench: {} frames, mean {mean:.2} ms ({:.0} fps), p95 {:.2} ms", f.len(), 1000.0 / mean, f[f.len() * 95 / 100]));
+        log(&format!(
+            "bench: {} frames, mean {mean:.2} ms ({:.0} fps), p95 {:.2} ms",
+            f.len(),
+            1000.0 / mean,
+            f[f.len() * 95 / 100]
+        ));
         b.reported = now;
     }
 }
@@ -114,14 +137,22 @@ fn poll(s: &mut State, now: f64, _: &mut Tx) -> bool {
 
 /// `at=x,y,zoom,bearing,pitch`, `results=<layer>`, `sel=<id>`, `bench=1`.
 fn options(s: &mut State, query: &str) {
-    for (k, v) in query.trim_start_matches('?').split('&').filter_map(|kv| kv.split_once('=')) {
+    for (k, v) in query
+        .trim_start_matches('?')
+        .split('&')
+        .filter_map(|kv| kv.split_once('='))
+    {
         match k {
             "at" => {
                 let n: Vec<f64> = v.split(',').filter_map(|t| t.parse().ok()).collect();
                 if let [x, y, zoom, ref rest @ ..] = n[..] {
                     let bearing = rest.first().copied().unwrap_or(0.0);
                     let pitch = rest.get(1).copied().unwrap_or(0.0);
-                    s.at = Some(Camera::new(x, y, zoom, 1.0, 1.0).with_bearing(bearing).with_pitch(pitch));
+                    s.at = Some(
+                        Camera::new(x, y, zoom, 1.0, 1.0)
+                            .with_bearing(bearing)
+                            .with_pitch(pitch),
+                    );
                 }
             }
             "results" => s.results_layer = v.parse().ok(),
@@ -147,28 +178,44 @@ async fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
     use js_sys::futures::JsFuture;
     use wasm_bindgen::JsCast;
     let window = web_sys::window().ok_or("no window")?;
-    let response: web_sys::Response = JsFuture::from(window.fetch_with_str(url)).await.map_err(|e| format!("{url}: {e:?}"))?.dyn_into().map_err(|_| "not a response")?;
+    let response: web_sys::Response = JsFuture::from(window.fetch_with_str(url))
+        .await
+        .map_err(|e| format!("{url}: {e:?}"))?
+        .dyn_into()
+        .map_err(|_| "not a response")?;
     if !response.ok() {
         return Err(format!("{url}: HTTP {}", response.status()));
     }
-    let buffer = JsFuture::from(response.array_buffer().map_err(|e| format!("{e:?}"))?).await.map_err(|e| format!("{e:?}"))?;
+    let buffer = JsFuture::from(response.array_buffer().map_err(|e| format!("{e:?}"))?)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
     Ok(js_sys::Uint8Array::new(&buffer).to_vec())
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen(start))]
 pub fn start() {
-    let app = App::new(AppSpec { poll: Some(poll), ..AppSpec::new("Leonida map", (1280.0, 800.0), State::default, view) })
-        .compositor(MapCompositor::new(MARK, |s: &State| &s.map));
+    let app = App::new(AppSpec {
+        poll: Some(poll),
+        ..AppSpec::new("Leonida map", (1280.0, 800.0), State::default, view)
+    })
+    .compositor(MapCompositor::new(MARK, |s: &State| &s.map));
     #[cfg(target_arch = "wasm32")]
     let app = {
         let handle = app.handle();
-        let query = web_sys::window().and_then(|w| w.location().search().ok()).unwrap_or_default();
+        let query = web_sys::window()
+            .and_then(|w| w.location().search().ok())
+            .unwrap_or_default();
         handle.update(move |s: &mut State, _| options(s, &query));
         let handle = handle.clone();
         js_sys::futures::spawn_local(async move {
-            let (map, sample) = (fetch_bytes("basemap.bin").await, fetch_bytes("sample.bin").await);
+            let (map, sample) = (
+                fetch_bytes("basemap.bin").await,
+                fetch_bytes("sample.bin").await,
+            );
             match (map, sample) {
-                (Ok(map), Ok(sample)) => handle.update(move |s: &mut State, _| land(s, &map, &sample)),
+                (Ok(map), Ok(sample)) => {
+                    handle.update(move |s: &mut State, _| land(s, &map, &sample))
+                }
                 (Err(e), _) | (_, Err(e)) => log(&e),
             }
         });
@@ -177,7 +224,8 @@ pub fn start() {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let dir = std::env::var("ATLAS_MAP_DATA").unwrap_or_else(|_| ".".into());
-        let read = |name: &str| std::fs::read(std::path::Path::new(&dir).join(name)).unwrap_or_default();
+        let read =
+            |name: &str| std::fs::read(std::path::Path::new(&dir).join(name)).unwrap_or_default();
         let (map, sample) = (read("basemap.bin"), read("sample.bin"));
         let handle = app.handle();
         handle.update(move |s: &mut State, _| {

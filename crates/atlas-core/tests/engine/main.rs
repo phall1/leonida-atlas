@@ -8,8 +8,8 @@ mod planner;
 mod search_golden;
 mod tour;
 
-use atlas_core::model::{AtlasData, Entity, Relation, RoadGraphData};
 use atlas_core::Atlas;
+use atlas_core::model::{AtlasData, Entity, Relation, RoadGraphData};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
@@ -49,8 +49,18 @@ pub fn planner_atlas() -> &'static Atlas {
     static ATLAS: OnceLock<Atlas> = OnceLock::new();
     ATLAS.get_or_init(|| {
         let (mut data, roads) = load_data();
-        let mission = data.entities.iter().find(|e| e.kind == "mission").expect("a mission").clone();
-        for (name, next, rel) in [("a", "b", "requires"), ("b", "c", "requires"), ("c", "b", "requires"), ("d", "a", "follows")] {
+        let mission = data
+            .entities
+            .iter()
+            .find(|e| e.kind == "mission")
+            .expect("a mission")
+            .clone();
+        for (name, next, rel) in [
+            ("a", "b", "requires"),
+            ("b", "c", "requires"),
+            ("c", "b", "requires"),
+            ("d", "a", "follows"),
+        ] {
             data.entities.push(chain(&mission, name, next, rel));
         }
         let bytes = atlas_core::Bundle::new(data, roads).encode();

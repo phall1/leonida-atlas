@@ -6,12 +6,12 @@ use std::sync::Arc;
 use atlas_core::Atlas;
 use atlas_core::model::{Category, Layer, Point};
 use atlas_core::planner::{PlannerParams, PlannerResult, PlayerState};
+use atlas_core::queries::PlaceHit;
 use atlas_core::queries::entities::{EntityDetail, EntityPage, EntityQuery};
 use atlas_core::queries::places::{NearbyParams, PlaceDetail};
 use atlas_core::queries::route::{Route as Drive, RouteParams};
 use atlas_core::queries::search::{SearchParams, SearchResult};
 use atlas_core::queries::suggest::{SuggestParams, SuggestResult};
-use atlas_core::queries::PlaceHit;
 use atlas_map::{Bounds, Camera, Hit, MapEvent, MapLine, MapModel, Marker, Padding};
 use atlas_theme::Theme;
 use atlas_world::handoff::{self, MapCamera2D};
@@ -39,7 +39,10 @@ const PLAN_LIMIT: f64 = 5.0;
 /// How many of a ranking load in full, for their places on the map.
 const PREVIEWS: usize = 8;
 /// The middle of the island: a hunt is measured from here until the player says where they are.
-const CENTRE: Point = Point { x: -3584.0, y: 768.0 };
+const CENTRE: Point = Point {
+    x: -3584.0,
+    y: 768.0,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -231,7 +234,9 @@ impl State {
         if !self.frame_island || !untouched || self.map.camera.width < 2.0 {
             return;
         }
-        let Some(bounds) = self.map.scene.basemap.as_ref().map(|b| b.bounds) else { return };
+        let Some(bounds) = self.map.scene.basemap.as_ref().map(|b| b.bounds) else {
+            return;
+        };
         let camera = self.map.camera.fit(&bounds, self.map.padding, 19.5);
         self.map.jump(camera);
         self.island = Some(self.map.camera);
@@ -314,14 +319,29 @@ impl State {
     /// The route for what is open now.
     pub fn current_route(&self) -> Route {
         if self.mode == Mode::World {
-            return Route::World { hash: self.world.hash().trim_start_matches('#').to_owned() };
+            return Route::World {
+                hash: self.world.hash().trim_start_matches('#').to_owned(),
+            };
         }
         match &self.panel {
-            Panel::Place(p) => Route::Place { id: p.detail.hit.place.id.clone() },
-            Panel::Entity(e) => Route::Entity { id: e.entity.id.clone() },
-            Panel::Ranking(r) => Route::Intent { intent: r.intent, chapter: None },
-            Panel::Plan(_) => Route::Intent { intent: Intent::Plan, chapter: Some(self.chapter) },
-            Panel::Hunt if self.hunt.as_deref() == Some(FLAMINGOS) => Route::Intent { intent: Intent::Flamingos, chapter: None },
+            Panel::Place(p) => Route::Place {
+                id: p.detail.hit.place.id.clone(),
+            },
+            Panel::Entity(e) => Route::Entity {
+                id: e.entity.id.clone(),
+            },
+            Panel::Ranking(r) => Route::Intent {
+                intent: r.intent,
+                chapter: None,
+            },
+            Panel::Plan(_) => Route::Intent {
+                intent: Intent::Plan,
+                chapter: Some(self.chapter),
+            },
+            Panel::Hunt if self.hunt.as_deref() == Some(FLAMINGOS) => Route::Intent {
+                intent: Intent::Flamingos,
+                chapter: None,
+            },
             Panel::Results if !self.query().is_empty() => Route::Search { q: self.query() },
             _ => Route::Map { at: None },
         }
@@ -372,7 +392,11 @@ impl State {
             self.mark_url(false);
             return true;
         }
-        if !matches!(self.panel, Panel::Home) || self.route.is_some() || self.hunt.is_some() || !self.query().is_empty() {
+        if !matches!(self.panel, Panel::Home)
+            || self.route.is_some()
+            || self.hunt.is_some()
+            || !self.query().is_empty()
+        {
             self.home();
             return true;
         }
@@ -380,7 +404,10 @@ impl State {
     }
 
     pub fn can_go_back(&self) -> bool {
-        self.picking_me || !self.back.is_empty() || !matches!(self.panel, Panel::Home) || self.route.is_some()
+        self.picking_me
+            || !self.back.is_empty()
+            || !matches!(self.panel, Panel::Home)
+            || self.route.is_some()
     }
 
     // ------------------------------------------------------------ search
@@ -464,10 +491,19 @@ impl State {
             let q = self.query();
             self.remember(&q);
         }
-        let entities = entity_ids_for(&detail).iter().filter_map(|e| atlas.entity(e).ok()).collect();
+        let entities = entity_ids_for(&detail)
+            .iter()
+            .filter_map(|e| atlas.entity(e).ok())
+            .collect();
         let p = detail.hit.place.position.xy();
-        let preview = self.me.and_then(|me| atlas.route(&RouteParams { from: me, to: p }).ok());
-        self.show(Panel::Place(Box::new(PlaceSheet { detail, entities, preview })));
+        let preview = self
+            .me
+            .and_then(|me| atlas.route(&RouteParams { from: me, to: p }).ok());
+        self.show(Panel::Place(Box::new(PlaceSheet {
+            detail,
+            entities,
+            preview,
+        })));
         let zoom = self.map.camera.zoom.max(15.0);
         self.map.padding = self.padding();
         self.map.fly_to(p.x, p.y, zoom, 0.9);
@@ -531,7 +567,14 @@ impl State {
     pub fn start_hunt(&mut self, category: &str) {
         let Some(atlas) = self.atlas() else { return };
         let from = self.me.unwrap_or(CENTRE);
-        self.hunt_hits = atlas.nearby(&NearbyParams { x: from.x, y: from.y, radius: Some(40000.0), layer: None, category: Some(category.to_owned()), limit: Some(200.0) });
+        self.hunt_hits = atlas.nearby(&NearbyParams {
+            x: from.x,
+            y: from.y,
+            radius: Some(40000.0),
+            layer: None,
+            category: Some(category.to_owned()),
+            limit: Some(200.0),
+        });
         self.hunt = Some(category.to_owned());
         self.hunt_target = None;
         self.route = None;
@@ -543,11 +586,16 @@ impl State {
     }
 
     pub fn is_found(&self, id: &str) -> bool {
-        self.found.iter().any(|f| f.rsplit_once('|').is_some_and(|(_, p)| p == id))
+        self.found
+            .iter()
+            .any(|f| f.rsplit_once('|').is_some_and(|(_, p)| p == id))
     }
 
     pub fn found_in(&self, category: &str) -> usize {
-        self.found.iter().filter(|f| f.split_once('|').is_some_and(|(c, _)| c == category)).count()
+        self.found
+            .iter()
+            .filter(|f| f.split_once('|').is_some_and(|(c, _)| c == category))
+            .count()
     }
 
     pub fn toggle_found(&mut self, id: &str, category: &str) {
@@ -571,8 +619,16 @@ impl State {
             self.picking_me = true;
             return;
         };
-        let next = self.hunt_hits.iter().filter(|h| !self.is_found(&h.place.id)).min_by(|a, b| dist(a.place.position.xy(), me).total_cmp(&dist(b.place.position.xy(), me)));
-        let Some(next) = next.map(|h| (h.place.id.clone(), h.place.position.xy())) else { return };
+        let next = self
+            .hunt_hits
+            .iter()
+            .filter(|h| !self.is_found(&h.place.id))
+            .min_by(|a, b| {
+                dist(a.place.position.xy(), me).total_cmp(&dist(b.place.position.xy(), me))
+            });
+        let Some(next) = next.map(|h| (h.place.id.clone(), h.place.position.xy())) else {
+            return;
+        };
         self.hunt_target = Some(next.0);
         self.route_to(next.1);
     }
@@ -642,7 +698,11 @@ impl State {
     }
 
     pub fn set_all_layers(&mut self, on: bool) {
-        self.hidden = if on { Vec::new() } else { self.layers().iter().map(|l| l.id.clone()).collect() };
+        self.hidden = if on {
+            Vec::new()
+        } else {
+            self.layers().iter().map(|l| l.id.clone()).collect()
+        };
         self.store_layers();
     }
 
@@ -656,11 +716,17 @@ impl State {
 
     /// When the player narrowed the map to a few layers, their places show from the island view.
     fn early_mask(&self) -> u32 {
-        if self.hidden.is_empty() { 0 } else { self.map.scene.layers }
+        if self.hidden.is_empty() {
+            0
+        } else {
+            self.map.scene.layers
+        }
     }
 
     pub fn pick_theme(&mut self, id: &str) {
-        let Some(theme) = Theme::by_id(id) else { return };
+        let Some(theme) = Theme::by_id(id) else {
+            return;
+        };
         self.theme = theme;
         platform::save(keys::THEME, id);
         self.map.scene.palette = crate::palette::map_palette(theme);
@@ -676,8 +742,12 @@ impl State {
         let url = format!("{}{path}", platform::origin());
         #[cfg(target_arch = "wasm32")]
         {
-            let Some(handle) = self.handle.clone() else { return };
-            platform::share(title, &url, move |said| handle.update(move |s: &mut State, _| s.toast(said.to_owned())));
+            let Some(handle) = self.handle.clone() else {
+                return;
+            };
+            platform::share(title, &url, move |said| {
+                handle.update(move |s: &mut State, _| s.toast(said.to_owned()))
+            });
         }
         #[cfg(not(target_arch = "wasm32"))]
         platform::share(title, &url, |_| {});
@@ -693,7 +763,9 @@ impl State {
     pub fn map_events(&mut self, events: Vec<MapEvent>) -> bool {
         let mut changed = false;
         for event in events {
-            let MapEvent::Tap { hit, x, y } = event else { continue };
+            let MapEvent::Tap { hit, x, y } = event else {
+                continue;
+            };
             changed = true;
             if self.picking_me {
                 self.place_me(Point { x, y });
@@ -709,7 +781,14 @@ impl State {
     }
 
     fn open_index(&mut self, index: u32) {
-        let Some(id) = self.atlas.as_ref().and_then(|a| a.data().places.get(index as usize)).map(|p| p.id.clone()) else { return };
+        let Some(id) = self
+            .atlas
+            .as_ref()
+            .and_then(|a| a.data().places.get(index as usize))
+            .map(|p| p.id.clone())
+        else {
+            return;
+        };
         self.open_place(&id);
     }
 
@@ -722,10 +801,28 @@ impl State {
     /// The map's padding for the panel as it stands: the side panel, or the sheet up to half.
     fn padding(&self) -> Padding {
         if self.is_desktop() {
-            return Padding::new(28.0, 28.0, 28.0, f64::from(PANEL_W + 2.0 * PANEL_MARGIN + 16.0));
+            return Padding::new(
+                28.0,
+                28.0,
+                28.0,
+                f64::from(PANEL_W + 2.0 * PANEL_MARGIN + 16.0),
+            );
         }
-        let snap = if self.sheet == Snap::Peek { Snap::Peek } else { Snap::Half };
-        Padding::new(64.0, 6.0, f64::from(crate::sheet::visible(snap, self.window[1], crate::sheet::PEEK)) + 12.0, 6.0)
+        let snap = if self.sheet == Snap::Peek {
+            Snap::Peek
+        } else {
+            Snap::Half
+        };
+        Padding::new(
+            64.0,
+            6.0,
+            f64::from(crate::sheet::visible(
+                snap,
+                self.window[1],
+                crate::sheet::PEEK,
+            )) + 12.0,
+            6.0,
+        )
     }
 
     /// Every frame: keeps the padding in step with the panel, and the island framed in it until
@@ -748,7 +845,8 @@ impl State {
     /// the results, or the hunt. All are what the player asked for, so all are in the signal colour.
     pub fn sync_map(&mut self) {
         let markers = self.markers();
-        self.map.scene.dim = !markers.is_empty() || self.route.is_some() || matches!(self.panel, Panel::Plan(_));
+        self.map.scene.dim =
+            !markers.is_empty() || self.route.is_some() || matches!(self.panel, Panel::Plan(_));
         self.map.scene.selected = match &self.panel {
             Panel::Place(p) => self.index_of(&p.detail.hit.place.id),
             _ => None,
@@ -763,8 +861,12 @@ impl State {
     /// The planned route's path as the map's line (the hunt's route to the nearest is the same
     /// route); none when nothing is routed.
     fn route_lines(&self) -> Vec<MapLine> {
-        let Some(route) = self.route.as_ref().filter(|r| r.path.len() > 1) else { return Vec::new() };
-        vec![MapLine::route(route.path.iter().map(|v| [v.0, v.1]).collect::<Vec<_>>())]
+        let Some(route) = self.route.as_ref().filter(|r| r.path.len() > 1) else {
+            return Vec::new();
+        };
+        vec![MapLine::route(
+            route.path.iter().map(|v| [v.0, v.1]).collect::<Vec<_>>(),
+        )]
     }
 
     fn index_of(&self, id: &str) -> Option<u32> {
@@ -773,24 +875,58 @@ impl State {
 
     fn marker(&self, id: &str, name: &str, x: f64, y: f64, label: bool) -> Option<Marker> {
         let id = self.index_of(id)?;
-        Some(Marker { id, x, y, label: label.then(|| Arc::from(name)), color: None })
+        Some(Marker {
+            id,
+            x,
+            y,
+            label: label.then(|| Arc::from(name)),
+            color: None,
+        })
     }
 
     fn markers(&self) -> Vec<Marker> {
         let mut out: Vec<Marker> = match &self.panel {
             Panel::Place(p) => {
                 let pl = &p.detail.hit.place;
-                self.marker(&pl.id, &pl.name, pl.position.x.get(), pl.position.y.get(), true).into_iter().collect()
+                self.marker(
+                    &pl.id,
+                    &pl.name,
+                    pl.position.x.get(),
+                    pl.position.y.get(),
+                    true,
+                )
+                .into_iter()
+                .collect()
             }
-            Panel::Entity(e) => places_of(e).iter().take(60).enumerate().filter_map(|(i, p)| self.marker(&p.id, &e.entity.name, p.x, p.y, i == 0)).collect(),
+            Panel::Entity(e) => places_of(e)
+                .iter()
+                .take(60)
+                .enumerate()
+                .filter_map(|(i, p)| self.marker(&p.id, &e.entity.name, p.x, p.y, i == 0))
+                .collect(),
             Panel::Ranking(r) => r
                 .leaders
                 .iter()
-                .flat_map(|d| places_of(d).into_iter().take(12).enumerate().map(move |(i, p)| (d.entity.name.clone(), p, i == 0)))
+                .flat_map(|d| {
+                    places_of(d)
+                        .into_iter()
+                        .take(12)
+                        .enumerate()
+                        .map(move |(i, p)| (d.entity.name.clone(), p, i == 0))
+                })
                 .filter_map(|(name, p, label)| self.marker(&p.id, &name, p.x, p.y, label))
                 .collect(),
-            Panel::Results => self.result_hits().iter().filter_map(|h| self.hit_marker(h)).collect(),
-            Panel::Hunt => self.hunt_hits.iter().filter(|h| !self.is_found(&h.place.id)).filter_map(|h| self.hit_marker(h)).collect(),
+            Panel::Results => self
+                .result_hits()
+                .iter()
+                .filter_map(|h| self.hit_marker(h))
+                .collect(),
+            Panel::Hunt => self
+                .hunt_hits
+                .iter()
+                .filter(|h| !self.is_found(&h.place.id))
+                .filter_map(|h| self.hit_marker(h))
+                .collect(),
             Panel::Plan(_) | Panel::Home => Vec::new(),
         };
         let mut seen = std::collections::HashSet::new();
@@ -806,8 +942,15 @@ impl State {
     /// A search's places for the map: the goal's suggestions when it had any (what was meant),
     /// else the best name matches.
     pub fn result_hits(&self) -> Vec<&PlaceHit> {
-        let Some(live) = &self.live else { return Vec::new() };
-        let suggested: Vec<&PlaceHit> = live.suggest.options.iter().flat_map(|o| o.places.iter().take(3)).collect();
+        let Some(live) = &self.live else {
+            return Vec::new();
+        };
+        let suggested: Vec<&PlaceHit> = live
+            .suggest
+            .options
+            .iter()
+            .flat_map(|o| o.places.iter().take(3))
+            .collect();
         if !suggested.is_empty() {
             return suggested;
         }
@@ -833,14 +976,24 @@ impl State {
         match self.mode {
             Mode::Map => {
                 let c = self.map.camera;
-                let pose = handoff::world_view_of(&MapCamera2D { x: c.x, y: c.y, zoom: c.zoom, pitch: c.pitch, bearing: c.bearing }, height);
+                let pose = handoff::world_view_of(
+                    &MapCamera2D {
+                        x: c.x,
+                        y: c.y,
+                        zoom: c.zoom,
+                        pitch: c.pitch,
+                        bearing: c.bearing,
+                    },
+                    height,
+                );
                 let hash = handoff::world_hash(&pose, self.world.hours);
                 let ground = self.world.ground.clone();
                 self.world = WorldControls::from_hash(&hash, DOWNTOWN, self.world.hours, ground);
                 self.mode = Mode::World;
             }
             Mode::World => {
-                let at = handoff::map_view_of(&handoff::WorldPose::of(&self.world.shareable()), height);
+                let at =
+                    handoff::map_view_of(&handoff::WorldPose::of(&self.world.shareable()), height);
                 self.map.jump(camera_of(&at));
                 self.mode = Mode::Map;
             }
@@ -850,7 +1003,9 @@ impl State {
 }
 
 fn camera_of(at: &MapCamera2D) -> Camera {
-    Camera::new(at.x, at.y, at.zoom, 1.0, 1.0).with_bearing(at.bearing).with_pitch(at.pitch)
+    Camera::new(at.x, at.y, at.zoom, 1.0, 1.0)
+        .with_bearing(at.bearing)
+        .with_pitch(at.pitch)
 }
 
 /// Whether two cameras show the same ground (their sizes aside).
@@ -867,7 +1022,12 @@ pub fn distance_from(me: Option<Point>, p: Point) -> Option<f64> {
 }
 
 fn bounds_of(points: impl Iterator<Item = Point>) -> Bounds {
-    let mut b = Bounds { min_x: f64::INFINITY, min_y: f64::INFINITY, max_x: f64::NEG_INFINITY, max_y: f64::NEG_INFINITY };
+    let mut b = Bounds {
+        min_x: f64::INFINITY,
+        min_y: f64::INFINITY,
+        max_x: f64::NEG_INFINITY,
+        max_y: f64::NEG_INFINITY,
+    };
     for p in points {
         b.min_x = b.min_x.min(p.x);
         b.min_y = b.min_y.min(p.y);
@@ -885,18 +1045,57 @@ pub fn is_near_me(q: &str) -> bool {
 pub fn live(atlas: &Atlas, raw: &str, me: Option<Point>) -> Live {
     let start = platform::now_ms();
     let near_me = is_near_me(raw) && me.is_some();
-    let q = if near_me { raw.to_lowercase().replace("near me", " ").trim().to_owned() } else { raw.trim().to_owned() };
+    let q = if near_me {
+        raw.to_lowercase().replace("near me", " ").trim().to_owned()
+    } else {
+        raw.trim().to_owned()
+    };
     let near = if near_me { me } else { None };
     let search = if q.is_empty() && near_me {
         let me = me.expect("near me");
-        let hits = atlas.nearby(&NearbyParams { x: me.x, y: me.y, radius: Some(600.0), layer: None, category: None, limit: Some(40.0) });
-        SearchResult { query: raw.to_owned(), total: hits.len() as u64, hits, categories: Vec::new(), regions: Vec::new() }
+        let hits = atlas.nearby(&NearbyParams {
+            x: me.x,
+            y: me.y,
+            radius: Some(600.0),
+            layer: None,
+            category: None,
+            limit: Some(40.0),
+        });
+        SearchResult {
+            query: raw.to_owned(),
+            total: hits.len() as u64,
+            hits,
+            categories: Vec::new(),
+            regions: Vec::new(),
+        }
     } else {
-        atlas.search(&SearchParams { q: q.clone(), layer: None, category: None, near, limit: Some(30.0) })
+        atlas.search(&SearchParams {
+            q: q.clone(),
+            layer: None,
+            category: None,
+            near,
+            limit: Some(30.0),
+        })
     };
-    let suggest = atlas.suggest(&SuggestParams { goal: q.clone(), near: me, limit: Some(4.0) });
-    let things = atlas.entities(&EntityQuery { q: Some(q.clone()), limit: Some(6.0), ..EntityQuery::default() });
-    Live { query: raw.to_owned(), intent: intent_for(raw), search, suggest, things, near_me, ms: platform::now_ms() - start }
+    let suggest = atlas.suggest(&SuggestParams {
+        goal: q.clone(),
+        near: me,
+        limit: Some(4.0),
+    });
+    let things = atlas.entities(&EntityQuery {
+        q: Some(q.clone()),
+        limit: Some(6.0),
+        ..EntityQuery::default()
+    });
+    Live {
+        query: raw.to_owned(),
+        intent: intent_for(raw),
+        search,
+        suggest,
+        things,
+        near_me,
+        ms: platform::now_ms() - start,
+    }
 }
 
 /// The entity ids that may describe a place, most specific first (`Entities.ts`).
@@ -929,7 +1128,11 @@ pub fn entity_ids_for(detail: &PlaceDetail) -> Vec<String> {
 pub fn slug(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.to_lowercase().chars() {
-        let ascii = if c.is_ascii() { c.is_ascii_alphanumeric().then(|| c.to_string()) } else { atlas_core::fold::ascii_form(c).map(str::to_owned) };
+        let ascii = if c.is_ascii() {
+            c.is_ascii_alphanumeric().then(|| c.to_string())
+        } else {
+            atlas_core::fold::ascii_form(c).map(str::to_owned)
+        };
         match ascii {
             Some(a) => out.push_str(&a),
             None if !out.ends_with('-') => out.push('-'),
@@ -940,15 +1143,41 @@ pub fn slug(s: &str) -> String {
 }
 
 pub fn ranking(atlas: &Atlas, intent: Intent) -> Ranking {
-    let (kind, sort) = if intent == Intent::Cars { ("vehicle", "speedRating") } else { ("robbery", "payoutMax") };
-    let page = atlas.entities(&EntityQuery { kind: Some(kind.into()), sort: Some(sort.into()), limit: Some(15.0), ..EntityQuery::default() });
-    let leaders = page.items.iter().take(PREVIEWS).filter_map(|e| atlas.entity(&e.id).ok()).collect();
-    Ranking { intent, page, leaders }
+    let (kind, sort) = if intent == Intent::Cars {
+        ("vehicle", "speedRating")
+    } else {
+        ("robbery", "payoutMax")
+    };
+    let page = atlas.entities(&EntityQuery {
+        kind: Some(kind.into()),
+        sort: Some(sort.into()),
+        limit: Some(15.0),
+        ..EntityQuery::default()
+    });
+    let leaders = page
+        .items
+        .iter()
+        .take(PREVIEWS)
+        .filter_map(|e| atlas.entity(&e.id).ok())
+        .collect();
+    Ranking {
+        intent,
+        page,
+        leaders,
+    }
 }
 
 pub fn plan(atlas: &Atlas, chapter: u8) -> PlannerResult {
-    let state = PlayerState { chapter: Some(f64::from(chapter)), ..PlayerState::default() };
-    atlas.plan(&PlannerParams { goal: "chapter-plan".into(), state: Some(state), limit: Some(PLAN_LIMIT), ..PlannerParams::default() })
+    let state = PlayerState {
+        chapter: Some(f64::from(chapter)),
+        ..PlayerState::default()
+    };
+    atlas.plan(&PlannerParams {
+        goal: "chapter-plan".into(),
+        state: Some(state),
+        limit: Some(PLAN_LIMIT),
+        ..PlannerParams::default()
+    })
 }
 
 #[cfg(test)]
@@ -957,7 +1186,8 @@ mod tests {
 
     /// The real bundle, when it has been built (`dist/data/atlas.bin`); the tests skip without it.
     fn atlas() -> Option<Atlas> {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist/data/atlas.bin");
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist/data/atlas.bin");
         let bytes = std::fs::read(path).ok()?;
         Atlas::from_bytes(&bytes).ok()
     }
@@ -971,16 +1201,25 @@ mod tests {
 
     #[test]
     fn a_deep_link_waits_for_the_data_then_opens() {
-        let Some(s) = state(Route::parse("/?intent=cars")) else { return };
-        let Panel::Ranking(r) = &s.panel else { panic!("not a ranking: {:?}", s.panel) };
+        let Some(s) = state(Route::parse("/?intent=cars")) else {
+            return;
+        };
+        let Panel::Ranking(r) = &s.panel else {
+            panic!("not a ranking: {:?}", s.panel)
+        };
         assert_eq!(r.intent, Intent::Cars);
         assert!(!r.page.items.is_empty());
-        assert!(!s.map.scene.markers.is_empty(), "the leaders' spawns are marked");
+        assert!(
+            !s.map.scene.markers.is_empty(),
+            "the leaders' spawns are marked"
+        );
     }
 
     #[test]
     fn typing_answers_locally_and_enter_remembers() {
-        let Some(mut s) = state(Route::Map { at: None }) else { return };
+        let Some(mut s) = state(Route::Map { at: None }) else {
+            return;
+        };
         s.search = TextEdit::new("gun store");
         s.typed();
         assert!(matches!(s.panel, Panel::Results));
@@ -994,14 +1233,30 @@ mod tests {
 
     #[test]
     fn places_and_entities_open_as_cards_and_go_back() {
-        let Some(mut s) = state(Route::Map { at: None }) else { return };
+        let Some(mut s) = state(Route::Map { at: None }) else {
+            return;
+        };
         let id = s.atlas.as_ref().unwrap().data().places[0].id.clone();
         s.open_place(&id);
-        let Panel::Place(p) = &s.panel else { panic!("no place card") };
+        let Panel::Place(p) = &s.panel else {
+            panic!("no place card")
+        };
         assert_eq!(p.detail.hit.place.id, id);
         assert_eq!(s.map.scene.selected, Some(0));
-        assert_eq!(s.url.as_ref().map(|u| u.1), Some(true), "opening a card pushes history");
-        let entity = s.atlas.as_ref().unwrap().data().entities.first().map(|e| e.id.clone()).unwrap();
+        assert_eq!(
+            s.url.as_ref().map(|u| u.1),
+            Some(true),
+            "opening a card pushes history"
+        );
+        let entity = s
+            .atlas
+            .as_ref()
+            .unwrap()
+            .data()
+            .entities
+            .first()
+            .map(|e| e.id.clone())
+            .unwrap();
         s.open_entity(&entity);
         assert!(matches!(s.panel, Panel::Entity(_)));
         assert!(s.go_back());
@@ -1010,7 +1265,9 @@ mod tests {
 
     #[test]
     fn a_hunt_counts_what_is_found() {
-        let Some(mut s) = state(Route::parse("/?intent=flamingos")) else { return };
+        let Some(mut s) = state(Route::parse("/?intent=flamingos")) else {
+            return;
+        };
         assert!(matches!(s.panel, Panel::Hunt));
         assert!(!s.hunt_hits.is_empty());
         let first = s.hunt_hits[0].place.id.clone();
@@ -1018,20 +1275,34 @@ mod tests {
         s.toggle_found(&first, FLAMINGOS);
         assert!(s.is_found(&first));
         assert_eq!(s.found_in(FLAMINGOS), 1);
-        assert_eq!(s.map.scene.markers.len(), before - 1, "a found place leaves the map");
+        assert_eq!(
+            s.map.scene.markers.len(),
+            before - 1,
+            "a found place leaves the map"
+        );
         s.toggle_found(&first, FLAMINGOS);
         assert_eq!(s.found_in(FLAMINGOS), 0);
     }
 
     #[test]
     fn the_planner_and_routes_answer() {
-        let Some(mut s) = state(Route::parse("/?intent=plan&chapter=2")) else { return };
-        let Panel::Plan(p) = &s.panel else { panic!("no plan") };
+        let Some(mut s) = state(Route::parse("/?intent=plan&chapter=2")) else {
+            return;
+        };
+        let Panel::Plan(p) = &s.panel else {
+            panic!("no plan")
+        };
         assert!(!p.sections.is_empty());
         assert_eq!(s.chapter, 2);
         s.map.resize(1280.0, 800.0);
-        s.place_me(Point { x: -1200.0, y: 1500.0 });
-        s.route_to(Point { x: -2500.0, y: -400.0 });
+        s.place_me(Point {
+            x: -1200.0,
+            y: 1500.0,
+        });
+        s.route_to(Point {
+            x: -2500.0,
+            y: -400.0,
+        });
         let route = s.route.as_ref().expect("a route");
         assert!(route.distance > 0);
         let path: Vec<[f64; 2]> = route.path.iter().map(|v| [v.0, v.1]).collect();
@@ -1042,30 +1313,46 @@ mod tests {
         let to = s.map.camera;
         let framed = s.map.scene.route_bounds().expect("bounds");
         let view = to.footprint(0.0);
-        assert!(view.contains(framed.min_x, framed.min_y) && view.contains(framed.max_x, framed.max_y), "the camera frames the route: {view:?} {framed:?}");
+        assert!(
+            view.contains(framed.min_x, framed.min_y) && view.contains(framed.max_x, framed.max_y),
+            "the camera frames the route: {view:?} {framed:?}"
+        );
         assert!(to.zoom > 12.0, "and comes close to it: {}", to.zoom);
         let held = Arc::clone(&s.map.scene.routes);
         s.sync_map();
-        assert!(Arc::ptr_eq(&held, &s.map.scene.routes), "an unchanged route isn't uploaded again");
+        assert!(
+            Arc::ptr_eq(&held, &s.map.scene.routes),
+            "an unchanged route isn't uploaded again"
+        );
         s.end_route();
         assert!(s.map.scene.routes.is_empty());
     }
 
     #[test]
     fn the_hunts_route_to_the_nearest_draws() {
-        let Some(mut s) = state(Route::parse("/?intent=flamingos")) else { return };
-        s.place_me(Point { x: -1200.0, y: 1500.0 });
+        let Some(mut s) = state(Route::parse("/?intent=flamingos")) else {
+            return;
+        };
+        s.place_me(Point {
+            x: -1200.0,
+            y: 1500.0,
+        });
         s.hunt_nearest();
         assert!(s.hunt_target.is_some());
         assert_eq!(s.map.scene.routes.len(), 1);
         let target = s.hunt_target.clone().unwrap();
         s.toggle_found(&target, FLAMINGOS);
-        assert!(s.map.scene.routes.is_empty(), "finding the target ends its route");
+        assert!(
+            s.map.scene.routes.is_empty(),
+            "finding the target ends its route"
+        );
     }
 
     #[test]
     fn layers_hide_and_narrowed_layers_show_early() {
-        let Some(mut s) = state(Route::Map { at: None }) else { return };
+        let Some(mut s) = state(Route::Map { at: None }) else {
+            return;
+        };
         let all = s.map.scene.layers;
         let first = s.layers()[0].id.clone();
         s.toggle_layer(&first);
@@ -1078,7 +1365,9 @@ mod tests {
 
     #[test]
     fn the_world_round_trips_through_its_hash() {
-        let Some(mut s) = state(Route::Map { at: None }) else { return };
+        let Some(mut s) = state(Route::Map { at: None }) else {
+            return;
+        };
         s.toggle_world();
         assert_eq!(s.mode, Mode::World);
         assert!(s.current_route().to_url().starts_with("/3d/#"));
@@ -1088,13 +1377,34 @@ mod tests {
 
     #[test]
     fn a_tap_opens_the_place_or_places_the_player() {
-        let Some(mut s) = state(Route::Map { at: None }) else { return };
-        assert!(s.map_events(vec![MapEvent::Tap { hit: Some(Hit::Point(3)), x: 0.0, y: 0.0 }]));
-        let Panel::Place(p) = &s.panel else { panic!("no card") };
-        assert_eq!(p.detail.hit.place.id, s.atlas.as_ref().unwrap().data().places[3].id);
+        let Some(mut s) = state(Route::Map { at: None }) else {
+            return;
+        };
+        assert!(s.map_events(vec![MapEvent::Tap {
+            hit: Some(Hit::Point(3)),
+            x: 0.0,
+            y: 0.0
+        }]));
+        let Panel::Place(p) = &s.panel else {
+            panic!("no card")
+        };
+        assert_eq!(
+            p.detail.hit.place.id,
+            s.atlas.as_ref().unwrap().data().places[3].id
+        );
         s.toggle_pick_me();
-        s.map_events(vec![MapEvent::Tap { hit: None, x: -100.0, y: 200.0 }]);
-        assert_eq!(s.me, Some(Point { x: -100.0, y: 200.0 }));
+        s.map_events(vec![MapEvent::Tap {
+            hit: None,
+            x: -100.0,
+            y: 200.0,
+        }]);
+        assert_eq!(
+            s.me,
+            Some(Point {
+                x: -100.0,
+                y: 200.0
+            })
+        );
         assert!(!s.picking_me);
     }
 

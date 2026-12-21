@@ -66,6 +66,9 @@ mod tests {
     #[test]
     fn matches_json_stringify_with_two_spaces() {
         let v = json!({ "a": [1, 0.0000051, {}], "b": [], "c": { "d": "x\"y" } });
-        assert_eq!(pretty(&v), "{\n  \"a\": [\n    1,\n    0.0000051,\n    {}\n  ],\n  \"b\": [],\n  \"c\": {\n    \"d\": \"x\\\"y\"\n  }\n}");
+        assert_eq!(
+            pretty(&v),
+            "{\n  \"a\": [\n    1,\n    0.0000051,\n    {}\n  ],\n  \"b\": [],\n  \"c\": {\n    \"d\": \"x\\\"y\"\n  }\n}"
+        );
     }
 }

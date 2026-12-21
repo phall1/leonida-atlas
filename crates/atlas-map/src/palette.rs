@@ -89,18 +89,42 @@ impl MapPalette {
             sand: Rgba::hex(0x3a3527),
             wetland: Rgba::hex(0x13282a),
             coast: Rgba::hexa(0x3f6f6a, 0.55),
-            major: RoadPaint { color: Rgba::hex(0xc79a5b).over(0.82, land), casing: Rgba::hex(0x0d1218) },
+            major: RoadPaint {
+                color: Rgba::hex(0xc79a5b).over(0.82, land),
+                casing: Rgba::hex(0x0d1218),
+            },
             major_glow: 0.07,
-            minor: RoadPaint { color: Rgba::hex(0x3e4a45), casing: Rgba::hex(0x11171f) },
+            minor: RoadPaint {
+                color: Rgba::hex(0x3e4a45),
+                casing: Rgba::hex(0x11171f),
+            },
             track: Rgba::hex(0x4a4936).over(0.9, land),
             path: Rgba::hex(0x34403b).over(0.9, land),
-            route: RoadPaint { color: Rgba::hex(0xffae1a), casing: Rgba::hex(0x05090c) },
+            route: RoadPaint {
+                color: Rgba::hex(0xffae1a),
+                casing: Rgba::hex(0x05090c),
+            },
             labels: LabelPalette {
-                city: LabelPaint { color: Rgba::hex(0xf1eadc), halo: halo(0.85) },
-                area: LabelPaint { color: Rgba::hex(0xd9d3c5), halo: halo(0.8) },
-                minor: LabelPaint { color: Rgba::hex(0x9ea89f), halo: halo(0.74) },
-                place: LabelPaint { color: Rgba::hex(0xece5d7), halo: halo(0.9) },
-                result: LabelPaint { color: Rgba::hex(0xf1eadc), halo: halo(0.95) },
+                city: LabelPaint {
+                    color: Rgba::hex(0xf1eadc),
+                    halo: halo(0.85),
+                },
+                area: LabelPaint {
+                    color: Rgba::hex(0xd9d3c5),
+                    halo: halo(0.8),
+                },
+                minor: LabelPaint {
+                    color: Rgba::hex(0x9ea89f),
+                    halo: halo(0.74),
+                },
+                place: LabelPaint {
+                    color: Rgba::hex(0xece5d7),
+                    halo: halo(0.9),
+                },
+                result: LabelPaint {
+                    color: Rgba::hex(0xf1eadc),
+                    halo: halo(0.95),
+                },
             },
             plate: Rgba::rgb(18.105, 27.03, 23.97, 1.0),
             edge: Rgba::rgb(6.885, 16.065, 20.91, 1.0),
@@ -128,18 +152,42 @@ impl MapPalette {
             sand: Rgba::hex(0xeee1c0),
             wetland: Rgba::hex(0xcddfd5),
             coast: Rgba::hexa(0x6b9896, 0.7),
-            major: RoadPaint { color: Rgba::hex(0xe8b05a), casing: Rgba::hex(0xb88944) },
+            major: RoadPaint {
+                color: Rgba::hex(0xe8b05a),
+                casing: Rgba::hex(0xb88944),
+            },
             major_glow: 0.0,
-            minor: RoadPaint { color: Rgba::hex(0xffffff), casing: Rgba::hex(0xcbc2ae) },
+            minor: RoadPaint {
+                color: Rgba::hex(0xffffff),
+                casing: Rgba::hex(0xcbc2ae),
+            },
             track: Rgba::hex(0xc2b48f).over(0.9, land),
             path: Rgba::hex(0xcdc3ae).over(0.9, land),
-            route: RoadPaint { color: Rgba::hex(0xa14f00), casing: Rgba::hex(0xffffff) },
+            route: RoadPaint {
+                color: Rgba::hex(0xa14f00),
+                casing: Rgba::hex(0xffffff),
+            },
             labels: LabelPalette {
-                city: LabelPaint { color: Rgba::hex(0x141a17), halo: halo(0.9) },
-                area: LabelPaint { color: Rgba::hex(0x2b332e), halo: halo(0.85) },
-                minor: LabelPaint { color: Rgba::hex(0x4f5852), halo: halo(0.8) },
-                place: LabelPaint { color: Rgba::hex(0x1d2420), halo: halo(0.9) },
-                result: LabelPaint { color: Rgba::hex(0x0d110f), halo: halo(0.95) },
+                city: LabelPaint {
+                    color: Rgba::hex(0x141a17),
+                    halo: halo(0.9),
+                },
+                area: LabelPaint {
+                    color: Rgba::hex(0x2b332e),
+                    halo: halo(0.85),
+                },
+                minor: LabelPaint {
+                    color: Rgba::hex(0x4f5852),
+                    halo: halo(0.8),
+                },
+                place: LabelPaint {
+                    color: Rgba::hex(0x1d2420),
+                    halo: halo(0.9),
+                },
+                result: LabelPaint {
+                    color: Rgba::hex(0x0d110f),
+                    halo: halo(0.95),
+                },
             },
             plate: Rgba::hex(0xfbf8f1),
             edge: Rgba::hex(0xffffff),

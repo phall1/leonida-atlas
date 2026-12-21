@@ -12,7 +12,10 @@ pub enum Block {
     H3(String),
     P(String),
     Ul(Vec<String>),
-    Table { head: Vec<String>, rows: Vec<Vec<String>> },
+    Table {
+        head: Vec<String>,
+        rows: Vec<Vec<String>>,
+    },
     Code(String),
 }
 
@@ -29,7 +32,10 @@ pub struct Doc {
 }
 
 pub fn escape_html(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 fn link_re() -> &'static Regex {
@@ -45,15 +51,21 @@ fn code_re() -> &'static Regex {
 /// Escapes text, then turns `[text](url)` into links and `code` into code spans.
 pub fn inline(s: &str) -> String {
     let escaped = escape_html(s);
-    let linked = link_re().replace_all(&escaped, |c: &Captures| format!("<a href=\"{}\">{}</a>", &c[2], &c[1]));
-    code_re().replace_all(&linked, |c: &Captures| format!("<code>{}</code>", &c[1])).into_owned()
+    let linked = link_re().replace_all(&escaped, |c: &Captures| {
+        format!("<a href=\"{}\">{}</a>", &c[2], &c[1])
+    });
+    code_re()
+        .replace_all(&linked, |c: &Captures| format!("<code>{}</code>", &c[1]))
+        .into_owned()
 }
 
 /// Markdown table cells cannot hold pipes or newlines.
 fn cell(s: &str) -> String {
     static RE: OnceLock<Regex> = OnceLock::new();
     let newlines = RE.get_or_init(|| Regex::new(r"\n+").expect("newline pattern"));
-    newlines.replace_all(&s.replace('|', "\\|"), " ").into_owned()
+    newlines
+        .replace_all(&s.replace('|', "\\|"), " ")
+        .into_owned()
 }
 
 /// Page CSS, unchanged from the TypeScript pages (these pages predate the
@@ -93,11 +105,30 @@ fn html_block(block: &Block) -> String {
         Block::H2(t) => format!("<h2>{}</h2>", inline(t)),
         Block::H3(t) => format!("<h3>{}</h3>", inline(t)),
         Block::P(t) => format!("<p>{}</p>", inline(t)),
-        Block::Ul(items) => format!("<ul>{}</ul>", items.iter().map(|li| format!("<li>{}</li>", inline(li))).collect::<String>()),
+        Block::Ul(items) => format!(
+            "<ul>{}</ul>",
+            items
+                .iter()
+                .map(|li| format!("<li>{}</li>", inline(li)))
+                .collect::<String>()
+        ),
         Block::Code(code) => format!("<pre><code>{}</code></pre>", escape_html(code)),
         Block::Table { head, rows } => {
-            let head: String = head.iter().map(|h| format!("<th>{}</th>", inline(h))).collect();
-            let rows: String = rows.iter().map(|r| format!("<tr>{}</tr>", r.iter().map(|c| format!("<td>{}</td>", inline(c))).collect::<String>())).collect();
+            let head: String = head
+                .iter()
+                .map(|h| format!("<th>{}</th>", inline(h)))
+                .collect();
+            let rows: String = rows
+                .iter()
+                .map(|r| {
+                    format!(
+                        "<tr>{}</tr>",
+                        r.iter()
+                            .map(|c| format!("<td>{}</td>", inline(c)))
+                            .collect::<String>()
+                    )
+                })
+                .collect();
             format!("<table><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table>")
         }
     }
@@ -106,7 +137,10 @@ fn html_block(block: &Block) -> String {
 /// `JSON.stringify(jsonLd)` made safe inside a `<script>` element.
 fn json_ld_script(doc: &Doc) -> String {
     doc.json_ld.as_ref().map_or_else(String::new, |value| {
-        format!("<script type=\"application/ld+json\">{}</script>", atlas_core::wire::to_js_json(value).replace('<', "\\u003c"))
+        format!(
+            "<script type=\"application/ld+json\">{}</script>",
+            atlas_core::wire::to_js_json(value).replace('<', "\\u003c")
+        )
     })
 }
 
@@ -115,7 +149,13 @@ pub fn to_html(doc: &Doc) -> String {
     let alternates: Vec<String> = doc
         .alternates
         .iter()
-        .map(|(kind, href, title)| format!("<link rel=\"alternate\" type=\"{kind}\" href=\"{}\" title=\"{}\">", escape_html(href), escape_html(title)))
+        .map(|(kind, href, title)| {
+            format!(
+                "<link rel=\"alternate\" type=\"{kind}\" href=\"{}\" title=\"{}\">",
+                escape_html(href),
+                escape_html(title)
+            )
+        })
         .collect();
     let canonical = escape_html(&doc.canonical);
     format!(
@@ -141,9 +181,23 @@ fn markdown_block(block: &Block, lines: &mut Vec<String>) {
             lines.extend(items.iter().map(|li| format!("- {li}")));
             lines.push(String::new());
         }
-        Block::Code(code) => lines.extend(["```".to_owned(), code.clone(), "```".to_owned(), String::new()]),
+        Block::Code(code) => lines.extend([
+            "```".to_owned(),
+            code.clone(),
+            "```".to_owned(),
+            String::new(),
+        ]),
         Block::Table { head, rows } => {
-            let row = |cells: &[String]| format!("| {} |", cells.iter().map(|c| cell(c)).collect::<Vec<_>>().join(" | "));
+            let row = |cells: &[String]| {
+                format!(
+                    "| {} |",
+                    cells
+                        .iter()
+                        .map(|c| cell(c))
+                        .collect::<Vec<_>>()
+                        .join(" | ")
+                )
+            };
             lines.push(row(head));
             lines.push(format!("| {} |", vec!["---"; head.len()].join(" | ")));
             lines.extend(rows.iter().map(|r| row(r)));
@@ -153,7 +207,15 @@ fn markdown_block(block: &Block, lines: &mut Vec<String>) {
 }
 
 pub fn to_markdown(doc: &Doc) -> String {
-    let mut lines = vec![front_matter(), format!("# {}", doc.title), String::new(), format!("> {}", doc.description), String::new(), format!("Canonical: {}", doc.canonical), String::new()];
+    let mut lines = vec![
+        front_matter(),
+        format!("# {}", doc.title),
+        String::new(),
+        format!("> {}", doc.description),
+        String::new(),
+        format!("Canonical: {}", doc.canonical),
+        String::new(),
+    ];
     for block in &doc.blocks {
         markdown_block(block, &mut lines);
     }
@@ -166,7 +228,10 @@ mod tests {
 
     #[test]
     fn inline_escapes_then_links() {
-        assert_eq!(inline("a <b> [x & y](/p?q=1) `c`"), "a &lt;b&gt; <a href=\"/p?q=1\">x &amp; y</a> <code>c</code>");
+        assert_eq!(
+            inline("a <b> [x & y](/p?q=1) `c`"),
+            "a &lt;b&gt; <a href=\"/p?q=1\">x &amp; y</a> <code>c</code>"
+        );
     }
 
     #[test]

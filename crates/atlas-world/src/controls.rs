@@ -34,9 +34,19 @@ pub fn approach(current: f64, target: f64, dt: f64, rate: f64) -> f64 {
 /// settles to exactly 0. Whether anything still moves.
 pub fn ease_axes(speed: &mut Axes, want: Axes, boost: f64, dt: f64) -> bool {
     let mut moving = false;
-    for (s, w) in [(&mut speed.forward, want.forward), (&mut speed.right, want.right), (&mut speed.up, want.up), (&mut speed.turn, want.turn)] {
+    for (s, w) in [
+        (&mut speed.forward, want.forward),
+        (&mut speed.right, want.right),
+        (&mut speed.up, want.up),
+        (&mut speed.turn, want.turn),
+    ] {
         let target = w * boost;
-        *s = approach(*s, target, dt, if target == 0.0 { RATE_OUT } else { RATE_IN });
+        *s = approach(
+            *s,
+            target,
+            dt,
+            if target == 0.0 { RATE_OUT } else { RATE_IN },
+        );
         if target == 0.0 && s.abs() < 0.003 {
             *s = 0.0;
         }
@@ -84,7 +94,13 @@ fn drone_key(code: &str) -> Option<(Axis, f64)> {
 pub fn key_axes<'a>(held: impl IntoIterator<Item = &'a str>, drone: bool) -> Axes {
     let mut axes = Axes::default();
     for code in held {
-        let Some((axis, sign)) = (if drone { drone_key(code) } else { orbit_key(code) }) else { continue };
+        let Some((axis, sign)) = (if drone {
+            drone_key(code)
+        } else {
+            orbit_key(code)
+        }) else {
+            continue;
+        };
         let slot = match axis {
             Axis::Forward => &mut axes.forward,
             Axis::Right => &mut axes.right,
@@ -212,7 +228,14 @@ impl WorldControls {
         }
         let [x, y, z] = camera::eye(&self.wanted);
         let height = y - self.ground.at(x, z);
-        MapView { x, y: 0.0, z, distance: (height * 1.5).max(60.0), pitch: self.wanted.pitch.min(1.2), ..self.wanted }
+        MapView {
+            x,
+            y: 0.0,
+            z,
+            distance: (height * 1.5).max(60.0),
+            pitch: self.wanted.pitch.min(1.2),
+            ..self.wanted
+        }
     }
 
     pub fn drone(&self) -> bool {
@@ -225,7 +248,10 @@ impl WorldControls {
 
     /// Normalised device coords of a slot point.
     fn ndc(&self, x: f64, y: f64) -> [f64; 2] {
-        [x / self.viewport[0].max(1.0) * 2.0 - 1.0, 1.0 - y / self.viewport[1].max(1.0) * 2.0]
+        [
+            x / self.viewport[0].max(1.0) * 2.0 - 1.0,
+            1.0 - y / self.viewport[1].max(1.0) * 2.0,
+        ]
     }
 
     /// Where the ray under slot point (x, y) meets the plane at `height`.
@@ -285,15 +311,29 @@ impl WorldControls {
         self.viewport = [f64::from(d.w).max(1.0), f64::from(d.h).max(1.0)];
         let (x, y) = (f64::from(d.x), f64::from(d.y));
         match d.phase {
-            Phase::Down => self.drag_down(x, y, secondary || d.press_mods.shift || d.press_mods.ctrl || d.press_mods.alt),
+            Phase::Down => self.drag_down(
+                x,
+                y,
+                secondary || d.press_mods.shift || d.press_mods.ctrl || d.press_mods.alt,
+            ),
             Phase::Move => self.drag_move(x, y, d.time),
             Phase::Up => self.drag_up(d, x, y),
         }
     }
 
     fn drag_down(&mut self, x: f64, y: f64, turning: bool) {
-        let anchor = if self.drone() { 0.0 } else { self.pick_ground(x, y).map_or(0.0, |p| p[1]) };
-        self.drag = Some(DragState { anchor, turning: turning && !self.drone(), last: [x, y], last_time: f64::NAN, velocity: [0.0; 2] });
+        let anchor = if self.drone() {
+            0.0
+        } else {
+            self.pick_ground(x, y).map_or(0.0, |p| p[1])
+        };
+        self.drag = Some(DragState {
+            anchor,
+            turning: turning && !self.drone(),
+            last: [x, y],
+            last_time: f64::NAN,
+            velocity: [0.0; 2],
+        });
     }
 
     fn drag_move(&mut self, x: f64, y: f64, time: f64) {
@@ -306,10 +346,20 @@ impl WorldControls {
             let k = PI / w.max(320.0);
             self.wanted = camera::look(&self.wanted, (x - px) * k, (y - py) * k);
         } else if state.turning {
-            self.wanted = camera::tilt(&camera::rotate(&self.wanted, -(x - px) / w * PI * 1.2), (y - py) / h * 1.6);
-        } else if let (Some(from), Some(to)) = (self.ground_point(px, py, state.anchor), self.ground_point(x, y, state.anchor)) {
+            self.wanted = camera::tilt(
+                &camera::rotate(&self.wanted, -(x - px) / w * PI * 1.2),
+                (y - py) / h * 1.6,
+            );
+        } else if let (Some(from), Some(to)) = (
+            self.ground_point(px, py, state.anchor),
+            self.ground_point(x, y, state.anchor),
+        ) {
             self.wanted = camera::pan(&self.wanted, [from[0], from[2]], [to[0], to[2]]);
-            let dt = if state.last_time.is_finite() { (time - state.last_time).max(1e-3) } else { 1.0 / 60.0 };
+            let dt = if state.last_time.is_finite() {
+                (time - state.last_time).max(1e-3)
+            } else {
+                1.0 / 60.0
+            };
             let k = 0.35;
             state.velocity = [
                 state.velocity[0] * (1.0 - k) + (from[0] - to[0]) / dt * k,
@@ -321,7 +371,9 @@ impl WorldControls {
     }
 
     fn drag_up(&mut self, d: &Drag, x: f64, y: f64) {
-        let Some(state) = self.drag.take() else { return };
+        let Some(state) = self.drag.take() else {
+            return;
+        };
         let still = (f64::from(d.x - d.start_x)).hypot(f64::from(d.y - d.start_y)) < 8.0;
         if still && !state.turning {
             self.tap(x, y, d.clicks);
@@ -329,7 +381,11 @@ impl WorldControls {
         }
         // A drag let go while still moving carries on (orbit only).
         let fresh = state.last_time.is_finite() && d.time - state.last_time < 0.08;
-        if !self.drone() && !state.turning && fresh && state.velocity[0].hypot(state.velocity[1]) > 2.0 {
+        if !self.drone()
+            && !state.turning
+            && fresh
+            && state.velocity[0].hypot(state.velocity[1]) > 2.0
+        {
             self.wanted = camera::fling(&self.wanted, state.velocity);
         }
     }
@@ -350,7 +406,11 @@ impl WorldControls {
         // Rune's dy moves content down; the DOM's deltaY (scrolling toward the user) is its opposite.
         let delta = f64::from(-e.dy);
         if self.drone() {
-            let input = DroneInput { forward: (-delta / 100.0).clamp(-1.0, 1.0), boost: e.mods.shift, ..DroneInput::default() };
+            let input = DroneInput {
+                forward: (-delta / 100.0).clamp(-1.0, 1.0),
+                boost: e.mods.shift,
+                ..DroneInput::default()
+            };
             let ground = self.ground.clone();
             self.wanted = camera::drone_move(&self.wanted, input, 0.12, &|x, z| ground.at(x, z));
             return true;
@@ -368,7 +428,15 @@ impl WorldControls {
         if self.drone() {
             let up = (1.0 - factor) * 3.0;
             let ground = self.ground.clone();
-            self.wanted = camera::drone_move(&self.wanted, DroneInput { forward: up, ..DroneInput::default() }, 0.12, &|x, z| ground.at(x, z));
+            self.wanted = camera::drone_move(
+                &self.wanted,
+                DroneInput {
+                    forward: up,
+                    ..DroneInput::default()
+                },
+                0.12,
+                &|x, z| ground.at(x, z),
+            );
             return true;
         }
         let anchor = self.pick_ground(f64::from(e.x), f64::from(e.y));
@@ -394,7 +462,9 @@ impl WorldControls {
         if e.mods.cmd || e.mods.ctrl || e.mods.alt {
             return false;
         }
-        let Some(code) = key_code(&e.key) else { return false };
+        let Some(code) = key_code(&e.key) else {
+            return false;
+        };
         match code {
             "KeyV" => self.toggle_drone(),
             "KeyN" if !self.drone() => self.wanted = camera::north(&self.wanted),
@@ -409,7 +479,9 @@ impl WorldControls {
     /// A key release (`El::on_key_up`).
     pub fn on_key_up(&mut self, e: &KeyEvent) -> bool {
         self.shift = e.mods.shift;
-        let Some(code) = key_code(&e.key) else { return false };
+        let Some(code) = key_code(&e.key) else {
+            return false;
+        };
         self.held.remove(code)
     }
 
@@ -426,7 +498,11 @@ impl WorldControls {
     pub fn tick(&mut self, dt: f64) -> bool {
         let dt = dt.clamp(0.0, 0.1);
         let want = key_axes(self.held.iter().copied(), self.drone());
-        let boost = if !self.drone() && self.shift { ORBIT_BOOST } else { 1.0 };
+        let boost = if !self.drone() && self.shift {
+            ORBIT_BOOST
+        } else {
+            1.0
+        };
         let keys = ease_axes(&mut self.speed, want, boost, dt);
         if keys {
             self.fly_keys(dt);
@@ -444,7 +520,12 @@ impl WorldControls {
         let s = self.speed;
         if self.drone() {
             let ground = self.ground.clone();
-            let input = DroneInput { forward: s.forward, right: s.right, up: s.up, boost: self.shift };
+            let input = DroneInput {
+                forward: s.forward,
+                right: s.right,
+                up: s.up,
+                boost: self.shift,
+            };
             self.wanted = camera::drone_move(&self.wanted, input, dt, &|x, z| ground.at(x, z));
         } else {
             self.wanted = camera::fly(&self.wanted, s, dt);
@@ -456,7 +537,12 @@ impl WorldControls {
         let e = camera::eye(&self.wanted);
         let floor = self.ground.at(e[0], e[2]) + camera::DRONE_CLEARANCE;
         if e[1] < floor {
-            self.wanted = camera::drone_at([e[0], floor, e[2]], self.wanted.heading, self.wanted.pitch, self.wanted.damping);
+            self.wanted = camera::drone_at(
+                [e[0], floor, e[2]],
+                self.wanted.heading,
+                self.wanted.pitch,
+                self.wanted.damping,
+            );
         }
     }
 }
@@ -477,7 +563,10 @@ mod tests {
     #[test]
     fn axes_ease_toward_the_keys_boosted_and_settle() {
         let mut speed = Axes::default();
-        let want = Axes { forward: 1.0, ..Axes::default() };
+        let want = Axes {
+            forward: 1.0,
+            ..Axes::default()
+        };
         assert!(ease_axes(&mut speed, want, 3.0, 0.05));
         assert!(speed.forward > 0.0);
         for _ in 0..100 {
@@ -497,7 +586,15 @@ mod tests {
 
     #[test]
     fn keys_map_to_axes_by_mode() {
-        assert_eq!(key_axes(["KeyW", "KeyD"], false), Axes { forward: 1.0, right: 1.0, up: 0.0, turn: 0.0 });
+        assert_eq!(
+            key_axes(["KeyW", "KeyD"], false),
+            Axes {
+                forward: 1.0,
+                right: 1.0,
+                up: 0.0,
+                turn: 0.0
+            }
+        );
         assert_eq!(key_axes(["KeyE"], false).turn, 1.0);
         assert_eq!(key_axes(["KeyE"], true).up, 1.0);
         assert_eq!(key_axes(["Space", "KeyR"], true).up, 1.0);
@@ -508,12 +605,22 @@ mod tests {
     }
 
     fn key(text: &str) -> KeyEvent {
-        KeyEvent { key: Key::Text(text.into()), mods: Default::default() }
+        KeyEvent {
+            key: Key::Text(text.into()),
+            mods: Default::default(),
+        }
     }
 
     #[test]
     fn a_held_key_flies_and_letting_go_settles() {
-        let mut c = WorldControls::new(MapView { distance: 1000.0, ..camera::OVERVIEW }, 12.0, Ground::default());
+        let mut c = WorldControls::new(
+            MapView {
+                distance: 1000.0,
+                ..camera::OVERVIEW
+            },
+            12.0,
+            Ground::default(),
+        );
         assert!(c.on_key(&key("w")));
         for _ in 0..30 {
             c.tick(1.0 / 60.0);
@@ -530,7 +637,15 @@ mod tests {
 
     #[test]
     fn v_toggles_drone_keeping_the_eye() {
-        let mut c = WorldControls::new(MapView { distance: 800.0, pitch: 1.0, ..camera::OVERVIEW }, 12.0, Ground::default());
+        let mut c = WorldControls::new(
+            MapView {
+                distance: 800.0,
+                pitch: 1.0,
+                ..camera::OVERVIEW
+            },
+            12.0,
+            Ground::default(),
+        );
         let before = camera::eye(&c.rendered);
         assert!(c.on_key(&key("v")));
         assert!(c.drone());

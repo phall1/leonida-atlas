@@ -97,18 +97,32 @@ impl MapRenderer {
             self.key = Some(key);
         }
         let engine = self.engine.get_or_insert_with(|| Engine::new(device));
-        let size = [slot.rect[2].round().max(1.0) as u32, slot.rect[3].round().max(1.0) as u32];
+        let size = [
+            slot.rect[2].round().max(1.0) as u32,
+            slot.rect[3].round().max(1.0) as u32,
+        ];
         if self.target.as_ref().is_none_or(|t| t.size != size) {
             self.target = Some(make_target(device, engine, size));
         }
         let target = self.target.as_ref().expect("made above");
         self.scene.sync(device, queue, model);
         engine.bind_shore(device, &self.scene);
-        let camera = model.camera.sized(f64::from(slot.rect[2] / slot.scale), f64::from(slot.rect[3] / slot.scale));
+        let camera = model.camera.sized(
+            f64::from(slot.rect[2] / slot.scale),
+            f64::from(slot.rect[3] / slot.scale),
+        );
         let layout = model.layout();
-        self.scene.write_frame(device, queue, model, &camera, &layout);
+        self.scene
+            .write_frame(device, queue, model, &camera, &layout);
         let plan = plan::Plan::new(model, &camera, f64::from(slot.scale), &self.scene);
-        engine.encode(queue, encoder, &target.msaa, &target.resolved_view, &plan, &self.scene);
+        engine.encode(
+            queue,
+            encoder,
+            &target.msaa,
+            &target.resolved_view,
+            &plan,
+            &self.scene,
+        );
         self.visible = write_place(queue, engine, slot, target_size);
         self.moving = model.is_moving();
         self.stats = FrameStats {
@@ -123,14 +137,39 @@ impl MapRenderer {
 
     /// Paints the encoded frame at the slot. Call from `f.ui.draw_with` when `site.mark` is the
     /// map's mark.
-    pub fn paint(&mut self, device: &rune_gpu::Device, pass: &mut rune_gpu::RenderPass<'_>, site: &rune::render::EffectSite<'_>) {
-        let (Some(engine), Some(target), Some(v)) = (self.engine.as_ref(), self.target.as_ref(), self.visible) else { return };
+    pub fn paint(
+        &mut self,
+        device: &rune_gpu::Device,
+        pass: &mut rune_gpu::RenderPass<'_>,
+        site: &rune::render::EffectSite<'_>,
+    ) {
+        let (Some(engine), Some(target), Some(v)) =
+            (self.engine.as_ref(), self.target.as_ref(), self.visible)
+        else {
+            return;
+        };
         let [x, y, w, h] = [v[0] - site.origin[0], v[1] - site.origin[1], v[2], v[3]];
-        if w < 1.0 || h < 1.0 || x < 0.0 || y < 0.0 || x + w > site.size[0] as f32 + 0.5 || y + h > site.size[1] as f32 + 0.5 {
+        if w < 1.0
+            || h < 1.0
+            || x < 0.0
+            || y < 0.0
+            || x + w > site.size[0] as f32 + 0.5
+            || y + h > site.size[1] as f32 + 0.5
+        {
             return;
         }
-        let pipeline = self.paint_pipelines.entry((site.format, site.srgb_blend)).or_insert_with(|| engine.paint_pipeline(device, site.format, site.srgb_blend));
-        pass.set_viewport(x, y, w.min(site.size[0] as f32 - x), h.min(site.size[1] as f32 - y), 0.0, 1.0);
+        let pipeline = self
+            .paint_pipelines
+            .entry((site.format, site.srgb_blend))
+            .or_insert_with(|| engine.paint_pipeline(device, site.format, site.srgb_blend));
+        pass.set_viewport(
+            x,
+            y,
+            w.min(site.size[0] as f32 - x),
+            h.min(site.size[1] as f32 - y),
+            0.0,
+            1.0,
+        );
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &target.paint_group, &[]);
         pass.draw(0..4, 0..1);
@@ -142,7 +181,11 @@ fn make_target(device: &rune_gpu::Device, engine: &Engine, size: [u32; 2]) -> Ta
     let texture = |samples, usage| {
         device.create_texture(&rune_gpu::TextureDescriptor {
             label: Some("atlas-map frame"),
-            size: rune_gpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+            size: rune_gpu::Extent3d {
+                width: size[0],
+                height: size[1],
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: samples,
             dimension: rune_gpu::TextureDimension::D2,
@@ -155,11 +198,22 @@ fn make_target(device: &rune_gpu::Device, engine: &Engine, size: [u32; 2]) -> Ta
     let resolved = texture(1, T::RENDER_ATTACHMENT | T::TEXTURE_BINDING | T::COPY_SRC);
     let resolved_view = resolved.create_view(&Default::default());
     let paint_group = engine.paint_group(device, &resolved_view);
-    Target { size, msaa, resolved, resolved_view, paint_group }
+    Target {
+        size,
+        msaa,
+        resolved,
+        resolved_view,
+        paint_group,
+    }
 }
 
 /// Writes where the slot's visible part samples the frame; returns that part (device px).
-fn write_place(queue: &rune_gpu::Queue, engine: &Engine, slot: Slot, target: (u32, u32)) -> Option<[f32; 4]> {
+fn write_place(
+    queue: &rune_gpu::Queue,
+    engine: &Engine,
+    slot: Slot,
+    target: (u32, u32),
+) -> Option<[f32; 4]> {
     let [x, y, w, h] = slot.rect;
     let (x0, y0) = (x.max(0.0), y.max(0.0));
     let (x1, y1) = ((x + w).min(target.0 as f32), (y + h).min(target.1 as f32));
@@ -175,7 +229,11 @@ fn write_place(queue: &rune_gpu::Queue, engine: &Engine, slot: Slot, target: (u3
 fn now_ms() -> f64 {
     use std::sync::OnceLock;
     static START: OnceLock<std::time::Instant> = OnceLock::new();
-    START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64() * 1000.0
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f64()
+        * 1000.0
 }
 
 #[cfg(target_arch = "wasm32")]

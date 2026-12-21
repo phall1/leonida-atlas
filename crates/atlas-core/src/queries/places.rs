@@ -2,7 +2,7 @@
 
 use crate::atlas::Atlas;
 use crate::model::{Category, Point, Source, Vehicle};
-use crate::queries::{check_coordinate, check_range, finite, PlaceHit, QueryError};
+use crate::queries::{PlaceHit, QueryError, check_coordinate, check_range, finite};
 use serde::{Deserialize, Serialize};
 
 /// `GET /api/nearby`, MCP `nearby`.
@@ -44,32 +44,64 @@ pub struct PlaceDetail {
 impl Atlas {
     pub fn nearby(&self, params: &NearbyParams) -> Vec<PlaceHit> {
         let radius = params.radius.unwrap_or(1500.0).min(20000.0);
-        let center = Point { x: finite(params.x), y: finite(params.y) };
+        let center = Point {
+            x: finite(params.x),
+            y: finite(params.y),
+        };
         let found: Vec<u32> = self
             .within(center, radius)
             .into_iter()
-            .filter(|&i| params.layer.as_deref().is_none_or(|l| self.layer_of(i as usize) == l))
-            .filter(|&i| params.category.as_deref().is_none_or(|c| self.place_at(i).category == c))
+            .filter(|&i| {
+                params
+                    .layer
+                    .as_deref()
+                    .is_none_or(|l| self.layer_of(i as usize) == l)
+            })
+            .filter(|&i| {
+                params
+                    .category
+                    .as_deref()
+                    .is_none_or(|c| self.place_at(i).category == c)
+            })
             .collect();
         let nearest = self.nearest_first(found, center, params.limit.map_or(25, |l| l as usize));
         self.hits(&nearest, Some(center))
     }
 
     /// The place, its category and sources, without the nearby list.
-    pub(crate) fn find_place(&self, id: &str) -> Result<(PlaceHit, &Category, Vec<Source>), QueryError> {
+    pub(crate) fn find_place(
+        &self,
+        id: &str,
+    ) -> Result<(PlaceHit, &Category, Vec<Source>), QueryError> {
         let not_found = || QueryError::PlaceNotFound { id: id.to_owned() };
         let index = self.place_by_id(id).ok_or_else(not_found)?;
         let category = self.category_of(index).ok_or_else(not_found)?;
         let place = &self.data.places[index];
-        let sources = self.data.sources.iter().filter(|s| place.sources.contains(&s.id)).cloned().collect();
+        let sources = self
+            .data
+            .sources
+            .iter()
+            .filter(|s| place.sources.contains(&s.id))
+            .cloned()
+            .collect();
         Ok((self.hit(index as u32, None, None), category, sources))
     }
 
     pub fn place(&self, id: &str) -> Result<PlaceDetail, QueryError> {
         let (hit, category, sources) = self.find_place(id)?;
         let p = &hit.place;
-        let vehicle = p.vehicle.as_deref().and_then(|v| self.lookup.vehicle_by_id.get(v)).map(|&i| self.data.vehicles[i].clone());
-        let around = NearbyParams { x: p.position.x.0, y: p.position.y.0, radius: Some(600.0), limit: Some(40.0), ..NearbyParams::default() };
+        let vehicle = p
+            .vehicle
+            .as_deref()
+            .and_then(|v| self.lookup.vehicle_by_id.get(v))
+            .map(|&i| self.data.vehicles[i].clone());
+        let around = NearbyParams {
+            x: p.position.x.0,
+            y: p.position.y.0,
+            radius: Some(600.0),
+            limit: Some(40.0),
+            ..NearbyParams::default()
+        };
         let nearby = self
             .nearby(&around)
             .into_iter()
@@ -77,6 +109,12 @@ impl Atlas {
             .filter(|h| h.place.id != id)
             .take(8)
             .collect();
-        Ok(PlaceDetail { hit, category: category.clone(), vehicle, nearby, sources })
+        Ok(PlaceDetail {
+            hit,
+            category: category.clone(),
+            vehicle,
+            nearby,
+            sources,
+        })
     }
 }

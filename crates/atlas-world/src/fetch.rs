@@ -30,7 +30,14 @@ pub struct Fetcher {
 impl Fetcher {
     /// `base` is a URL prefix in the browser (`/3d`) and a directory natively.
     pub fn new(base: impl Into<String>) -> Fetcher {
-        Fetcher { base: base.into().trim_end_matches('/').to_string(), running: HashSet::new(), inbox: Arc::default(), concurrency: 6, bytes: 0, loaded: 0 }
+        Fetcher {
+            base: base.into().trim_end_matches('/').to_string(),
+            running: HashSet::new(),
+            inbox: Arc::default(),
+            concurrency: 6,
+            bytes: 0,
+            loaded: 0,
+        }
     }
 
     pub fn base(&self) -> &str {
@@ -135,6 +142,12 @@ async fn fetch_bytes(url: &str) -> Result<Vec<u8>, String> {
     if !response.ok() {
         return Err(format!("{url}: HTTP {}", response.status()));
     }
-    let buffer = JsFuture::from(response.array_buffer().map_err(|e| format!("{url}: {e:?}"))?).await.map_err(|e| format!("{url}: {e:?}"))?;
+    let buffer = JsFuture::from(
+        response
+            .array_buffer()
+            .map_err(|e| format!("{url}: {e:?}"))?,
+    )
+    .await
+    .map_err(|e| format!("{url}: {e:?}"))?;
     Ok(js_sys::Uint8Array::new(&buffer).to_vec())
 }

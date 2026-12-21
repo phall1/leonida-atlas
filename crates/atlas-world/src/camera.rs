@@ -36,7 +36,12 @@ pub struct Roam {
     pub min_z: f64,
     pub max_z: f64,
 }
-pub const ROAM: Roam = Roam { min_x: -9000.0, max_x: 9000.0, min_z: -11000.0, max_z: 11000.0 };
+pub const ROAM: Roam = Roam {
+    min_x: -9000.0,
+    max_x: 9000.0,
+    min_z: -11000.0,
+    max_z: 11000.0,
+};
 
 /// Damping by gesture.
 pub mod damping {
@@ -86,21 +91,37 @@ pub fn target(view: &MapView) -> Vec3 {
 /// Drags the ground: the point that was under the finger at `from` is now under it at `to`
 /// (scene x, z).
 pub fn pan(view: &MapView, from: [f64; 2], to: [f64; 2]) -> MapView {
-    limit(MapView { x: view.x + from[0] - to[0], z: view.z + from[1] - to[1], damping: damping::DRAG, ..*view })
+    limit(MapView {
+        x: view.x + from[0] - to[0],
+        z: view.z + from[1] - to[1],
+        damping: damping::DRAG,
+        ..*view
+    })
 }
 
 /// Carries on after a fling: `velocity` in metres per second along the ground.
 pub fn fling(view: &MapView, velocity: [f64; 2]) -> MapView {
     // A damped spring closing 5.5% a frame travels about v · 0.3 s before it stops.
     let glide = 0.3;
-    limit(MapView { x: view.x + velocity[0] * glide, z: view.z + velocity[1] * glide, damping: damping::FLING, ..*view })
+    limit(MapView {
+        x: view.x + velocity[0] * glide,
+        z: view.z + velocity[1] * glide,
+        damping: damping::FLING,
+        ..*view
+    })
 }
 
 /// Zooms by `factor` (below 1 is closer) keeping `anchor` (scene x, y, z) under the cursor.
 pub fn zoom_at(view: &MapView, factor: f64, anchor: Option<Vec3>) -> MapView {
     let distance = (view.distance * factor).clamp(MIN_DISTANCE, MAX_DISTANCE);
     let applied = distance / view.distance;
-    let Some(a) = anchor else { return limit(MapView { distance, damping: damping::ZOOM, ..*view }) };
+    let Some(a) = anchor else {
+        return limit(MapView {
+            distance,
+            damping: damping::ZOOM,
+            ..*view
+        });
+    };
     limit(MapView {
         x: a[0] + (view.x - a[0]) * applied,
         y: view.y + (a[1] - view.y) * (1.0 - applied),
@@ -112,11 +133,19 @@ pub fn zoom_at(view: &MapView, factor: f64, anchor: Option<Vec3>) -> MapView {
 }
 
 pub fn rotate(view: &MapView, radians: f64) -> MapView {
-    MapView { heading: view.heading + radians, damping: damping::DRAG, ..*view }
+    MapView {
+        heading: view.heading + radians,
+        damping: damping::DRAG,
+        ..*view
+    }
 }
 
 pub fn tilt(view: &MapView, radians: f64) -> MapView {
-    limit(MapView { pitch: view.pitch + radians, damping: damping::DRAG, ..*view })
+    limit(MapView {
+        pitch: view.pitch + radians,
+        damping: damping::DRAG,
+        ..*view
+    })
 }
 
 /// Options for [`fly_to`]; `None` keeps or derives the value.
@@ -129,31 +158,87 @@ pub struct FlyTo {
 
 /// Flies to a point on the ground, framing it from `distance` metres.
 pub fn fly_to(view: &MapView, target: Vec3, options: FlyTo) -> MapView {
-    let distance = options.distance.unwrap_or_else(|| (view.distance * 0.25).clamp(160.0, 1800.0));
+    let distance = options
+        .distance
+        .unwrap_or_else(|| (view.distance * 0.25).clamp(160.0, 1800.0));
     limit(MapView {
         x: target[0],
         y: target[1],
         z: target[2],
         distance,
         heading: options.heading.unwrap_or(view.heading),
-        pitch: options.pitch.unwrap_or_else(|| max_pitch(distance).min(1.05)),
+        pitch: options
+            .pitch
+            .unwrap_or_else(|| max_pitch(distance).min(1.05)),
         damping: damping::FLY,
     })
 }
 
 /// The whole island from high above, facing north.
-pub const OVERVIEW: MapView = MapView { x: 0.0, y: 0.0, z: 0.0, distance: 26000.0, heading: 0.0, pitch: 0.35, damping: damping::FLY };
+pub const OVERVIEW: MapView = MapView {
+    x: 0.0,
+    y: 0.0,
+    z: 0.0,
+    distance: 26000.0,
+    heading: 0.0,
+    pitch: 0.35,
+    damping: damping::FLY,
+};
 
 /// Downtown Vice City at golden hour, looking north-east over the bay with the low sun behind.
-pub const DOWNTOWN: MapView = MapView { x: 2900.0, y: 0.0, z: 1500.0, distance: 2400.0, heading: 0.7, pitch: 1.13, damping: damping::FLY };
+pub const DOWNTOWN: MapView = MapView {
+    x: 2900.0,
+    y: 0.0,
+    z: 1500.0,
+    distance: 2400.0,
+    heading: 0.7,
+    pitch: 1.13,
+    damping: damping::FLY,
+};
 
 /// Named places to fly to: id, label, view.
 pub const PRESETS: [(&str, &str, MapView); 5] = [
     ("island", "Island", OVERVIEW),
     ("downtown", "Vice City", DOWNTOWN),
-    ("beach", "Vice Beach", MapView { x: 5250.0, y: 0.0, z: 1300.0, distance: 1300.0, heading: 0.9, pitch: 1.2, damping: damping::FLY }),
-    ("keys", "Keys", MapView { x: 1400.0, y: 0.0, z: 6800.0, distance: 3800.0, heading: -0.3, pitch: 1.05, damping: damping::FLY }),
-    ("kalaga", "Mt Kalaga", MapView { x: 0.0, y: 200.0, z: -5600.0, distance: 5200.0, heading: 2.6, pitch: 1.1, damping: damping::FLY }),
+    (
+        "beach",
+        "Vice Beach",
+        MapView {
+            x: 5250.0,
+            y: 0.0,
+            z: 1300.0,
+            distance: 1300.0,
+            heading: 0.9,
+            pitch: 1.2,
+            damping: damping::FLY,
+        },
+    ),
+    (
+        "keys",
+        "Keys",
+        MapView {
+            x: 1400.0,
+            y: 0.0,
+            z: 6800.0,
+            distance: 3800.0,
+            heading: -0.3,
+            pitch: 1.05,
+            damping: damping::FLY,
+        },
+    ),
+    (
+        "kalaga",
+        "Mt Kalaga",
+        MapView {
+            x: 0.0,
+            y: 200.0,
+            z: -5600.0,
+            distance: 5200.0,
+            heading: 2.6,
+            pitch: 1.1,
+            damping: damping::FLY,
+        },
+    ),
 ];
 
 /// A view as a URL fragment (`#x,z,distance,heading,pitch,hours`).
@@ -163,12 +248,30 @@ pub fn to_hash(view: &MapView, hours: f64) -> String {
 
 /// Reads a URL fragment: the view and the hour, or None unless it is six finite numbers.
 pub fn from_hash(hash: &str) -> Option<(MapView, f64)> {
-    let parts: Vec<f64> = hash.trim_start_matches('#').split(',').map(|p| p.trim().parse::<f64>()).collect::<Result<_, _>>().ok()?;
-    let [x, z, distance, heading, pitch, hours] = parts[..] else { return None };
+    let parts: Vec<f64> = hash
+        .trim_start_matches('#')
+        .split(',')
+        .map(|p| p.trim().parse::<f64>())
+        .collect::<Result<_, _>>()
+        .ok()?;
+    let [x, z, distance, heading, pitch, hours] = parts[..] else {
+        return None;
+    };
     if parts.iter().any(|p| !p.is_finite()) {
         return None;
     }
-    Some((limit(MapView { x, y: 0.0, z, distance, heading, pitch, damping: damping::FLY }), hours.rem_euclid(24.0)))
+    Some((
+        limit(MapView {
+            x,
+            y: 0.0,
+            z,
+            distance,
+            heading,
+            pitch,
+            damping: damping::FLY,
+        }),
+        hours.rem_euclid(24.0),
+    ))
 }
 
 /// Orbit by keyboard: `forward`/`right` move along the ground, `up` zooms in, `turn` turns the
@@ -189,7 +292,11 @@ pub fn fly(view: &MapView, input: Axes, dt: f64) -> MapView {
 
 /// Faces north, keeping the target.
 pub fn north(view: &MapView) -> MapView {
-    MapView { heading: (view.heading / TAU).round() * TAU, damping: damping::FLY, ..*view }
+    MapView {
+        heading: (view.heading / TAU).round() * TAU,
+        damping: damping::FLY,
+        ..*view
+    }
 }
 
 /// Movement axes, each from -1 to 1 (or boosted beyond).
@@ -216,7 +323,11 @@ pub const DRONE_CEILING: f64 = 20000.0;
 /// The unit vector the camera looks along.
 pub fn look_direction(view: &MapView) -> Vec3 {
     let s = view.pitch.sin();
-    [-s * view.heading.sin(), -view.pitch.cos(), -s * view.heading.cos()]
+    [
+        -s * view.heading.sin(),
+        -view.pitch.cos(),
+        -s * view.heading.cos(),
+    ]
 }
 
 /// The drone view from an eye position looking along heading and pitch.
@@ -242,7 +353,12 @@ pub fn to_drone(view: &MapView) -> MapView {
 /// Mouse look: turns the drone round its eye. Positive `d_heading` turns left, positive
 /// `d_pitch` looks up.
 pub fn look(view: &MapView, d_heading: f64, d_pitch: f64) -> MapView {
-    drone_at(eye(view), view.heading + d_heading, view.pitch + d_pitch, damping::LOOK)
+    drone_at(
+        eye(view),
+        view.heading + d_heading,
+        view.pitch + d_pitch,
+        damping::LOOK,
+    )
 }
 
 /// The drone's speed in metres per second at a height above the ground: walking pace low down,
@@ -264,20 +380,39 @@ pub struct DroneInput {
 /// `right` sideways along the ground, `up` straight up. Speed follows the height above
 /// `ground_at`; `boost` is four times faster. The eye stays `DRONE_CLEARANCE` above the ground
 /// and inside the island's bounds.
-pub fn drone_move(view: &MapView, input: DroneInput, dt: f64, ground_at: &dyn Fn(f64, f64) -> f64) -> MapView {
+pub fn drone_move(
+    view: &MapView,
+    input: DroneInput,
+    dt: f64,
+    ground_at: &dyn Fn(f64, f64) -> f64,
+) -> MapView {
     let [ex, ey, ez] = eye(view);
     let speed = drone_speed(ey - ground_at(ex, ez)) * if input.boost { 4.0 } else { 1.0 } * dt;
     let d = look_direction(view);
     let (rx, rz) = (view.heading.cos(), -view.heading.sin());
-    let x = (ex + (d[0] * input.forward + rx * input.right) * speed).clamp(ROAM.min_x * 1.5, ROAM.max_x * 1.5);
-    let z = (ez + (d[2] * input.forward + rz * input.right) * speed).clamp(ROAM.min_z * 1.5, ROAM.max_z * 1.5);
-    let y = (ey + (d[1] * input.forward + input.up) * speed).clamp(ground_at(x, z) + DRONE_CLEARANCE, DRONE_CEILING);
+    let x = (ex + (d[0] * input.forward + rx * input.right) * speed)
+        .clamp(ROAM.min_x * 1.5, ROAM.max_x * 1.5);
+    let z = (ez + (d[2] * input.forward + rz * input.right) * speed)
+        .clamp(ROAM.min_z * 1.5, ROAM.max_z * 1.5);
+    let y = (ey + (d[1] * input.forward + input.up) * speed)
+        .clamp(ground_at(x, z) + DRONE_CLEARANCE, DRONE_CEILING);
     drone_at([x, y, z], view.heading, view.pitch, damping::DRAG)
 }
 
 /// Where a ray from `from` along unit `dir` first meets the ground, within `reach` metres.
-pub fn ray_ground(from: Vec3, dir: Vec3, ground_at: &dyn Fn(f64, f64) -> f64, reach: f64) -> Option<Vec3> {
-    let at = |t: f64| [from[0] + dir[0] * t, from[1] + dir[1] * t, from[2] + dir[2] * t];
+pub fn ray_ground(
+    from: Vec3,
+    dir: Vec3,
+    ground_at: &dyn Fn(f64, f64) -> f64,
+    reach: f64,
+) -> Option<Vec3> {
+    let at = |t: f64| {
+        [
+            from[0] + dir[0] * t,
+            from[1] + dir[1] * t,
+            from[2] + dir[2] * t,
+        ]
+    };
     let above = |t: f64| {
         let p = at(t);
         p[1] - ground_at(p[0], p[2])
@@ -318,7 +453,9 @@ pub fn to_orbit(view: &MapView, ground_at: &dyn Fn(f64, f64) -> f64) -> MapView 
         [x, ground_at(x, z), z]
     });
     let o = [e[0] - target[0], e[1] - target[1], e[2] - target[2]];
-    let distance = (o[0] * o[0] + o[1] * o[1] + o[2] * o[2]).sqrt().max(MIN_DISTANCE);
+    let distance = (o[0] * o[0] + o[1] * o[1] + o[2] * o[2])
+        .sqrt()
+        .max(MIN_DISTANCE);
     limit(MapView {
         x: target[0],
         y: target[1],
@@ -341,7 +478,11 @@ pub fn ease(rendered: &MapView, wanted: &MapView, dt: f64) -> MapView {
         y: lerp(rendered.y, wanted.y),
         z: lerp(rendered.z, wanted.z),
         // Distance eases in log space so zooming feels even at every height.
-        distance: (lerp(rendered.distance.max(1e-3).ln(), wanted.distance.max(1e-3).ln())).exp(),
+        distance: (lerp(
+            rendered.distance.max(1e-3).ln(),
+            wanted.distance.max(1e-3).ln(),
+        ))
+        .exp(),
         heading: rendered.heading + turn * k,
         pitch: lerp(rendered.pitch, wanted.pitch),
         damping: wanted.damping,
@@ -352,8 +493,12 @@ pub fn ease(rendered: &MapView, wanted: &MapView, dt: f64) -> MapView {
 pub fn settled(a: &MapView, b: &MapView) -> bool {
     let near = |p: f64, q: f64, tol: f64| (p - q).abs() <= tol;
     let metres = (a.distance * 1e-4).max(1e-3);
-    near(a.x, b.x, metres) && near(a.y, b.y, metres) && near(a.z, b.z, metres)
-        && near(a.distance, b.distance, metres) && near(short_turn(a.heading - b.heading), 0.0, 1e-5) && near(a.pitch, b.pitch, 1e-5)
+    near(a.x, b.x, metres)
+        && near(a.y, b.y, metres)
+        && near(a.z, b.z, metres)
+        && near(a.distance, b.distance, metres)
+        && near(short_turn(a.heading - b.heading), 0.0, 1e-5)
+        && near(a.pitch, b.pitch, 1e-5)
 }
 
 /// An angle difference the short way round, within ±π.
@@ -372,7 +517,11 @@ pub fn basis(view: &MapView) -> (Vec3, Vec3, Vec3, Vec3) {
 }
 
 fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 
 /// The unit ray from the eye through normalised device coords (nx right, ny up, each -1 … 1).
@@ -409,7 +558,10 @@ pub fn project(view: &MapView, aspect: f64, p: Vec3) -> Option<([f64; 2], f64)> 
         return None;
     }
     let t = (FOV_DEGREES.to_radians() / 2.0).tan();
-    Some(([dot(d, r) / (depth * t * aspect), dot(d, u) / (depth * t)], depth))
+    Some((
+        [dot(d, r) / (depth * t * aspect), dot(d, u) / (depth * t)],
+        depth,
+    ))
 }
 
 fn dot(a: Vec3, b: Vec3) -> f64 {
@@ -428,7 +580,15 @@ mod tests {
     }
 
     fn view(f: impl FnOnce(&mut MapView)) -> MapView {
-        let mut v = MapView { x: 0.0, y: 0.0, z: 0.0, distance: 1000.0, heading: 0.0, pitch: 0.8, ..OVERVIEW };
+        let mut v = MapView {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            distance: 1000.0,
+            heading: 0.0,
+            pitch: 0.8,
+            ..OVERVIEW
+        };
         f(&mut v);
         v
     }
@@ -439,7 +599,12 @@ mod tests {
         }
     }
 
-    const FORWARD: Axes = Axes { forward: 1.0, right: 0.0, up: 0.0, turn: 0.0 };
+    const FORWARD: Axes = Axes {
+        forward: 1.0,
+        right: 0.0,
+        up: 0.0,
+        turn: 0.0,
+    };
 
     #[test]
     fn forward_moves_away_along_the_ground_faster_when_higher() {
@@ -453,7 +618,17 @@ mod tests {
 
     #[test]
     fn right_strafes_east_and_heading_turns_anticlockwise() {
-        assert!(fly(&view(|_| {}), Axes { right: 1.0, ..Axes::default() }, 0.1).x > 0.0);
+        assert!(
+            fly(
+                &view(|_| {}),
+                Axes {
+                    right: 1.0,
+                    ..Axes::default()
+                },
+                0.1
+            )
+            .x > 0.0
+        );
         // Facing west (heading π/2), forward is −x.
         assert!(fly(&view(|v| v.heading = FRAC_PI_2), FORWARD, 0.1).x < 0.0);
     }
@@ -461,8 +636,30 @@ mod tests {
     #[test]
     fn up_zooms_turn_lowers_heading_and_moves_scale_with_dt() {
         let v = view(|_| {});
-        assert!(fly(&v, Axes { up: 1.0, ..Axes::default() }, 0.1).distance < v.distance);
-        assert!(fly(&v, Axes { turn: 1.0, ..Axes::default() }, 0.1).heading < 0.0);
+        assert!(
+            fly(
+                &v,
+                Axes {
+                    up: 1.0,
+                    ..Axes::default()
+                },
+                0.1
+            )
+            .distance
+                < v.distance
+        );
+        assert!(
+            fly(
+                &v,
+                Axes {
+                    turn: 1.0,
+                    ..Axes::default()
+                },
+                0.1
+            )
+            .heading
+                < 0.0
+        );
         let one = fly(&v, FORWARD, 0.02);
         let two = fly(&v, FORWARD, 0.04);
         assert!((two.z - one.z * 2.0).abs() < 1e-6);
@@ -508,11 +705,27 @@ mod tests {
             v.pitch = FRAC_PI_2;
         }));
         let y0 = eye(&level)[1];
-        let moved = drone_move(&level, DroneInput { forward: 1.0, ..DroneInput::default() }, 1.0, &flat(0.0));
+        let moved = drone_move(
+            &level,
+            DroneInput {
+                forward: 1.0,
+                ..DroneInput::default()
+            },
+            1.0,
+            &flat(0.0),
+        );
         assert!((eye(&moved)[1] - y0).abs() < 1e-6);
         assert!(eye(&moved)[2] < eye(&level)[2]);
         let diving = to_drone(&view(|v| v.pitch = 0.5));
-        let dived = drone_move(&diving, DroneInput { forward: 1.0, ..DroneInput::default() }, 0.5, &flat(0.0));
+        let dived = drone_move(
+            &diving,
+            DroneInput {
+                forward: 1.0,
+                ..DroneInput::default()
+            },
+            0.5,
+            &flat(0.0),
+        );
         assert!(eye(&dived)[1] < eye(&diving)[1]);
     }
 
@@ -525,7 +738,16 @@ mod tests {
         }));
         let e = eye(&drone);
         let step = |boost: bool, ground: f64| {
-            let moved = drone_move(&drone, DroneInput { forward: 1.0, boost, ..DroneInput::default() }, 0.1, &flat(ground));
+            let moved = drone_move(
+                &drone,
+                DroneInput {
+                    forward: 1.0,
+                    boost,
+                    ..DroneInput::default()
+                },
+                0.1,
+                &flat(ground),
+            );
             (eye(&moved)[2] - e[2]).abs()
         };
         assert!((step(true, 0.0) - step(false, 0.0) * 4.0).abs() < 1e-6);
@@ -540,7 +762,17 @@ mod tests {
             v.pitch = 0.3;
         }));
         for _ in 0..50 {
-            v = drone_move(&v, DroneInput { forward: 1.0, right: 0.0, up: -1.0, boost: true }, 0.1, &flat(5.0));
+            v = drone_move(
+                &v,
+                DroneInput {
+                    forward: 1.0,
+                    right: 0.0,
+                    up: -1.0,
+                    boost: true,
+                },
+                0.1,
+                &flat(5.0),
+            );
         }
         assert!((eye(&v)[1] - (5.0 + DRONE_CLEARANCE)).abs() < 1e-6);
     }
@@ -575,14 +807,40 @@ mod tests {
 
     #[test]
     fn limits_clamp_distance_and_pitch() {
-        assert_eq!(limit(MapView { distance: 1.0, ..OVERVIEW }).distance, MIN_DISTANCE);
-        assert_eq!(limit(MapView { distance: 1e9, ..OVERVIEW }).distance, MAX_DISTANCE);
-        assert!(limit(MapView { pitch: 3.0, ..OVERVIEW }).pitch < FRAC_PI_2);
+        assert_eq!(
+            limit(MapView {
+                distance: 1.0,
+                ..OVERVIEW
+            })
+            .distance,
+            MIN_DISTANCE
+        );
+        assert_eq!(
+            limit(MapView {
+                distance: 1e9,
+                ..OVERVIEW
+            })
+            .distance,
+            MAX_DISTANCE
+        );
+        assert!(
+            limit(MapView {
+                pitch: 3.0,
+                ..OVERVIEW
+            })
+            .pitch
+                < FRAC_PI_2
+        );
     }
 
     #[test]
     fn zoom_at_keeps_the_anchor_fixed() {
-        let v = MapView { x: 0.0, z: 0.0, distance: 1000.0, ..OVERVIEW };
+        let v = MapView {
+            x: 0.0,
+            z: 0.0,
+            distance: 1000.0,
+            ..OVERVIEW
+        };
         let next = zoom_at(&v, 0.5, Some([200.0, 0.0, 100.0]));
         assert_eq!(next.distance, 500.0);
         assert!((next.x - 100.0).abs() < 1e-6 && (next.z - 50.0).abs() < 1e-6);
@@ -591,20 +849,41 @@ mod tests {
 
     #[test]
     fn pan_moves_the_target_by_the_drag() {
-        let next = pan(&MapView { x: 0.0, z: 0.0, ..OVERVIEW }, [10.0, 20.0], [4.0, 5.0]);
+        let next = pan(
+            &MapView {
+                x: 0.0,
+                z: 0.0,
+                ..OVERVIEW
+            },
+            [10.0, 20.0],
+            [4.0, 5.0],
+        );
         assert_eq!([next.x, next.z], [6.0, 15.0]);
     }
 
     #[test]
     fn the_eye_sits_above_the_target_at_the_view_distance() {
-        let [x, y, z] = eye(&MapView { x: 0.0, z: 0.0, distance: 1000.0, pitch: 0.6, ..OVERVIEW });
+        let [x, y, z] = eye(&MapView {
+            x: 0.0,
+            z: 0.0,
+            distance: 1000.0,
+            pitch: 0.6,
+            ..OVERVIEW
+        });
         assert!(((x * x + y * y + z * z).sqrt() - 1000.0).abs() < 1e-6);
         assert!(y > 0.0);
     }
 
     #[test]
     fn hash_round_trips() {
-        let v = MapView { x: 1500.0, z: -800.0, distance: 2400.0, heading: 0.7, pitch: 1.1, ..OVERVIEW };
+        let v = MapView {
+            x: 1500.0,
+            z: -800.0,
+            distance: 2400.0,
+            heading: 0.7,
+            pitch: 1.1,
+            ..OVERVIEW
+        };
         let (back, hours) = from_hash(&to_hash(&v, 18.25)).unwrap();
         assert!((hours - 18.25).abs() < 1e-6);
         assert_eq!(back.x, 1500.0);
@@ -615,7 +894,13 @@ mod tests {
     #[test]
     fn easing_converges_at_any_frame_rate() {
         let from = OVERVIEW;
-        let to = MapView { x: 1000.0, distance: 500.0, heading: 0.5, damping: damping::DRAG, ..OVERVIEW };
+        let to = MapView {
+            x: 1000.0,
+            distance: 500.0,
+            heading: 0.5,
+            damping: damping::DRAG,
+            ..OVERVIEW
+        };
         let (mut a, mut b) = (from, from);
         for _ in 0..60 {
             a = ease(&a, &to, 1.0 / 60.0);
@@ -629,7 +914,14 @@ mod tests {
 
     #[test]
     fn the_centre_of_the_screen_meets_the_target() {
-        let v = MapView { x: 120.0, z: -40.0, distance: 900.0, pitch: 0.9, heading: 0.4, ..OVERVIEW };
+        let v = MapView {
+            x: 120.0,
+            z: -40.0,
+            distance: 900.0,
+            pitch: 0.9,
+            heading: 0.4,
+            ..OVERVIEW
+        };
         let hit = ground_point(&v, 1.6, 0.0, 0.0, 0.0).unwrap();
         close(hit, [120.0, 0.0, -40.0], 1e-6);
         let (ndc, _) = project(&v, 1.6, [120.0, 0.0, -40.0]).unwrap();

@@ -20,7 +20,13 @@ pub struct Atlas {
 
 impl Atlas {
     pub fn new(world_base: String) -> Atlas {
-        Atlas { map: MapRenderer::new(), world: None, world_theme: "", moving: false, world_base }
+        Atlas {
+            map: MapRenderer::new(),
+            world: None,
+            world_theme: "",
+            moving: false,
+            world_base,
+        }
     }
 
     /// The world's renderer, made on first use (it fetches its manifest at once) and recoloured
@@ -29,7 +35,12 @@ impl Atlas {
         let fresh = self.world.is_none();
         let base = self.world_base.clone();
         let world = self.world.get_or_insert_with(|| {
-            let config = WorldConfig { base, mark: WORLD_MARK, palette: crate::palette::world_palette(theme), ..WorldConfig::default() };
+            let config = WorldConfig {
+                base,
+                mark: WORLD_MARK,
+                palette: crate::palette::world_palette(theme),
+                ..WorldConfig::default()
+            };
             WorldRenderer::new(config, Default::default())
         });
         if self.world_theme != theme.id() {
@@ -41,10 +52,19 @@ impl Atlas {
 
     fn prepare_world(&mut self, f: &mut Frame<'_, State>) {
         if self.ensure_world(f.rt.state.theme) {
-            let ground = self.world.as_ref().map(WorldRenderer::ground).unwrap_or_default();
+            let ground = self
+                .world
+                .as_ref()
+                .map(WorldRenderer::ground)
+                .unwrap_or_default();
             f.rt.state.world.ground = ground;
         }
-        let slot = f.effect_slot(WORLD_MARK).map(|s| [f64::from(s.rect[2] / s.scale), f64::from(s.rect[3] / s.scale)]);
+        let slot = f.effect_slot(WORLD_MARK).map(|s| {
+            [
+                f64::from(s.rect[2] / s.scale),
+                f64::from(s.rect[3] / s.scale),
+            ]
+        });
         let controls = &mut f.rt.state.world;
         if let Some(size) = slot {
             controls.viewport = size;
@@ -67,19 +87,26 @@ impl Compositor<State> for Atlas {
         let (device, queue, clear) = (f.device, f.queue, f.rt.clear_color());
         f.prepare_ui();
         let (map, world) = (&mut self.map, &mut self.world);
-        f.ui.draw_with(f.encoder, f.target, clear, &mut |pass, site| match site.mark {
-            MAP_MARK => map.paint(device, pass, site),
-            WORLD_MARK => {
-                if let Some(w) = world.as_mut() {
-                    w.paint(device, queue, pass, site);
+        f.ui.draw_with(
+            f.encoder,
+            f.target,
+            clear,
+            &mut |pass, site| match site.mark {
+                MAP_MARK => map.paint(device, pass, site),
+                WORLD_MARK => {
+                    if let Some(w) = world.as_mut() {
+                        w.paint(device, queue, pass, site);
+                    }
                 }
-            }
-            _ => {}
-        });
+                _ => {}
+            },
+        );
     }
 
     fn animating(&self) -> bool {
-        self.map.animating() || self.moving || self.world.as_ref().is_some_and(WorldRenderer::animating)
+        self.map.animating()
+            || self.moving
+            || self.world.as_ref().is_some_and(WorldRenderer::animating)
     }
 
     fn release_gpu(&mut self) {

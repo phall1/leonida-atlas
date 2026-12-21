@@ -50,7 +50,13 @@ impl Quadtree {
         let exists: HashSet<TileKey> = manifest.keys().filter(|k| k.level <= MAX_LEVEL).collect();
         let mut roots: Vec<TileKey> = exists.iter().copied().filter(|k| k.level == 0).collect();
         roots.sort();
-        Quadtree { exists, roots, states: HashMap::new(), heights: HashMap::new(), detail: 1.7 }
+        Quadtree {
+            exists,
+            roots,
+            states: HashMap::new(),
+            heights: HashMap::new(),
+            detail: 1.7,
+        }
     }
 
     pub fn exists(&self, key: TileKey) -> bool {
@@ -82,7 +88,10 @@ impl Quadtree {
         let (low, high) = self.heights.get(&key).copied().unwrap_or((-40.0, 450.0));
         let a = to_scene(x, y, 0.0);
         let b = to_scene(x + size, y + size, 0.0);
-        Aabb { min: [a[0].min(b[0]), low.min(0.0) - 10.0, a[2].min(b[2])], max: [a[0].max(b[0]), high.max(0.0) + 10.0, a[2].max(b[2])] }
+        Aabb {
+            min: [a[0].min(b[0]), low.min(0.0) - 10.0, a[2].min(b[2])],
+            max: [a[0].max(b[0]), high.max(0.0) + 10.0, a[2].max(b[2])],
+        }
     }
 
     /// The walk for a camera at `eye` (scene metres); `frustum` None selects regardless of view
@@ -127,17 +136,30 @@ impl Quadtree {
     }
 
     /// Draws the children instead of `key` once all four are in; asks for the rest meanwhile.
-    fn refine(&self, key: TileKey, eye: Vec3, frustum: Option<&Frustum>, out: &mut Selection) -> bool {
+    fn refine(
+        &self,
+        key: TileKey,
+        eye: Vec3,
+        frustum: Option<&Frustum>,
+        out: &mut Selection,
+    ) -> bool {
         let kids = key.children();
         if !kids.iter().all(|&k| self.exists(k)) {
             return false;
         }
         for &k in &kids {
             if !self.ready(k) {
-                self.want(k, f64::from(k.level) * 2000.0 + self.bounds(k).distance(eye) - 500.0, out);
+                self.want(
+                    k,
+                    f64::from(k.level) * 2000.0 + self.bounds(k).distance(eye) - 500.0,
+                    out,
+                );
             }
         }
-        if !kids.iter().all(|&k| matches!(self.state(k), TileState::Ready | TileState::Failed)) {
+        if !kids
+            .iter()
+            .all(|&k| matches!(self.state(k), TileState::Ready | TileState::Failed))
+        {
             return false;
         }
         // Level 2 keeps its roads and buildings over its level-3 children.
@@ -168,7 +190,18 @@ mod tests {
     }
 
     fn serde_json_tiles(tiles: &[Vec<String>]) -> String {
-        let levels: Vec<String> = tiles.iter().map(|l| format!("[{}]", l.iter().map(|k| format!("\"{k}\"")).collect::<Vec<_>>().join(","))).collect();
+        let levels: Vec<String> = tiles
+            .iter()
+            .map(|l| {
+                format!(
+                    "[{}]",
+                    l.iter()
+                        .map(|k| format!("\"{k}\""))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                )
+            })
+            .collect();
         format!("[{}]", levels.join(","))
     }
 
@@ -177,13 +210,21 @@ mod tests {
         let mut q = Quadtree::new(&manifest());
         let root = TileKey::new(0, 0, 0);
         let centre = q.bounds(root);
-        let eye = [(centre.min[0] + centre.max[0]) / 2.0, 300.0, (centre.min[2] + centre.max[2]) / 2.0];
+        let eye = [
+            (centre.min[0] + centre.max[0]) / 2.0,
+            300.0,
+            (centre.min[2] + centre.max[2]) / 2.0,
+        ];
         let first = q.select(eye, None);
         assert_eq!(first.wanted, vec![(root, 0.0)]);
         assert!(first.draw.is_empty());
         q.set_state(root, TileState::Ready);
         let second = q.select(eye, None);
-        assert_eq!(second.draw, vec![root], "the root draws until its children are in");
+        assert_eq!(
+            second.draw,
+            vec![root],
+            "the root draws until its children are in"
+        );
         assert_eq!(second.wanted.len(), 4);
         for k in root.children() {
             q.set_state(k, TileState::Ready);

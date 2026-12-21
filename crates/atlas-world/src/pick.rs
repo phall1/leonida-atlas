@@ -33,7 +33,14 @@ fn wall_hit(o: Vec3, d: Vec3, base: f64, top: f64, ring: &[[f32; 2]]) -> Option<
     let mut best: Option<f64> = None;
     for i in 0..ring.len() {
         let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
-        let Some(t) = segment_hit(o, d, [f64::from(a[0]), f64::from(a[1])], [f64::from(b[0]), f64::from(b[1])]) else { continue };
+        let Some(t) = segment_hit(
+            o,
+            d,
+            [f64::from(a[0]), f64::from(a[1])],
+            [f64::from(b[0]), f64::from(b[1])],
+        ) else {
+            continue;
+        };
         let z = o[2] + d[2] * t;
         if z >= base && z <= top && best.is_none_or(|bt| t < bt) {
             best = Some(t);
@@ -63,7 +70,13 @@ mod tests {
 
     fn block() -> Building {
         let footprint = vec![[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]];
-        Building { z: 0.0, height: 50.0, kind: HeightKind::Recorded, name: String::new(), footprint }
+        Building {
+            z: 0.0,
+            height: 50.0,
+            kind: HeightKind::Recorded,
+            name: String::new(),
+            footprint,
+        }
     }
 
     #[test]
@@ -73,7 +86,13 @@ mod tests {
         assert!((ray_building(above, [0.0, -1.0, 0.0], &b).unwrap() - 150.0).abs() < 1e-6);
         let west = to_scene(-100.0, 10.0, 20.0);
         assert!((ray_building(west, [1.0, 0.0, 0.0], &b).unwrap() - 100.0).abs() < 1e-6);
-        assert!(ray_building(to_scene(-100.0, 10.0, 80.0), [1.0, 0.0, 0.0], &b).is_none(), "over the roof");
-        assert!(ray_building(west, [-1.0, 0.0, 0.0], &b).is_none(), "looking away");
+        assert!(
+            ray_building(to_scene(-100.0, 10.0, 80.0), [1.0, 0.0, 0.0], &b).is_none(),
+            "over the roof"
+        );
+        assert!(
+            ray_building(west, [-1.0, 0.0, 0.0], &b).is_none(),
+            "looking away"
+        );
     }
 }

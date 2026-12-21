@@ -19,7 +19,12 @@ pub enum Intent {
 }
 
 impl Intent {
-    pub const ALL: [Intent; 4] = [Intent::Cars, Intent::Scores, Intent::Flamingos, Intent::Plan];
+    pub const ALL: [Intent; 4] = [
+        Intent::Cars,
+        Intent::Scores,
+        Intent::Flamingos,
+        Intent::Plan,
+    ];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -47,14 +52,27 @@ impl Intent {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Route {
     /// The map, at a camera when the link carries one.
-    Map { at: Option<MapCamera2D> },
+    Map {
+        at: Option<MapCamera2D>,
+    },
     /// The 3D world; `hash` is the part after `#` (may be empty).
-    World { hash: String },
-    Place { id: String },
+    World {
+        hash: String,
+    },
+    Place {
+        id: String,
+    },
     /// An entity by id (`vehicle:thrax`).
-    Entity { id: String },
-    Search { q: String },
-    Intent { intent: Intent, chapter: Option<u8> },
+    Entity {
+        id: String,
+    },
+    Search {
+        q: String,
+    },
+    Intent {
+        intent: Intent,
+        chapter: Option<u8>,
+    },
 }
 
 impl Default for Route {
@@ -76,14 +94,20 @@ fn split(url: &str) -> (&str, &str, &str) {
 
 /// A query parameter, decoded (`+` is a space).
 pub fn param(query: &str, key: &str) -> Option<String> {
-    query.split('&').filter_map(|pair| pair.split_once('=').or(Some((pair, "")))).find(|(k, _)| *k == key).map(|(_, v)| decode_component(&v.replace('+', " ")))
+    query
+        .split('&')
+        .filter_map(|pair| pair.split_once('=').or(Some((pair, ""))))
+        .find(|(k, _)| *k == key)
+        .map(|(_, v)| decode_component(&v.replace('+', " ")))
 }
 
 impl Route {
     pub fn parse(url: &str) -> Route {
         let (path, query, hash) = split(url);
         if path == "/3d" || path.starts_with("/3d/") {
-            return Route::World { hash: hash.to_owned() };
+            return Route::World {
+                hash: hash.to_owned(),
+            };
         }
         if let Some(route) = Route::from_path(path) {
             return route;
@@ -102,7 +126,9 @@ impl Route {
             return Some(Route::Place { id: key });
         }
         let spec = type_by_path(segment)?;
-        Some(Route::Entity { id: format!("{}:{key}", spec.kind) })
+        Some(Route::Entity {
+            id: format!("{}:{key}", spec.kind),
+        })
     }
 
     fn from_query(query: &str) -> Route {
@@ -111,13 +137,17 @@ impl Route {
             return Route::Place { id };
         }
         if let Some(intent) = get("intent").as_deref().and_then(Intent::parse) {
-            let chapter = get("chapter").and_then(|c| c.parse::<u8>().ok()).filter(|c| (1..=5).contains(c));
+            let chapter = get("chapter")
+                .and_then(|c| c.parse::<u8>().ok())
+                .filter(|c| (1..=5).contains(c));
             return Route::Intent { intent, chapter };
         }
         if let Some(q) = get("q") {
             return Route::Search { q };
         }
-        Route::Map { at: parse_at(get("at").as_deref()) }
+        Route::Map {
+            at: parse_at(get("at").as_deref()),
+        }
     }
 
     /// The address bar's path for this route (same origin).
@@ -130,7 +160,10 @@ impl Route {
             Route::Place { id } => format!("/places/{}", path_segment(id)),
             Route::Entity { id } => entity_path(id),
             Route::Search { q } => format!("/?q={}", path_segment(q)),
-            Route::Intent { intent: Intent::Plan, chapter: Some(c) } => format!("/?intent=plan&chapter={c}"),
+            Route::Intent {
+                intent: Intent::Plan,
+                chapter: Some(c),
+            } => format!("/?intent=plan&chapter={c}"),
             Route::Intent { intent, .. } => format!("/?intent={}", intent.id()),
         }
     }
@@ -142,7 +175,10 @@ impl Route {
 
 /// `vehicle:thrax` → `/vehicles/thrax`; an id of an unknown type keeps a query link.
 pub fn entity_path(id: &str) -> String {
-    match id.split_once(':').and_then(|(kind, key)| Some((type_spec(kind)?, key))) {
+    match id
+        .split_once(':')
+        .and_then(|(kind, key)| Some((type_spec(kind)?, key)))
+    {
         Some((spec, key)) => format!("/{}/{}", spec.path, path_segment(key)),
         None => format!("/?q={}", path_segment(id)),
     }
@@ -151,7 +187,11 @@ pub fn entity_path(id: &str) -> String {
 /// An absolute canonical URL (`https://gta.phall.io/vehicles/thrax`) as a same-origin path.
 pub fn local_path(url: &str) -> String {
     let (path, query, _) = split(url);
-    if query.is_empty() { path.to_owned() } else { format!("{path}?{query}") }
+    if query.is_empty() {
+        path.to_owned()
+    } else {
+        format!("{path}?{query}")
+    }
 }
 
 #[cfg(test)]
@@ -161,44 +201,139 @@ mod tests {
     #[test]
     fn map_and_camera() {
         assert_eq!(Route::parse("/"), Route::Map { at: None });
-        assert_eq!(Route::parse("https://gta.phall.io/"), Route::Map { at: None });
-        let Route::Map { at: Some(at) } = Route::parse("/?at=100,-200,12.5,0.3,0.4") else { panic!() };
+        assert_eq!(
+            Route::parse("https://gta.phall.io/"),
+            Route::Map { at: None }
+        );
+        let Route::Map { at: Some(at) } = Route::parse("/?at=100,-200,12.5,0.3,0.4") else {
+            panic!()
+        };
         assert_eq!((at.x, at.y, at.zoom), (100.0, -200.0, 12.5));
         assert_eq!(Route::parse("/?at=1,2,nope"), Route::Map { at: None });
-        assert_eq!(Route::parse(&Route::Map { at: Some(at) }.to_url()), Route::Map { at: Some(at) });
+        assert_eq!(
+            Route::parse(&Route::Map { at: Some(at) }.to_url()),
+            Route::Map { at: Some(at) }
+        );
     }
 
     #[test]
     fn world_keeps_its_hash() {
-        assert_eq!(Route::parse("/3d/#3900,600,1300,1.05,1.32,18.70"), Route::World { hash: "3900,600,1300,1.05,1.32,18.70".into() });
-        assert_eq!(Route::parse("/3d"), Route::World { hash: String::new() });
-        assert_eq!(Route::World { hash: String::new() }.to_url(), "/3d/");
-        assert_eq!(Route::World { hash: "1,2,3,0,1,12".into() }.to_url(), "/3d/#1,2,3,0,1,12");
+        assert_eq!(
+            Route::parse("/3d/#3900,600,1300,1.05,1.32,18.70"),
+            Route::World {
+                hash: "3900,600,1300,1.05,1.32,18.70".into()
+            }
+        );
+        assert_eq!(
+            Route::parse("/3d"),
+            Route::World {
+                hash: String::new()
+            }
+        );
+        assert_eq!(
+            Route::World {
+                hash: String::new()
+            }
+            .to_url(),
+            "/3d/"
+        );
+        assert_eq!(
+            Route::World {
+                hash: "1,2,3,0,1,12".into()
+            }
+            .to_url(),
+            "/3d/#1,2,3,0,1,12"
+        );
     }
 
     #[test]
     fn entity_and_place_paths() {
-        assert_eq!(Route::parse("/vehicles/thrax"), Route::Entity { id: "vehicle:thrax".into() });
-        assert_eq!(Route::parse("https://gta.phall.io/vehicles/thrax/"), Route::Entity { id: "vehicle:thrax".into() });
-        assert_eq!(Route::parse("/places/gtadb:L12"), Route::Place { id: "gtadb:L12".into() });
-        assert_eq!(Route::parse("/places/a%20b"), Route::Place { id: "a b".into() });
+        assert_eq!(
+            Route::parse("/vehicles/thrax"),
+            Route::Entity {
+                id: "vehicle:thrax".into()
+            }
+        );
+        assert_eq!(
+            Route::parse("https://gta.phall.io/vehicles/thrax/"),
+            Route::Entity {
+                id: "vehicle:thrax".into()
+            }
+        );
+        assert_eq!(
+            Route::parse("/places/gtadb:L12"),
+            Route::Place {
+                id: "gtadb:L12".into()
+            }
+        );
+        assert_eq!(
+            Route::parse("/places/a%20b"),
+            Route::Place { id: "a b".into() }
+        );
         assert_eq!(Route::Place { id: "a b".into() }.to_url(), "/places/a%20b");
-        assert_eq!(Route::Entity { id: "vehicle:thrax".into() }.to_url(), "/vehicles/thrax");
+        assert_eq!(
+            Route::Entity {
+                id: "vehicle:thrax".into()
+            }
+            .to_url(),
+            "/vehicles/thrax"
+        );
         // Unknown sections fall back to the map.
         assert_eq!(Route::parse("/nothing/here"), Route::Map { at: None });
-        assert_eq!(local_path("https://gta.phall.io/robberies/x?y=1#z"), "/robberies/x?y=1");
+        assert_eq!(
+            local_path("https://gta.phall.io/robberies/x?y=1#z"),
+            "/robberies/x?y=1"
+        );
     }
 
     #[test]
     fn query_links() {
-        assert_eq!(Route::parse("/?place=gtavimap:1"), Route::Place { id: "gtavimap:1".into() });
-        assert_eq!(Route::parse("/?q=fast+car"), Route::Search { q: "fast car".into() });
-        assert_eq!(Route::parse("/?q=caf%C3%A9"), Route::Search { q: "café".into() });
-        assert_eq!(Route::parse("/?intent=plan&chapter=3"), Route::Intent { intent: Intent::Plan, chapter: Some(3) });
-        assert_eq!(Route::parse("/?intent=plan&chapter=9"), Route::Intent { intent: Intent::Plan, chapter: None });
+        assert_eq!(
+            Route::parse("/?place=gtavimap:1"),
+            Route::Place {
+                id: "gtavimap:1".into()
+            }
+        );
+        assert_eq!(
+            Route::parse("/?q=fast+car"),
+            Route::Search {
+                q: "fast car".into()
+            }
+        );
+        assert_eq!(
+            Route::parse("/?q=caf%C3%A9"),
+            Route::Search { q: "café".into() }
+        );
+        assert_eq!(
+            Route::parse("/?intent=plan&chapter=3"),
+            Route::Intent {
+                intent: Intent::Plan,
+                chapter: Some(3)
+            }
+        );
+        assert_eq!(
+            Route::parse("/?intent=plan&chapter=9"),
+            Route::Intent {
+                intent: Intent::Plan,
+                chapter: None
+            }
+        );
         assert_eq!(Route::parse("/?intent=bogus"), Route::Map { at: None });
         assert_eq!(Route::parse("/?q=%20"), Route::Map { at: None });
-        assert_eq!(Route::Search { q: "fast car".into() }.to_url(), "/?q=fast%20car");
-        assert_eq!(Route::Intent { intent: Intent::Plan, chapter: Some(2) }.to_url(), "/?intent=plan&chapter=2");
+        assert_eq!(
+            Route::Search {
+                q: "fast car".into()
+            }
+            .to_url(),
+            "/?q=fast%20car"
+        );
+        assert_eq!(
+            Route::Intent {
+                intent: Intent::Plan,
+                chapter: Some(2)
+            }
+            .to_url(),
+            "/?intent=plan&chapter=2"
+        );
     }
 }

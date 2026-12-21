@@ -43,28 +43,56 @@ fn uniform_entry(binding: u32, dynamic: bool, visibility: Stage) -> rune_gpu::Bi
         binding,
         visibility,
         count: None,
-        ty: rune_gpu::BindingType::Buffer { ty: rune_gpu::BufferBindingType::Uniform, has_dynamic_offset: dynamic, min_binding_size: None },
+        ty: rune_gpu::BindingType::Buffer {
+            ty: rune_gpu::BufferBindingType::Uniform,
+            has_dynamic_offset: dynamic,
+            min_binding_size: None,
+        },
     }
 }
 
 fn buffer(device: &rune_gpu::Device, label: &str, size: u64, usage: B) -> rune_gpu::Buffer {
-    device.create_buffer(&rune_gpu::BufferDescriptor { label: Some(label), size, usage, mapped_at_creation: false })
+    device.create_buffer(&rune_gpu::BufferDescriptor {
+        label: Some(label),
+        size,
+        usage,
+        mapped_at_creation: false,
+    })
 }
 
 /// Premultiplied alpha: every colour the map writes is premultiplied.
 const PREMULTIPLIED: rune_gpu::BlendState = rune_gpu::BlendState {
-    color: rune_gpu::BlendComponent { src_factor: rune_gpu::BlendFactor::One, dst_factor: rune_gpu::BlendFactor::OneMinusSrcAlpha, operation: rune_gpu::BlendOperation::Add },
-    alpha: rune_gpu::BlendComponent { src_factor: rune_gpu::BlendFactor::One, dst_factor: rune_gpu::BlendFactor::OneMinusSrcAlpha, operation: rune_gpu::BlendOperation::Add },
+    color: rune_gpu::BlendComponent {
+        src_factor: rune_gpu::BlendFactor::One,
+        dst_factor: rune_gpu::BlendFactor::OneMinusSrcAlpha,
+        operation: rune_gpu::BlendOperation::Add,
+    },
+    alpha: rune_gpu::BlendComponent {
+        src_factor: rune_gpu::BlendFactor::One,
+        dst_factor: rune_gpu::BlendFactor::OneMinusSrcAlpha,
+        operation: rune_gpu::BlendOperation::Add,
+    },
 };
 
-fn attr(format: rune_gpu::VertexFormat, offset: u64, shader_location: u32) -> rune_gpu::VertexAttribute {
-    rune_gpu::VertexAttribute { format, offset, shader_location }
+fn attr(
+    format: rune_gpu::VertexFormat,
+    offset: u64,
+    shader_location: u32,
+) -> rune_gpu::VertexAttribute {
+    rune_gpu::VertexAttribute {
+        format,
+        offset,
+        shader_location,
+    }
 }
 
 impl Engine {
     pub fn new(device: &rune_gpu::Device) -> Engine {
         rune::gpu::register_wgsl_compiler();
-        let module = device.create_shader_module(rune_gpu::ShaderModuleDescriptor { label: Some("atlas-map"), source: rune_gpu::ShaderSource::Wgsl(MAP_WGSL.into()) });
+        let module = device.create_shader_module(rune_gpu::ShaderModuleDescriptor {
+            label: Some("atlas-map"),
+            source: rune_gpu::ShaderSource::Wgsl(MAP_WGSL.into()),
+        });
         let both = Stage::VERTEX | Stage::FRAGMENT;
         let frame_layout = device.create_bind_group_layout(&rune_gpu::BindGroupLayoutDescriptor {
             label: Some("atlas-map frame"),
@@ -74,12 +102,24 @@ impl Engine {
                     binding: 1,
                     visibility: Stage::FRAGMENT,
                     count: None,
-                    ty: rune_gpu::BindingType::Texture { sample_type: rune_gpu::TextureSampleType::Float { filterable: true }, view_dimension: rune_gpu::TextureViewDimension::D2, multisampled: false },
+                    ty: rune_gpu::BindingType::Texture {
+                        sample_type: rune_gpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: rune_gpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
                 },
-                rune_gpu::BindGroupLayoutEntry { binding: 2, visibility: Stage::FRAGMENT, count: None, ty: rune_gpu::BindingType::Sampler(rune_gpu::SamplerBindingType::Filtering) },
+                rune_gpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: Stage::FRAGMENT,
+                    count: None,
+                    ty: rune_gpu::BindingType::Sampler(rune_gpu::SamplerBindingType::Filtering),
+                },
             ],
         });
-        let draw_layout = device.create_bind_group_layout(&rune_gpu::BindGroupLayoutDescriptor { label: Some("atlas-map draw"), entries: &[uniform_entry(0, true, both)] });
+        let draw_layout = device.create_bind_group_layout(&rune_gpu::BindGroupLayoutDescriptor {
+            label: Some("atlas-map draw"),
+            entries: &[uniform_entry(0, true, both)],
+        });
         let layout = device.create_pipeline_layout(&rune_gpu::PipelineLayoutDescriptor {
             label: Some("atlas-map"),
             bind_group_layouts: &[Some(&frame_layout), Some(&draw_layout)],
@@ -90,16 +130,28 @@ impl Engine {
             device.create_render_pipeline(&rune_gpu::RenderPipelineDescriptor {
                 label: Some(entry),
                 layout: Some(&layout),
-                vertex: rune_gpu::VertexState { module: &module, entry_point: Some(&vs), compilation_options: Default::default(), buffers },
+                vertex: rune_gpu::VertexState {
+                    module: &module,
+                    entry_point: Some(&vs),
+                    compilation_options: Default::default(),
+                    buffers,
+                },
                 fragment: Some(rune_gpu::FragmentState {
                     module: &module,
                     entry_point: Some(&fs),
                     compilation_options: Default::default(),
-                    targets: &[Some(rune_gpu::ColorTargetState { format: OFFSCREEN_FORMAT, blend: Some(PREMULTIPLIED), write_mask: rune_gpu::ColorWrites::ALL })],
+                    targets: &[Some(rune_gpu::ColorTargetState {
+                        format: OFFSCREEN_FORMAT,
+                        blend: Some(PREMULTIPLIED),
+                        write_mask: rune_gpu::ColorWrites::ALL,
+                    })],
                 }),
                 primitive: rune_gpu::PrimitiveState::default(),
                 depth_stencil: None,
-                multisample: rune_gpu::MultisampleState { count: SAMPLES, ..Default::default() },
+                multisample: rune_gpu::MultisampleState {
+                    count: SAMPLES,
+                    ..Default::default()
+                },
                 multiview_mask: None,
                 cache: None,
             })
@@ -108,24 +160,57 @@ impl Engine {
         let instance = rune_gpu::VertexStepMode::Instance;
         let fill_attrs = [attr(F::Float32x2, 0, 0)];
         let line_attrs = [attr(F::Float32x2, 0, 0), attr(F::Float32x2, 8, 1)];
-        let point_attrs = [attr(F::Float32x2, 0, 0), attr(F::Unorm8x4, 8, 1), attr(F::Uint32, 12, 2)];
+        let point_attrs = [
+            attr(F::Float32x2, 0, 0),
+            attr(F::Unorm8x4, 8, 1),
+            attr(F::Uint32, 12, 2),
+        ];
         let state_attrs = [attr(F::Uint32, 0, 3)];
-        let mark_attrs = [attr(F::Float32x2, 0, 0), attr(F::Float32, 8, 1), attr(F::Uint32, 12, 2), attr(F::Float32x4, 16, 3)];
-        let vb = |stride, step_mode, attributes| Some(rune_gpu::VertexBufferLayout { array_stride: stride, step_mode, attributes });
-        let fill = pipeline("fill", &[vb(8, rune_gpu::VertexStepMode::Vertex, &fill_attrs)]);
+        let mark_attrs = [
+            attr(F::Float32x2, 0, 0),
+            attr(F::Float32, 8, 1),
+            attr(F::Uint32, 12, 2),
+            attr(F::Float32x4, 16, 3),
+        ];
+        let vb = |stride, step_mode, attributes| {
+            Some(rune_gpu::VertexBufferLayout {
+                array_stride: stride,
+                step_mode,
+                attributes,
+            })
+        };
+        let fill = pipeline(
+            "fill",
+            &[vb(8, rune_gpu::VertexStepMode::Vertex, &fill_attrs)],
+        );
         let water = pipeline("water", &[]);
         let line = pipeline("line", &[vb(16, instance, &line_attrs)]);
-        let point = pipeline("point", &[vb(16, instance, &point_attrs), vb(4, instance, &state_attrs)]);
+        let point = pipeline(
+            "point",
+            &[
+                vb(16, instance, &point_attrs),
+                vb(4, instance, &state_attrs),
+            ],
+        );
         let mark = pipeline("mark", &[vb(32, instance, &mark_attrs)]);
         let frame_buf = buffer(device, "atlas-map frame", 256, B::UNIFORM | B::COPY_DST);
-        let draw_buf = buffer(device, "atlas-map draws", DRAW_STRIDE * MAX_DRAWS as u64, B::UNIFORM | B::COPY_DST);
+        let draw_buf = buffer(
+            device,
+            "atlas-map draws",
+            DRAW_STRIDE * MAX_DRAWS as u64,
+            B::UNIFORM | B::COPY_DST,
+        );
         let group = |layout: &rune_gpu::BindGroupLayout, buf: &rune_gpu::Buffer, size: u64| {
             device.create_bind_group(&rune_gpu::BindGroupDescriptor {
                 label: None,
                 layout,
                 entries: &[rune_gpu::BindGroupEntry {
                     binding: 0,
-                    resource: rune_gpu::BindingResource::Buffer(rune_gpu::BufferBinding { buffer: buf, offset: 0, size: rune_gpu::BufferSize::new(size) }),
+                    resource: rune_gpu::BindingResource::Buffer(rune_gpu::BufferBinding {
+                        buffer: buf,
+                        offset: 0,
+                        size: rune_gpu::BufferSize::new(size),
+                    }),
                 }],
             })
         };
@@ -133,7 +218,11 @@ impl Engine {
         let no_shore = device
             .create_texture(&rune_gpu::TextureDescriptor {
                 label: Some("atlas-map no shore"),
-                size: rune_gpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                size: rune_gpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: rune_gpu::TextureDimension::D2,
@@ -149,10 +238,18 @@ impl Engine {
             address_mode_v: rune_gpu::AddressMode::ClampToEdge,
             ..Default::default()
         });
-        let frame_group = frame_bind_group(device, &frame_layout, &frame_buf, &no_shore, &shore_sampler);
-        let paint_module = device.create_shader_module(rune_gpu::ShaderModuleDescriptor { label: Some("atlas-map paint"), source: rune_gpu::ShaderSource::Wgsl(PAINT_WGSL.into()) });
+        let frame_group =
+            frame_bind_group(device, &frame_layout, &frame_buf, &no_shore, &shore_sampler);
+        let paint_module = device.create_shader_module(rune_gpu::ShaderModuleDescriptor {
+            label: Some("atlas-map paint"),
+            source: rune_gpu::ShaderSource::Wgsl(PAINT_WGSL.into()),
+        });
         let paint_layout = paint_bind_layout(device);
-        let sampler = device.create_sampler(&rune_gpu::SamplerDescriptor { mag_filter: rune_gpu::FilterMode::Linear, min_filter: rune_gpu::FilterMode::Linear, ..Default::default() });
+        let sampler = device.create_sampler(&rune_gpu::SamplerDescriptor {
+            mag_filter: rune_gpu::FilterMode::Linear,
+            min_filter: rune_gpu::FilterMode::Linear,
+            ..Default::default()
+        });
         let place = buffer(device, "atlas-map place", 16, B::UNIFORM | B::COPY_DST);
         Engine {
             fill,
@@ -179,26 +276,49 @@ impl Engine {
     pub fn bind_shore(&mut self, device: &rune_gpu::Device, scene: &SceneGpu) {
         if scene.generation != self.frame_shore {
             let shore = scene.basemap().map_or(&self.no_shore, |b| &b.shore);
-            self.frame_group = frame_bind_group(device, &self.frame_layout, &self.frame_buf, shore, &self.shore_sampler);
+            self.frame_group = frame_bind_group(
+                device,
+                &self.frame_layout,
+                &self.frame_buf,
+                shore,
+                &self.shore_sampler,
+            );
             self.frame_shore = scene.generation;
         }
     }
 
     /// The paint pipeline for a pass's format; `encoded` for targets that blend in sRGB space.
-    pub fn paint_pipeline(&self, device: &rune_gpu::Device, format: rune_gpu::TextureFormat, encoded: bool) -> rune_gpu::RenderPipeline {
-        let layout = device.create_pipeline_layout(&rune_gpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&self.paint_layout)], immediate_size: 0 });
+    pub fn paint_pipeline(
+        &self,
+        device: &rune_gpu::Device,
+        format: rune_gpu::TextureFormat,
+        encoded: bool,
+    ) -> rune_gpu::RenderPipeline {
+        let layout = device.create_pipeline_layout(&rune_gpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(&self.paint_layout)],
+            immediate_size: 0,
+        });
         let module = &self.paint_module;
         device.create_render_pipeline(&rune_gpu::RenderPipelineDescriptor {
             label: Some("atlas-map paint"),
             layout: Some(&layout),
-            vertex: rune_gpu::VertexState { module, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
+            vertex: rune_gpu::VertexState {
+                module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
             fragment: Some(rune_gpu::FragmentState {
                 module,
                 entry_point: Some(if encoded { "fs_encoded" } else { "fs_linear" }),
                 compilation_options: Default::default(),
                 targets: &[Some(format.into())],
             }),
-            primitive: rune_gpu::PrimitiveState { topology: rune_gpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
+            primitive: rune_gpu::PrimitiveState {
+                topology: rune_gpu::PrimitiveTopology::TriangleStrip,
+                ..Default::default()
+            },
             depth_stencil: None,
             multisample: Default::default(),
             multiview_mask: None,
@@ -206,25 +326,47 @@ impl Engine {
         })
     }
 
-    pub fn paint_group(&self, device: &rune_gpu::Device, view: &rune_gpu::TextureView) -> rune_gpu::BindGroup {
+    pub fn paint_group(
+        &self,
+        device: &rune_gpu::Device,
+        view: &rune_gpu::TextureView,
+    ) -> rune_gpu::BindGroup {
         device.create_bind_group(&rune_gpu::BindGroupDescriptor {
             label: Some("atlas-map paint"),
             layout: &self.paint_layout,
             entries: &[
-                rune_gpu::BindGroupEntry { binding: 0, resource: rune_gpu::BindingResource::TextureView(view) },
-                rune_gpu::BindGroupEntry { binding: 1, resource: rune_gpu::BindingResource::Sampler(&self.sampler) },
-                rune_gpu::BindGroupEntry { binding: 2, resource: self.place.as_entire_binding() },
+                rune_gpu::BindGroupEntry {
+                    binding: 0,
+                    resource: rune_gpu::BindingResource::TextureView(view),
+                },
+                rune_gpu::BindGroupEntry {
+                    binding: 1,
+                    resource: rune_gpu::BindingResource::Sampler(&self.sampler),
+                },
+                rune_gpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.place.as_entire_binding(),
+                },
             ],
         })
     }
 
     /// Writes the plan's uniforms and draws it into `msaa`, resolving into `resolved`.
-    pub fn encode(&self, queue: &rune_gpu::Queue, encoder: &mut rune_gpu::CommandEncoder, msaa: &rune_gpu::TextureView, resolved: &rune_gpu::TextureView, plan: &Plan, scene: &SceneGpu) {
+    pub fn encode(
+        &self,
+        queue: &rune_gpu::Queue,
+        encoder: &mut rune_gpu::CommandEncoder,
+        msaa: &rune_gpu::TextureView,
+        resolved: &rune_gpu::TextureView,
+        plan: &Plan,
+        scene: &SceneGpu,
+    ) {
         queue.write_buffer(&self.frame_buf, 0, bytemuck::bytes_of(&plan.frame));
         let mut draws = vec![0u8; plan.draws.len() * DRAW_STRIDE as usize];
         for (i, d) in plan.draws.iter().enumerate() {
             let at = i * DRAW_STRIDE as usize;
-            draws[at..at + std::mem::size_of_val(&d.uniform)].copy_from_slice(bytemuck::bytes_of(&d.uniform));
+            draws[at..at + std::mem::size_of_val(&d.uniform)]
+                .copy_from_slice(bytemuck::bytes_of(&d.uniform));
         }
         if !draws.is_empty() {
             queue.write_buffer(&self.draw_buf, 0, &draws);
@@ -237,7 +379,12 @@ impl Engine {
                 depth_slice: None,
                 resolve_target: Some(resolved),
                 ops: rune_gpu::Operations {
-                    load: rune_gpu::LoadOp::Clear(rune_gpu::Color { r: f64::from(r), g: f64::from(g), b: f64::from(b), a: 1.0 }),
+                    load: rune_gpu::LoadOp::Clear(rune_gpu::Color {
+                        r: f64::from(r),
+                        g: f64::from(g),
+                        b: f64::from(b),
+                        a: 1.0,
+                    }),
                     store: rune_gpu::StoreOp::Discard,
                 },
             })],
@@ -277,20 +424,26 @@ impl Engine {
                 pass.draw(0..6, first..first + count);
             }
             Cmd::Route { first, count } => {
-                let Some(routes) = scene.route_buffers() else { return };
+                let Some(routes) = scene.route_buffers() else {
+                    return;
+                };
                 pass.set_pipeline(&self.line);
                 pass.set_vertex_buffer(0, routes.segments.slice(..));
                 pass.draw(0..6, first..first + count);
             }
             Cmd::Points => {
-                let Some(points) = scene.point_buffers() else { return };
+                let Some(points) = scene.point_buffers() else {
+                    return;
+                };
                 pass.set_pipeline(&self.point);
                 pass.set_vertex_buffer(0, points.instances.slice(..));
                 pass.set_vertex_buffer(1, points.state.slice(..));
                 pass.draw(0..6, 0..points.count);
             }
             Cmd::Marks { count } => {
-                let Some(marks) = scene.mark_buffer() else { return };
+                let Some(marks) = scene.mark_buffer() else {
+                    return;
+                };
                 pass.set_pipeline(&self.mark);
                 pass.set_vertex_buffer(0, marks.slice(..));
                 pass.draw(0..6, 0..count);
@@ -310,25 +463,55 @@ fn frame_bind_group(
         label: Some("atlas-map frame"),
         layout,
         entries: &[
-            rune_gpu::BindGroupEntry { binding: 0, resource: frame.as_entire_binding() },
-            rune_gpu::BindGroupEntry { binding: 1, resource: rune_gpu::BindingResource::TextureView(shore) },
-            rune_gpu::BindGroupEntry { binding: 2, resource: rune_gpu::BindingResource::Sampler(sampler) },
+            rune_gpu::BindGroupEntry {
+                binding: 0,
+                resource: frame.as_entire_binding(),
+            },
+            rune_gpu::BindGroupEntry {
+                binding: 1,
+                resource: rune_gpu::BindingResource::TextureView(shore),
+            },
+            rune_gpu::BindGroupEntry {
+                binding: 2,
+                resource: rune_gpu::BindingResource::Sampler(sampler),
+            },
         ],
     })
 }
 
 fn paint_bind_layout(device: &rune_gpu::Device) -> rune_gpu::BindGroupLayout {
-    let entry = |binding, visibility, ty| rune_gpu::BindGroupLayoutEntry { binding, visibility, ty, count: None };
+    let entry = |binding, visibility, ty| rune_gpu::BindGroupLayoutEntry {
+        binding,
+        visibility,
+        ty,
+        count: None,
+    };
     device.create_bind_group_layout(&rune_gpu::BindGroupLayoutDescriptor {
         label: Some("atlas-map paint"),
         entries: &[
             entry(
                 0,
                 Stage::FRAGMENT,
-                rune_gpu::BindingType::Texture { sample_type: rune_gpu::TextureSampleType::Float { filterable: true }, view_dimension: rune_gpu::TextureViewDimension::D2, multisampled: false },
+                rune_gpu::BindingType::Texture {
+                    sample_type: rune_gpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: rune_gpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
             ),
-            entry(1, Stage::FRAGMENT, rune_gpu::BindingType::Sampler(rune_gpu::SamplerBindingType::Filtering)),
-            entry(2, Stage::VERTEX, rune_gpu::BindingType::Buffer { ty: rune_gpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }),
+            entry(
+                1,
+                Stage::FRAGMENT,
+                rune_gpu::BindingType::Sampler(rune_gpu::SamplerBindingType::Filtering),
+            ),
+            entry(
+                2,
+                Stage::VERTEX,
+                rune_gpu::BindingType::Buffer {
+                    ty: rune_gpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+            ),
         ],
     })
 }

@@ -76,12 +76,25 @@ impl Atlas {
     }
 
     pub fn from_bundle(bundle: Bundle) -> Atlas {
-        let Bundle { data, roads, search, places_by_id } = bundle;
+        let Bundle {
+            data,
+            roads,
+            search,
+            places_by_id,
+        } = bundle;
         let lookup = build_lookup(&data);
         let places = build_place_index(&data, &lookup);
         let knowledge = Knowledge::new(&data.entities);
         let roads = Roads::new(&roads);
-        Atlas { data, roads, search, places_by_id, lookup, places, knowledge }
+        Atlas {
+            data,
+            roads,
+            search,
+            places_by_id,
+            lookup,
+            places,
+            knowledge,
+        }
     }
 
     /// The dataset as loaded.
@@ -90,7 +103,9 @@ impl Atlas {
     }
 
     pub(crate) fn place_by_id(&self, id: &str) -> Option<usize> {
-        let at = self.places_by_id.partition_point(|&i| self.data.places[i as usize].id.as_str() < id);
+        let at = self
+            .places_by_id
+            .partition_point(|&i| self.data.places[i as usize].id.as_str() < id);
         let index = *self.places_by_id.get(at)? as usize;
         (self.data.places[index].id == id).then_some(index)
     }
@@ -105,7 +120,10 @@ impl Atlas {
     }
 
     pub(crate) fn category(&self, id: &str) -> Option<&Category> {
-        self.lookup.category_by_id.get(id).map(|&i| &self.data.categories[i])
+        self.lookup
+            .category_by_id
+            .get(id)
+            .map(|&i| &self.data.categories[i])
     }
 
     pub(crate) fn place_at(&self, index: u32) -> &Place {
@@ -115,7 +133,9 @@ impl Atlas {
     /// Every place inside the circle, in no particular order.
     pub(crate) fn within(&self, center: Point, radius: f64) -> Vec<u32> {
         let mut out = self.within_box(center, radius);
-        out.retain(|&i| crate::geo::distance_sq(self.place_at(i).position.xy(), center) <= radius * radius);
+        out.retain(|&i| {
+            crate::geo::distance_sq(self.place_at(i).position.xy(), center) <= radius * radius
+        });
         out
     }
 
@@ -129,8 +149,14 @@ impl Atlas {
         let (y0, y1) = (cell(center.y - half), cell(center.y + half));
         for cx in x0..=x1 {
             for cy in y0..=y1 {
-                let Some(list) = self.places.grid.get(&(cx, cy)) else { continue };
-                out.extend(list.iter().copied().filter(|&i| in_box(self.place_at(i), center, half)));
+                let Some(list) = self.places.grid.get(&(cx, cy)) else {
+                    continue;
+                };
+                out.extend(
+                    list.iter()
+                        .copied()
+                        .filter(|&i| in_box(self.place_at(i), center, half)),
+                );
             }
         }
         out
@@ -140,7 +166,10 @@ impl Atlas {
 /// `x BETWEEN cx - r AND cx + r AND y BETWEEN cy - r AND cy + r`.
 fn in_box(place: &Place, center: Point, half: f64) -> bool {
     let p = place.position.xy();
-    p.x >= center.x - half && p.x <= center.x + half && p.y >= center.y - half && p.y <= center.y + half
+    p.x >= center.x - half
+        && p.x <= center.x + half
+        && p.y >= center.y - half
+        && p.y <= center.y + half
 }
 
 fn cell(v: f64) -> i32 {
@@ -151,7 +180,9 @@ fn build_lookup(data: &AtlasData) -> Lookup {
     let mut categories: Vec<usize> = (0..data.categories.len()).collect();
     categories.sort_by(|&a, &b| {
         let (ca, cb) = (&data.categories[a], &data.categories[b]);
-        ca.layer.cmp(&cb.layer).then(cb.count.0.total_cmp(&ca.count.0))
+        ca.layer
+            .cmp(&cb.layer)
+            .then(cb.count.0.total_cmp(&ca.count.0))
     });
     let mut layers: Vec<usize> = (0..data.layers.len()).collect();
     layers.sort_by(|&a, &b| data.layers[a].order.0.total_cmp(&data.layers[b].order.0));
@@ -160,30 +191,61 @@ fn build_lookup(data: &AtlasData) -> Lookup {
     let mut weapons: Vec<usize> = (0..data.weapons.len()).collect();
     weapons.sort_by(|&a, &b| {
         let (wa, wb) = (&data.weapons[a], &data.weapons[b]);
-        wa.weapon_class.cmp(&wb.weapon_class).then(wa.name.cmp(&wb.name))
+        wa.weapon_class
+            .cmp(&wb.weapon_class)
+            .then(wa.name.cmp(&wb.name))
     });
     let mut species: Vec<usize> = (0..data.species.len()).collect();
     species.sort_by(|&a, &b| data.species[a].name.cmp(&data.species[b].name));
     Lookup {
-        category_by_id: data.categories.iter().enumerate().map(|(i, c)| (c.id.clone(), i)).collect(),
+        category_by_id: data
+            .categories
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.id.clone(), i))
+            .collect(),
         indexed_categories,
         region_words: data.regions.iter().map(|r| words(r.name.clone())).collect(),
         vehicle_words: data
             .vehicles
             .iter()
-            .map(|v| words(format!("{} {} {} {} {}", v.name, v.make.as_deref().unwrap_or(""), v.model, v.vehicle_class, v.kind)))
+            .map(|v| {
+                words(format!(
+                    "{} {} {} {} {}",
+                    v.name,
+                    v.make.as_deref().unwrap_or(""),
+                    v.model,
+                    v.vehicle_class,
+                    v.kind
+                ))
+            })
             .collect(),
-        vehicle_by_id: data.vehicles.iter().enumerate().map(|(i, v)| (v.id.clone(), i)).collect(),
+        vehicle_by_id: data
+            .vehicles
+            .iter()
+            .enumerate()
+            .map(|(i, v)| (v.id.clone(), i))
+            .collect(),
         vehicle_areas: vehicle_areas(&data.places),
         weapon_words: data
             .weapons
             .iter()
             .map(|w| {
-                words(format!("{} {} {} {}", w.name, w.manufacturer.as_deref().unwrap_or(""), w.weapon_class, w.slot.as_deref().unwrap_or("")))
+                words(format!(
+                    "{} {} {} {}",
+                    w.name,
+                    w.manufacturer.as_deref().unwrap_or(""),
+                    w.weapon_class,
+                    w.slot.as_deref().unwrap_or("")
+                ))
             })
             .collect(),
         species_name_words: data.species.iter().map(|s| words(s.name.clone())).collect(),
-        species_words: data.species.iter().map(|s| words(format!("{} {} {}", s.name, s.id.replace('-', " "), s.group))).collect(),
+        species_words: data
+            .species
+            .iter()
+            .map(|s| words(format!("{} {} {}", s.name, s.id.replace('-', " "), s.group)))
+            .collect(),
         categories,
         layers,
         weapons,
@@ -197,9 +259,16 @@ fn index_categories(data: &AtlasData, ordered: &[usize], layers: &[usize]) -> Ve
     let mut shared: HashMap<&str, Vec<&str>> = HashMap::new();
     for &l in layers {
         let layer = &data.layers[l];
-        let lists: Vec<&Category> = ordered.iter().map(|&c| &data.categories[c]).filter(|c| c.layer == layer.id).collect();
+        let lists: Vec<&Category> = ordered
+            .iter()
+            .map(|&c| &data.categories[c])
+            .filter(|c| c.layer == layer.id)
+            .collect();
         let common = lists.first().map_or_else(Vec::new, |first| {
-            let kept = first.keywords.iter().filter(|k| lists.iter().all(|c| c.keywords.contains(k)));
+            let kept = first
+                .keywords
+                .iter()
+                .filter(|k| lists.iter().all(|c| c.keywords.contains(k)));
             crate::text::unique(kept.map(String::as_str))
         });
         shared.insert(layer.id.as_str(), common);
@@ -208,12 +277,28 @@ fn index_categories(data: &AtlasData, ordered: &[usize], layers: &[usize]) -> Ve
         .iter()
         .map(|&i| {
             let category = &data.categories[i];
-            let common = shared.get(category.layer.as_str()).cloned().unwrap_or_default();
-            let specific: Vec<&str> = category.keywords.iter().map(String::as_str).filter(|k| !common.contains(k)).collect();
-            let layer_name = data.layers.iter().find(|l| l.id == category.layer).map_or("", |l| l.name.as_str());
+            let common = shared
+                .get(category.layer.as_str())
+                .cloned()
+                .unwrap_or_default();
+            let specific: Vec<&str> = category
+                .keywords
+                .iter()
+                .map(String::as_str)
+                .filter(|k| !common.contains(k))
+                .collect();
+            let layer_name = data
+                .layers
+                .iter()
+                .find(|l| l.id == category.layer)
+                .map_or("", |l| l.name.as_str());
             IndexedCategory {
                 category: i,
-                own: words(&format!("{} {}", category.name, category.id.replace('-', " "))),
+                own: words(&format!(
+                    "{} {}",
+                    category.name,
+                    category.id.replace('-', " ")
+                )),
                 specific: words(&specific.join(" ")),
                 general: words(&format!("{} {}", common.join(" "), layer_name)),
             }
@@ -223,7 +308,13 @@ fn index_categories(data: &AtlasData, ordered: &[usize], layers: &[usize]) -> Ve
 
 /// The display area: the first two levels of the hierarchy.
 pub(crate) fn display_area(place: &Place) -> String {
-    place.area.iter().take(2).cloned().collect::<Vec<_>>().join(", ")
+    place
+        .area
+        .iter()
+        .take(2)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Spawn counts per vehicle and display area, most first, then area descending; six per vehicle.
@@ -236,7 +327,10 @@ fn vehicle_areas(places: &[Place]) -> HashMap<String, Vec<(String, u32)>> {
     }
     let mut grouped: HashMap<String, Vec<(String, u32)>> = HashMap::new();
     for ((vehicle, area), n) in counts {
-        grouped.entry(vehicle.to_owned()).or_default().push((area, n));
+        grouped
+            .entry(vehicle.to_owned())
+            .or_default()
+            .push((area, n));
     }
     for list in grouped.values_mut() {
         list.sort_by(|a, b| b.1.cmp(&a.1).then(b.0.cmp(&a.0)));
@@ -275,7 +369,11 @@ fn build_place_index(data: &AtlasData, lookup: &Lookup) -> PlaceIndex {
             index.by_species.entry(species.clone()).or_default().push(i);
         }
         let p = place.position.xy();
-        index.grid.entry((cell(p.x), cell(p.y))).or_default().push(i);
+        index
+            .grid
+            .entry((cell(p.x), cell(p.y)))
+            .or_default()
+            .push(i);
     }
     index
 }

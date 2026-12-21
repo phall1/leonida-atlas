@@ -1,10 +1,10 @@
 //! What is around a point: its area name, nearby regions, counts per
 //! category and the notable places.
 
-use crate::atlas::{display_area, Atlas};
+use crate::atlas::{Atlas, display_area};
 use crate::geo::{distance, distance_sq};
 use crate::model::{Point, Region};
-use crate::queries::{check_coordinate, check_range, finite, PlaceHit};
+use crate::queries::{PlaceHit, check_coordinate, check_range, finite};
 use crate::wire::js_round;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -56,10 +56,17 @@ const INNER: f64 = 800.0;
 impl Atlas {
     pub fn area(&self, params: &AreaParams) -> AreaReport {
         let radius = params.radius.unwrap_or(800.0).min(10000.0);
-        let center = Point { x: finite(params.x), y: finite(params.y) };
+        let center = Point {
+            x: finite(params.x),
+            y: finite(params.y),
+        };
         let area = self.nearest_area(center);
         AreaReport {
-            area: area.split(", ").filter(|s| !s.is_empty()).map(str::to_owned).collect(),
+            area: area
+                .split(", ")
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect(),
             nearest_regions: self.nearest_regions(center),
             counts: self.category_counts(center, radius),
             highlights: self.hits(&self.highlights(center, radius), Some(center)),
@@ -71,7 +78,10 @@ impl Atlas {
             .data
             .regions
             .iter()
-            .map(|region| RegionDistance { distance: js_round(distance(center, region.position.xy())) as u64, region: region.clone() })
+            .map(|region| RegionDistance {
+                distance: js_round(distance(center, region.position.xy())) as u64,
+                region: region.clone(),
+            })
             .collect();
         list.sort_by_key(|r| r.distance);
         list.truncate(4);
@@ -103,10 +113,18 @@ impl Atlas {
         for &i in places {
             match self.places.category[i as usize] {
                 Some(c) => known[c] += 1,
-                None => *unknown.entry(self.place_at(i).category.as_str()).or_default() += 1,
+                None => {
+                    *unknown
+                        .entry(self.place_at(i).category.as_str())
+                        .or_default() += 1
+                }
             }
         }
-        let known = known.into_iter().enumerate().filter(|&(_, n)| n > 0).map(|(c, n)| (self.data.categories[c].id.as_str(), n));
+        let known = known
+            .into_iter()
+            .enumerate()
+            .filter(|&(_, n)| n > 0)
+            .map(|(c, n)| (self.data.categories[c].id.as_str(), n));
         known.chain(unknown).collect()
     }
 
@@ -127,7 +145,13 @@ impl Atlas {
             .within(center, radius)
             .into_iter()
             .filter(|&i| !matches!(self.layer_of(i as usize), "vehicles" | "wildlife"))
-            .filter(|&i| !self.place_at(i).name.to_ascii_lowercase().starts_with("unnamed "))
+            .filter(|&i| {
+                !self
+                    .place_at(i)
+                    .name
+                    .to_ascii_lowercase()
+                    .starts_with("unnamed ")
+            })
             .collect();
         found.sort_unstable();
         self.sort_by_distance(&mut found, center);

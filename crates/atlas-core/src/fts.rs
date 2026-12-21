@@ -75,29 +75,59 @@ fn columns(place: &Place, data: &AtlasData, vehicles: &HashMap<&str, usize>) -> 
     kind.extend(category.map(|c| c.name.as_str()).filter(|s| !s.is_empty()));
     kind.extend(layer.map(|l| l.name.as_str()).filter(|s| !s.is_empty()));
     if let Some(c) = category {
-        kind.extend(c.keywords.iter().map(String::as_str).filter(|s| !s.is_empty()));
+        kind.extend(
+            c.keywords
+                .iter()
+                .map(String::as_str)
+                .filter(|s| !s.is_empty()),
+        );
     }
-    let vehicle = place.vehicle.as_deref().and_then(|id| vehicles.get(id)).map(|&i| &data.vehicles[i]);
+    let vehicle = place
+        .vehicle
+        .as_deref()
+        .and_then(|id| vehicles.get(id))
+        .map(|&i| &data.vehicles[i]);
     let vehicle_text = vehicle
-        .map(|v| format!("{} {} {}", v.make.as_deref().unwrap_or(""), v.model, v.vehicle_class))
+        .map(|v| {
+            format!(
+                "{} {} {}",
+                v.make.as_deref().unwrap_or(""),
+                v.model,
+                v.vehicle_class
+            )
+        })
         .unwrap_or_default();
     let attributes: Vec<String> = place.attributes.values().map(|v| v.js_string()).collect();
     let extra = [
         place.tags.join(" "),
         attributes.join(" "),
         vehicle_text,
-        place.real_world.as_ref().map(|r| r.name.clone()).unwrap_or_default(),
+        place
+            .real_world
+            .as_ref()
+            .map(|r| r.name.clone())
+            .unwrap_or_default(),
         place.hint.clone().unwrap_or_default(),
         place.description.clone().unwrap_or_default(),
     ]
     .join(" ");
-    [place.name.clone(), kind.join(" "), place.area.join(" "), extra]
+    [
+        place.name.clone(),
+        kind.join(" "),
+        place.area.join(" "),
+        extra,
+    ]
 }
 
 impl SearchIndex {
     /// Indexes every place of the dataset.
     pub fn build(data: &AtlasData) -> SearchIndex {
-        let vehicles: HashMap<&str, usize> = data.vehicles.iter().enumerate().map(|(i, v)| (v.id.as_str(), i)).collect();
+        let vehicles: HashMap<&str, usize> = data
+            .vehicles
+            .iter()
+            .enumerate()
+            .map(|(i, v)| (v.id.as_str(), i))
+            .collect();
         let mut postings: BTreeMap<String, Vec<(u32, u32)>> = BTreeMap::new();
         let mut doc_tokens = Vec::with_capacity(data.places.len());
         for (doc, place) in data.places.iter().enumerate() {
@@ -117,8 +147,15 @@ impl SearchIndex {
         Self::from_postings(postings, doc_tokens)
     }
 
-    fn from_postings(postings: BTreeMap<String, Vec<(u32, u32)>>, doc_tokens: Vec<u32>) -> SearchIndex {
-        let mut index = SearchIndex { doc_tokens, offsets: vec![0], ..SearchIndex::default() };
+    fn from_postings(
+        postings: BTreeMap<String, Vec<(u32, u32)>>,
+        doc_tokens: Vec<u32>,
+    ) -> SearchIndex {
+        let mut index = SearchIndex {
+            doc_tokens,
+            offsets: vec![0],
+            ..SearchIndex::default()
+        };
         for (term, list) in postings {
             for (doc, weight) in list {
                 index.docs.push(doc);
@@ -178,7 +215,10 @@ impl SearchIndex {
         }
         let rows = self.doc_count() as f64;
         let idf = ((rows - hits as f64 + 0.5) / (hits as f64 + 0.5)).ln();
-        Phrase { freq, idf: if idf <= 0.0 { 1e-6 } else { idf } }
+        Phrase {
+            freq,
+            idf: if idf <= 0.0 { 1e-6 } else { idf },
+        }
     }
 
     /// Runs an FTS query. Each phrase is a prefix term, as `"term"*` is.
@@ -187,13 +227,23 @@ impl SearchIndex {
         let phrases: Vec<Vec<Phrase>> = query
             .groups
             .iter()
-            .map(|group| group.iter().map(|term| self.phrase(&porter::stem(term))).collect())
+            .map(|group| {
+                group
+                    .iter()
+                    .map(|term| self.phrase(&porter::stem(term)))
+                    .collect()
+            })
             .collect();
         let all: Vec<&Phrase> = phrases.iter().flatten().collect();
         let avgdl = self.average_length();
         (0..self.doc_count())
             .filter(|&doc| query.matches(&phrases, doc))
-            .map(|doc| (doc as u32, bm25(&all, doc, f64::from(self.doc_tokens[doc]), avgdl)))
+            .map(|doc| {
+                (
+                    doc as u32,
+                    bm25(&all, doc, f64::from(self.doc_tokens[doc]), avgdl),
+                )
+            })
             .collect()
     }
 }
@@ -222,7 +272,11 @@ pub struct FtsQuery {
 impl FtsQuery {
     fn matches(&self, phrases: &[Vec<Phrase>], doc: usize) -> bool {
         let group_hit = |group: &Vec<Phrase>| group.iter().any(|p| p.freq[doc] > 0.0);
-        if self.all { phrases.iter().all(group_hit) } else { phrases.iter().any(group_hit) }
+        if self.all {
+            phrases.iter().all(group_hit)
+        } else {
+            phrases.iter().any(group_hit)
+        }
     }
 }
 
@@ -235,6 +289,9 @@ mod tests {
         assert_eq!(index_tokens("Pay 'n' Spray"), vec!["pai", "n", "sprai"]);
         // SQLite folds diacritics first, so porter sees "generalites", not "generalities".
         assert_eq!(index_tokens("Café·Généralités"), vec!["cafe", "generalit"]);
-        assert_eq!(index_tokens("Ammu-Nation 24/7"), vec!["ammu", "nation", "24", "7"]);
+        assert_eq!(
+            index_tokens("Ammu-Nation 24/7"),
+            vec!["ammu", "nation", "24", "7"]
+        );
     }
 }

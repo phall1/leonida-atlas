@@ -18,4 +18,4 @@ pub mod render;
 pub mod site;
 pub mod text;
 
-pub use site::{build, page, Files, Inputs, Page, Places};
+pub use site::{Files, Inputs, Page, Places, build, page};

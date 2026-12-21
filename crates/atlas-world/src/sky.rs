@@ -87,7 +87,10 @@ impl Default for Sky {
 
 fn read(out: &Outputs) -> Result<SkyState, String> {
     let scalar = |name: &str| -> Result<f32, String> {
-        out.get(name).and_then(|v| v.first()).map(|&v| v as f32).ok_or_else(|| format!("sky.holo has no output {name}"))
+        out.get(name)
+            .and_then(|v| v.first())
+            .map(|&v| v as f32)
+            .ok_or_else(|| format!("sky.holo has no output {name}"))
     };
     let rgb = |name: &str| -> Result<Rgb, String> {
         match out.get(name).map(Vec::as_slice) {
@@ -144,13 +147,62 @@ mod tests {
 
         type Key = (f64, [f64; 3], [f64; 3], [f64; 3], [f64; 3], f64);
         const KEYS: [Key; 7] = [
-            (-18.0, [0.09, 0.13, 0.26], [0.003, 0.006, 0.02], [0.016, 0.026, 0.06], [0.03, 0.045, 0.09], 1.55),
-            (-8.0, [0.12, 0.15, 0.3], [0.01, 0.016, 0.05], [0.08, 0.05, 0.11], [0.045, 0.055, 0.11], 1.4),
-            (-2.0, [0.7, 0.24, 0.1], [0.035, 0.05, 0.16], [0.75, 0.28, 0.17], [0.09, 0.08, 0.14], 1.3),
-            (3.0, [2.6, 1.05, 0.38], [0.08, 0.14, 0.36], [1.15, 0.52, 0.27], [0.12, 0.13, 0.22], 1.05),
-            (10.0, [3.1, 1.85, 0.95], [0.1, 0.22, 0.55], [0.95, 0.72, 0.55], [0.17, 0.2, 0.32], 0.95),
-            (25.0, [3.4, 3.0, 2.5], [0.08, 0.22, 0.65], [0.55, 0.68, 0.85], [0.22, 0.28, 0.42], 0.85),
-            (90.0, [3.6, 3.45, 3.2], [0.06, 0.2, 0.7], [0.48, 0.64, 0.86], [0.24, 0.31, 0.46], 0.82),
+            (
+                -18.0,
+                [0.09, 0.13, 0.26],
+                [0.003, 0.006, 0.02],
+                [0.016, 0.026, 0.06],
+                [0.03, 0.045, 0.09],
+                1.55,
+            ),
+            (
+                -8.0,
+                [0.12, 0.15, 0.3],
+                [0.01, 0.016, 0.05],
+                [0.08, 0.05, 0.11],
+                [0.045, 0.055, 0.11],
+                1.4,
+            ),
+            (
+                -2.0,
+                [0.7, 0.24, 0.1],
+                [0.035, 0.05, 0.16],
+                [0.75, 0.28, 0.17],
+                [0.09, 0.08, 0.14],
+                1.3,
+            ),
+            (
+                3.0,
+                [2.6, 1.05, 0.38],
+                [0.08, 0.14, 0.36],
+                [1.15, 0.52, 0.27],
+                [0.12, 0.13, 0.22],
+                1.05,
+            ),
+            (
+                10.0,
+                [3.1, 1.85, 0.95],
+                [0.1, 0.22, 0.55],
+                [0.95, 0.72, 0.55],
+                [0.17, 0.2, 0.32],
+                0.95,
+            ),
+            (
+                25.0,
+                [3.4, 3.0, 2.5],
+                [0.08, 0.22, 0.65],
+                [0.55, 0.68, 0.85],
+                [0.22, 0.28, 0.42],
+                0.85,
+            ),
+            (
+                90.0,
+                [3.6, 3.45, 3.2],
+                [0.06, 0.2, 0.7],
+                [0.48, 0.64, 0.86],
+                [0.24, 0.31, 0.46],
+                0.82,
+            ),
         ];
 
         fn smoothstep(a: f64, b: f64, x: f64) -> f64 {
@@ -161,7 +213,11 @@ mod tests {
             [el.cos() * az.sin(), el.sin(), -el.cos() * az.cos()]
         }
         fn lerp3(a: [f64; 3], b: [f64; 3], t: f64) -> [f64; 3] {
-            [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+            [
+                a[0] + (b[0] - a[0]) * t,
+                a[1] + (b[1] - a[1]) * t,
+                a[2] + (b[2] - a[2]) * t,
+            ]
         }
 
         pub struct State {
@@ -192,12 +248,21 @@ mod tests {
             let (a, b) = (KEYS[i], KEYS[i + 1]);
             let t = smoothstep(a.0, b.0, deg.clamp(a.0, b.0));
             let moon = dir(48f64.to_radians(), az + PI * 0.85);
-            let light_dir = if el > (-3f64).to_radians() { dir(el.max(1.5f64.to_radians()), az) } else { moon };
+            let light_dir = if el > (-3f64).to_radians() {
+                dir(el.max(1.5f64.to_radians()), az)
+            } else {
+                moon
+            };
             State {
                 light_dir,
                 sun_dir: dir(el, az),
                 elevation: deg,
-                colours: [lerp3(a.1, b.1, t), lerp3(a.2, b.2, t), lerp3(a.3, b.3, t), lerp3(a.4, b.4, t)],
+                colours: [
+                    lerp3(a.1, b.1, t),
+                    lerp3(a.2, b.2, t),
+                    lerp3(a.3, b.3, t),
+                    lerp3(a.4, b.4, t),
+                ],
                 night: smoothstep(2.0, -7.0, deg),
                 golden: smoothstep(-3.0, 2.0, deg) * (1.0 - smoothstep(6.0, 16.0, deg)),
                 exposure: a.5 + (b.5 - a.5) * t,
@@ -206,7 +271,10 @@ mod tests {
     }
 
     fn near(a: f32, b: f64, what: &str, hours: f64) {
-        assert!((f64::from(a) - b).abs() < 2e-4, "{what} at {hours}: program {a}, sun.ts {b}");
+        assert!(
+            (f64::from(a) - b).abs() < 2e-4,
+            "{what} at {hours}: program {a}, sun.ts {b}"
+        );
     }
 
     #[test]
@@ -220,7 +288,11 @@ mod tests {
             for i in 0..3 {
                 near(s.light_dir[i], r.light_dir[i], "light_dir", hours);
                 near(s.sun_dir[i], r.sun_dir[i], "sun_dir", hours);
-                for (k, (c, name)) in [s.light, s.zenith, s.horizon, s.ambient].iter().zip(["light", "zenith", "horizon", "ambient"]).enumerate() {
+                for (k, (c, name)) in [s.light, s.zenith, s.horizon, s.ambient]
+                    .iter()
+                    .zip(["light", "zenith", "horizon", "ambient"])
+                    .enumerate()
+                {
                     near(c[i], r.colours[k][i], name, hours);
                 }
             }

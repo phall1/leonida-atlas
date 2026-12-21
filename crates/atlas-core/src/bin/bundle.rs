@@ -5,8 +5,8 @@
 
 use atlas_core::model::{AtlasData, RoadGraphData};
 use atlas_core::{Atlas, Bundle, FORMAT_VERSION};
-use flate2::write::GzEncoder;
 use flate2::Compression;
+use flate2::write::GzEncoder;
 use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -69,7 +69,14 @@ fn main() -> Result<(), Failure> {
     });
     std::fs::create_dir_all(&args.out)?;
     std::fs::write(args.out.join("atlas.bin"), &bytes)?;
-    std::fs::write(args.out.join("atlas-version.json"), serde_json::to_string_pretty(&manifest)? + "\n")?;
-    println!("atlas.bin: {} bytes ({} gzipped), decodes in {decode_ms:.1} ms", bytes.len(), gzip);
+    std::fs::write(
+        args.out.join("atlas-version.json"),
+        serde_json::to_string_pretty(&manifest)? + "\n",
+    )?;
+    println!(
+        "atlas.bin: {} bytes ({} gzipped), decodes in {decode_ms:.1} ms",
+        bytes.len(),
+        gzip
+    );
     Ok(())
 }

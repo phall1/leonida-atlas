@@ -108,20 +108,60 @@ fn apply(buf: &mut Vec<u8>, rules: &[(u8, &[Rule])]) -> bool {
 }
 
 const STEP2: &[(u8, &[Rule])] = &[
-    (b'a', &[r(b"ational", m_gt0, b"ate"), r(b"tional", m_gt0, b"tion")]),
-    (b'c', &[r(b"enci", m_gt0, b"ence"), r(b"anci", m_gt0, b"ance")]),
+    (
+        b'a',
+        &[r(b"ational", m_gt0, b"ate"), r(b"tional", m_gt0, b"tion")],
+    ),
+    (
+        b'c',
+        &[r(b"enci", m_gt0, b"ence"), r(b"anci", m_gt0, b"ance")],
+    ),
     (b'e', &[r(b"izer", m_gt0, b"ize")]),
     (b'g', &[r(b"logi", m_gt0, b"log")]),
-    (b'l', &[r(b"bli", m_gt0, b"ble"), r(b"alli", m_gt0, b"al"), r(b"entli", m_gt0, b"ent"), r(b"eli", m_gt0, b"e"), r(b"ousli", m_gt0, b"ous")]),
-    (b'o', &[r(b"ization", m_gt0, b"ize"), r(b"ation", m_gt0, b"ate"), r(b"ator", m_gt0, b"ate")]),
-    (b's', &[r(b"alism", m_gt0, b"al"), r(b"iveness", m_gt0, b"ive"), r(b"fulness", m_gt0, b"ful"), r(b"ousness", m_gt0, b"ous")]),
-    (b't', &[r(b"aliti", m_gt0, b"al"), r(b"iviti", m_gt0, b"ive"), r(b"biliti", m_gt0, b"ble")]),
+    (
+        b'l',
+        &[
+            r(b"bli", m_gt0, b"ble"),
+            r(b"alli", m_gt0, b"al"),
+            r(b"entli", m_gt0, b"ent"),
+            r(b"eli", m_gt0, b"e"),
+            r(b"ousli", m_gt0, b"ous"),
+        ],
+    ),
+    (
+        b'o',
+        &[
+            r(b"ization", m_gt0, b"ize"),
+            r(b"ation", m_gt0, b"ate"),
+            r(b"ator", m_gt0, b"ate"),
+        ],
+    ),
+    (
+        b's',
+        &[
+            r(b"alism", m_gt0, b"al"),
+            r(b"iveness", m_gt0, b"ive"),
+            r(b"fulness", m_gt0, b"ful"),
+            r(b"ousness", m_gt0, b"ous"),
+        ],
+    ),
+    (
+        b't',
+        &[
+            r(b"aliti", m_gt0, b"al"),
+            r(b"iviti", m_gt0, b"ive"),
+            r(b"biliti", m_gt0, b"ble"),
+        ],
+    ),
 ];
 
 const STEP3: &[(u8, &[Rule])] = &[
     (b'a', &[r(b"ical", m_gt0, b"ic")]),
     (b's', &[r(b"ness", m_gt0, b"")]),
-    (b't', &[r(b"icate", m_gt0, b"ic"), r(b"iciti", m_gt0, b"ic")]),
+    (
+        b't',
+        &[r(b"icate", m_gt0, b"ic"), r(b"iciti", m_gt0, b"ic")],
+    ),
     (b'u', &[r(b"ful", m_gt0, b"")]),
     (b'v', &[r(b"ative", m_gt0, b"")]),
     (b'z', &[r(b"alize", m_gt0, b"al")]),
@@ -133,8 +173,19 @@ const STEP4: &[(u8, &[Rule])] = &[
     (b'e', &[r(b"er", m_gt1, b"")]),
     (b'i', &[r(b"ic", m_gt1, b"")]),
     (b'l', &[r(b"able", m_gt1, b""), r(b"ible", m_gt1, b"")]),
-    (b'n', &[r(b"ant", m_gt1, b""), r(b"ement", m_gt1, b""), r(b"ment", m_gt1, b""), r(b"ent", m_gt1, b"")]),
-    (b'o', &[r(b"ion", m_gt1_and_s_or_t, b""), r(b"ou", m_gt1, b"")]),
+    (
+        b'n',
+        &[
+            r(b"ant", m_gt1, b""),
+            r(b"ement", m_gt1, b""),
+            r(b"ment", m_gt1, b""),
+            r(b"ent", m_gt1, b""),
+        ],
+    ),
+    (
+        b'o',
+        &[r(b"ion", m_gt1_and_s_or_t, b""), r(b"ou", m_gt1, b"")],
+    ),
     (b's', &[r(b"ism", m_gt1, b"")]),
     (b't', &[r(b"ate", m_gt1, b""), r(b"iti", m_gt1, b"")]),
     (b'u', &[r(b"ous", m_gt1, b"")]),

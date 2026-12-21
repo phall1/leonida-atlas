@@ -17,10 +17,15 @@ impl Ground {
     /// nothing there is loaded, and never below the sea.
     pub fn at(&self, sx: f64, sz: f64) -> f64 {
         let [gx, gy] = to_game(sx, sz);
-        let Ok(tiles) = self.tiles.read() else { return 0.0 };
+        let Ok(tiles) = self.tiles.read() else {
+            return 0.0;
+        };
         for level in (0..=MAX_LEVEL).rev() {
             let size = tile_size(level);
-            let (col, row) = (((gx - ORIGIN[0]) / size).floor(), ((gy - ORIGIN[1]) / size).floor());
+            let (col, row) = (
+                ((gx - ORIGIN[0]) / size).floor(),
+                ((gy - ORIGIN[1]) / size).floor(),
+            );
             if col < 0.0 || row < 0.0 {
                 return 0.0;
             }
@@ -45,7 +50,10 @@ impl Ground {
 
     /// The tiles loaded now, for picking.
     pub fn tiles(&self) -> Vec<Arc<Tile>> {
-        self.tiles.read().map(|t| t.values().cloned().collect()).unwrap_or_default()
+        self.tiles
+            .read()
+            .map(|t| t.values().cloned().collect())
+            .unwrap_or_default()
     }
 
     pub fn len(&self) -> usize {

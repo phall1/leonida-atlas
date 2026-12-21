@@ -26,21 +26,38 @@ pub struct ShoreField {
 impl ShoreField {
     pub fn new(map: &Basemap) -> ShoreField {
         let b = map.bounds;
-        let min = [(b.min_x - MARGIN - map.origin.0) as f32, (b.min_y - MARGIN - map.origin.1) as f32];
-        let extent = [(b.max_x - b.min_x + 2.0 * MARGIN) as f32, (b.max_y - b.min_y + 2.0 * MARGIN) as f32];
+        let min = [
+            (b.min_x - MARGIN - map.origin.0) as f32,
+            (b.min_y - MARGIN - map.origin.1) as f32,
+        ];
+        let extent = [
+            (b.max_x - b.min_x + 2.0 * MARGIN) as f32,
+            (b.max_y - b.min_y + 2.0 * MARGIN) as f32,
+        ];
         let mask = rasterise(map, min, extent);
         let narrow_x = blur(&mask, [1, 0], NARROW);
         let wide_x = blur(&mask, [1, 0], WIDE);
         let narrow = blur(&narrow_x, [0, 1], NARROW);
         let wide = blur(&wide_x, [0, 1], WIDE);
         let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-        let texels = narrow.iter().zip(&wide).map(|(&n, &w)| [byte(n), byte(w)]).collect();
-        ShoreField { min, extent, texels }
+        let texels = narrow
+            .iter()
+            .zip(&wide)
+            .map(|(&n, &w)| [byte(n), byte(w)])
+            .collect();
+        ShoreField {
+            min,
+            extent,
+            texels,
+        }
     }
 
     /// The field at a point (metres from the origin), nearest texel; zero outside.
     pub fn at(&self, x: f32, y: f32) -> [u8; 2] {
-        let (u, v) = ((x - self.min[0]) / self.extent[0], (y - self.min[1]) / self.extent[1]);
+        let (u, v) = (
+            (x - self.min[0]) / self.extent[0],
+            (y - self.min[1]) / self.extent[1],
+        );
         if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) {
             return [0, 0];
         }
@@ -55,7 +72,11 @@ fn rasterise(map: &Basemap, min: [f32; 2], extent: [f32; 2]) -> Vec<f32> {
     let p = &map.land.positions;
     let texel = |q: [f32; 2]| [(q[0] - min[0]) * scale[0], (q[1] - min[1]) * scale[1]];
     for t in map.land.indices.as_chunks::<3>().0 {
-        let [a, b, c] = [texel(p[t[0] as usize]), texel(p[t[1] as usize]), texel(p[t[2] as usize])];
+        let [a, b, c] = [
+            texel(p[t[0] as usize]),
+            texel(p[t[1] as usize]),
+            texel(p[t[2] as usize]),
+        ];
         let area = edge(a, b, c);
         if area.abs() < 1e-9 {
             continue;
@@ -65,7 +86,11 @@ fn rasterise(map: &Basemap, min: [f32; 2], extent: [f32; 2]) -> Vec<f32> {
         for y in lo(1)..hi(1) {
             for x in lo(0)..hi(0) {
                 let q = [x as f32 + 0.5, y as f32 + 0.5];
-                let (w0, w1, w2) = (edge(b, c, q) / area, edge(c, a, q) / area, edge(a, b, q) / area);
+                let (w0, w1, w2) = (
+                    edge(b, c, q) / area,
+                    edge(c, a, q) / area,
+                    edge(a, b, q) / area,
+                );
                 if w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0 {
                     mask[y * SIZE + x] = 1.0;
                 }
@@ -81,7 +106,9 @@ fn edge(a: [f32; 2], b: [f32; 2], q: [f32; 2]) -> f32 {
 
 /// One axis of a normalised Gaussian, clamped at the edges.
 fn blur(src: &[f32], dir: [usize; 2], two_sigma_sq: f32) -> Vec<f32> {
-    let weights: Vec<f32> = (-TAPS..=TAPS).map(|i| (-(i * i) as f32 / two_sigma_sq).exp()).collect();
+    let weights: Vec<f32> = (-TAPS..=TAPS)
+        .map(|i| (-(i * i) as f32 / two_sigma_sq).exp())
+        .collect();
     let total: f32 = weights.iter().sum();
     let mut out = vec![0.0f32; src.len()];
     let last = SIZE as i32 - 1;
@@ -90,7 +117,10 @@ fn blur(src: &[f32], dir: [usize; 2], two_sigma_sq: f32) -> Vec<f32> {
             let mut sum = 0.0;
             for (k, w) in weights.iter().enumerate() {
                 let d = k as i32 - TAPS;
-                let (sx, sy) = ((x as i32 + d * dir[0] as i32).clamp(0, last), (y as i32 + d * dir[1] as i32).clamp(0, last));
+                let (sx, sy) = (
+                    (x as i32 + d * dir[0] as i32).clamp(0, last),
+                    (y as i32 + d * dir[1] as i32).clamp(0, last),
+                );
                 sum += src[sy as usize * SIZE + sx as usize] * w;
             }
             out[y * SIZE + x] = sum / total;
@@ -112,14 +142,23 @@ mod tests {
             origin: (0.0, 0.0),
             quant: 0.5,
             bounds: Bounds::new(-4000.0, -4000.0, 4000.0, 4000.0),
-            land: Mesh { positions: vec![[-s, -s], [s, -s], [s, s], [-s, s]], indices: vec![0, 1, 2, 0, 2, 3] },
+            land: Mesh {
+                positions: vec![[-s, -s], [s, -s], [s, s], [-s, s]],
+                indices: vec![0, 1, 2, 0, 2, 3],
+            },
             ..Basemap::default()
         };
         let field = ShoreField::new(&map);
         assert_eq!(field.at(0.0, 0.0), [255, 255], "deep inland");
         let shore = field.at(s + 15.0, 0.0);
-        assert!(shore[0] > 20 && shore[0] < 200, "just offshore glows: {shore:?}");
-        assert!(field.at(s + 200.0, 0.0)[1] > 20, "the shallows reach further");
+        assert!(
+            shore[0] > 20 && shore[0] < 200,
+            "just offshore glows: {shore:?}"
+        );
+        assert!(
+            field.at(s + 200.0, 0.0)[1] > 20,
+            "the shallows reach further"
+        );
         assert_eq!(field.at(4900.0, 4900.0), [0, 0], "open sea");
     }
 }

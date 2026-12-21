@@ -55,7 +55,13 @@ pub fn basemap(src: &Sources<'_>) -> Result<Basemap, BasemapError> {
     let mut lines = LinePool::default();
     lines.add(LineClass::Coast, &coast, origin);
     for class in [LineClass::Major, LineClass::Minor, LineClass::Track] {
-        lines.add(class, &linestrings(&roads, |p| p.get("class").and_then(Value::as_str) == Some(class.name())), origin);
+        lines.add(
+            class,
+            &linestrings(&roads, |p| {
+                p.get("class").and_then(Value::as_str) == Some(class.name())
+            }),
+            origin,
+        );
     }
     lines.add(LineClass::Path, &linestrings(&paths, |_| true), origin);
 
@@ -73,17 +79,31 @@ pub fn basemap(src: &Sources<'_>) -> Result<Basemap, BasemapError> {
 
 fn meta_bounds(meta: &Value) -> Result<Bounds, BasemapError> {
     let b = &meta["bounds"];
-    let get = |k: &str| b[k].as_f64().ok_or_else(|| err(format!("meta.json: bounds.{k}")));
-    Ok(Bounds::new(get("minX")?, get("minY")?, get("maxX")?, get("maxY")?))
+    let get = |k: &str| {
+        b[k].as_f64()
+            .ok_or_else(|| err(format!("meta.json: bounds.{k}")))
+    };
+    Ok(Bounds::new(
+        get("minX")?,
+        get("minY")?,
+        get("maxX")?,
+        get("maxY")?,
+    ))
 }
 
 fn metres(position: &Value) -> Option<[f64; 2]> {
     let p = position.as_array()?;
-    Some([p.first()?.as_f64()? * METRES_PER_DEGREE, p.get(1)?.as_f64()? * METRES_PER_DEGREE])
+    Some([
+        p.first()?.as_f64()? * METRES_PER_DEGREE,
+        p.get(1)?.as_f64()? * METRES_PER_DEGREE,
+    ])
 }
 
 fn ring(value: &Value) -> Vec<[f64; 2]> {
-    value.as_array().map(|r| r.iter().filter_map(metres).collect()).unwrap_or_default()
+    value
+        .as_array()
+        .map(|r| r.iter().filter_map(metres).collect())
+        .unwrap_or_default()
 }
 
 fn features(doc: &Value) -> impl Iterator<Item = &Value> {
@@ -97,10 +117,17 @@ fn polygons(doc: &Value, keep: impl Fn(Option<&str>) -> bool) -> Vec<Polygon> {
         let g = &f["geometry"];
         let parts: Vec<&Value> = match g["type"].as_str() {
             Some("Polygon") => vec![&g["coordinates"]],
-            Some("MultiPolygon") => g["coordinates"].as_array().map(|a| a.iter().collect()).unwrap_or_default(),
+            Some("MultiPolygon") => g["coordinates"]
+                .as_array()
+                .map(|a| a.iter().collect())
+                .unwrap_or_default(),
             _ => vec![],
         };
-        out.extend(parts.into_iter().map(|p| p.as_array().map(|rings| rings.iter().map(ring).collect()).unwrap_or_default()));
+        out.extend(parts.into_iter().map(|p| {
+            p.as_array()
+                .map(|rings| rings.iter().map(ring).collect())
+                .unwrap_or_default()
+        }));
     }
     out
 }
@@ -112,7 +139,9 @@ fn linestrings(doc: &Value, keep: impl Fn(&Value) -> bool) -> Vec<Vec<[f64; 2]>>
         let g = &f["geometry"];
         match g["type"].as_str() {
             Some("LineString") => out.push(ring(&g["coordinates"])),
-            Some("MultiLineString") => out.extend(g["coordinates"].as_array().into_iter().flatten().map(ring)),
+            Some("MultiLineString") => {
+                out.extend(g["coordinates"].as_array().into_iter().flatten().map(ring))
+            }
             _ => {}
         }
     }
@@ -134,7 +163,11 @@ fn triangulate(polys: &[Polygon], origin: (f64, f64)) -> Result<Mesh, BasemapErr
                 holes.push(flat.len() / 2);
             }
             // GeoJSON closes rings by repeating the first point; earcut wants it once.
-            let open = if r.len() > 1 && r.first() == r.last() { &r[..r.len() - 1] } else { &r[..] };
+            let open = if r.len() > 1 && r.first() == r.last() {
+                &r[..r.len() - 1]
+            } else {
+                &r[..]
+            };
             flat.extend(open.iter().flat_map(|p| [p[0] - origin.0, p[1] - origin.1]));
         }
         if flat.len() < 6 {
@@ -142,8 +175,14 @@ fn triangulate(polys: &[Polygon], origin: (f64, f64)) -> Result<Mesh, BasemapErr
         }
         let tris = earcutr::earcut(&flat, &holes, 2).map_err(|e| err(format!("earcut: {e:?}")))?;
         let base = mesh.positions.len() as u32;
-        mesh.positions.extend(flat.as_chunks::<2>().0.iter().map(|p| [p[0] as f32, p[1] as f32]));
-        mesh.indices.extend(tris.into_iter().map(|i| base + i as u32));
+        mesh.positions.extend(
+            flat.as_chunks::<2>()
+                .0
+                .iter()
+                .map(|p| [p[0] as f32, p[1] as f32]),
+        );
+        mesh.indices
+            .extend(tris.into_iter().map(|i| base + i as u32));
     }
     Ok(mesh)
 }
@@ -151,7 +190,8 @@ fn triangulate(polys: &[Polygon], origin: (f64, f64)) -> Result<Mesh, BasemapErr
 fn append(into: &mut Mesh, mesh: Mesh) {
     let base = into.positions.len() as u32;
     into.positions.extend(mesh.positions);
-    into.indices.extend(mesh.indices.into_iter().map(|i| i + base));
+    into.indices
+        .extend(mesh.indices.into_iter().map(|i| i + base));
 }
 
 #[derive(Default)]
@@ -186,14 +226,34 @@ mod tests {
 
     #[test]
     fn land_with_a_hole_triangulates_and_outlines_both_rings() {
-        let land = format!(r#"{{"features":[{{"properties":{{"kind":"land"}},"geometry":{{"type":"Polygon","coordinates":[{},{}]}}}}]}}"#, square(500.0), square(100.0));
-        let cover = format!(r#"{{"features":[{{"properties":{{"kind":"sand"}},"geometry":{{"type":"Polygon","coordinates":[{}]}}}}]}}"#, square(50.0));
-        let road = format!(r#"{{"features":[{{"properties":{{"class":"minor"}},"geometry":{{"type":"LineString","coordinates":[[0,0],[{},0]]}}}}]}}"#, deg(300.0));
-        let map = basemap(&Sources { meta: META, land: &land, landcover: &cover, roads: &road, paths: r#"{"features":[]}"# }).unwrap();
+        let land = format!(
+            r#"{{"features":[{{"properties":{{"kind":"land"}},"geometry":{{"type":"Polygon","coordinates":[{},{}]}}}}]}}"#,
+            square(500.0),
+            square(100.0)
+        );
+        let cover = format!(
+            r#"{{"features":[{{"properties":{{"kind":"sand"}},"geometry":{{"type":"Polygon","coordinates":[{}]}}}}]}}"#,
+            square(50.0)
+        );
+        let road = format!(
+            r#"{{"features":[{{"properties":{{"class":"minor"}},"geometry":{{"type":"LineString","coordinates":[[0,0],[{},0]]}}}}]}}"#,
+            deg(300.0)
+        );
+        let map = basemap(&Sources {
+            meta: META,
+            land: &land,
+            landcover: &cover,
+            roads: &road,
+            paths: r#"{"features":[]}"#,
+        })
+        .unwrap();
         // A square with a square hole: 8 triangles, and none covers the hole's centre.
         assert_eq!(map.land.indices.len(), 24);
         assert_eq!(map.polylines(LineClass::Coast).count(), 2);
-        assert_eq!(map.polylines(LineClass::Minor).next().unwrap(), &[[0.0, 0.0], [300.0, 0.0]]);
+        assert_eq!(
+            map.polylines(LineClass::Minor).next().unwrap(),
+            &[[0.0, 0.0], [300.0, 0.0]]
+        );
         assert_eq!(map.cover_ranges[2], (0, 6));
         assert_eq!(map.cover_ranges[0].1, 0);
         let decoded = Basemap::from_bytes(&map.to_bytes().unwrap()).unwrap();

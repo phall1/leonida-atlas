@@ -24,7 +24,12 @@ pub struct K {
 impl K {
     pub fn of(s: &State) -> K {
         let ty = s.theme.typography();
-        K { t: s.theme, ui: s.theme.ui(), text: ty.text_family(), display: ty.display_family() }
+        K {
+            t: s.theme,
+            ui: s.theme.ui(),
+            text: ty.text_family(),
+            display: ty.display_family(),
+        }
     }
 
     pub fn style(&self, step: usize, weight: Weight) -> TextStyle {
@@ -44,7 +49,10 @@ impl K {
 
     /// 10 px caps, for kind tags.
     pub fn tiny(&self) -> TextStyle {
-        TextStyle { size: 10.0, ..self.style(0, Weight::Emphasis) }
+        TextStyle {
+            size: 10.0,
+            ..self.style(0, Weight::Emphasis)
+        }
     }
 
     pub fn label(&self) -> TextStyle {
@@ -88,7 +96,18 @@ pub fn glyph(i: &'static Icon, size: f32, color: rune::Color) -> El {
 
 /// A section title, with an optional quiet aside and action.
 pub fn section_head(k: K, title: &str, aside: Option<String>) -> El {
-    let mut r = row().w_full().px(16.0).pb(6.0).gap(8.0).items_center().child(text(title.to_uppercase()).font(k.eyebrow()).color(k.ui.subtle).role("heading"));
+    let mut r = row()
+        .w_full()
+        .px(16.0)
+        .pb(6.0)
+        .gap(8.0)
+        .items_center()
+        .child(
+            text(title.to_uppercase())
+                .font(k.eyebrow())
+                .color(k.ui.subtle)
+                .role("heading"),
+        );
     if let Some(aside) = aside {
         r = r.child(text(aside).font(k.small()).color(k.ui.faint));
     }
@@ -115,7 +134,12 @@ pub fn press_row(k: K, key: String, label: String) -> El {
 
 /// The two-line text of a row: a name and a quiet line under it.
 pub fn two_lines(k: K, name: &str, sub: Option<String>) -> El {
-    let mut c = rune::col().grow(1.0).shrink().min_w(0.0).gap(2.0).child(text(name.to_owned()).font(k.body()).color(k.ui.text).truncate());
+    let mut c = rune::col().grow(1.0).shrink().min_w(0.0).gap(2.0).child(
+        text(name.to_owned())
+            .font(k.body())
+            .color(k.ui.text)
+            .truncate(),
+    );
     if let Some(sub) = sub.filter(|s| !s.is_empty()) {
         c = c.child(text(sub).font(k.small()).color(k.ui.muted).truncate());
     }
@@ -124,23 +148,42 @@ pub fn two_lines(k: K, name: &str, sub: Option<String>) -> El {
 
 /// A number at the end of a row, tabular.
 pub fn trailing(k: K, value: String) -> El {
-    text(value).font(k.small().features("'tnum' 1")).color(k.ui.muted)
+    text(value)
+        .font(k.small().features("'tnum' 1"))
+        .color(k.ui.muted)
 }
 
 /// A small caps tag naming a kind ("Vehicle").
 pub fn tag(k: K, label: &str) -> El {
-    el().px(6.0).py(2.0).radius(k.radii().tag).fill(k.ui.raised).border(1.0, k.ui.rule).child(text(label.to_uppercase()).font(k.tiny().tracking(0.5)).color(k.ui.text3))
+    el().px(6.0)
+        .py(2.0)
+        .radius(k.radii().tag)
+        .fill(k.ui.raised)
+        .border(1.0, k.ui.rule)
+        .child(
+            text(label.to_uppercase())
+                .font(k.tiny().tracking(0.5))
+                .color(k.ui.text3),
+        )
 }
 
 /// The dot that says how a fact is known; unknown stays grey.
 pub fn status_dot(k: K, status: &str) -> El {
     let color = format::status_tone(status).map_or(k.ui.unknown, |t| k.t.tone(t));
-    el().size(7.0, 7.0).radius(3.5).fill(color).label(format::status_name(status)).help(format::status_name(status))
+    el().size(7.0, 7.0)
+        .radius(3.5)
+        .fill(color)
+        .label(format::status_name(status))
+        .help(format::status_name(status))
 }
 
 /// A button: `primary` in the signal colour (one per card), otherwise a quiet plate.
 pub fn button(k: K, key: &str, label: &str, primary: bool) -> El {
-    let (fill, hover, color) = if primary { (k.ui.signal, k.ui.signal_hover, k.ui.on_signal) } else { (k.ui.raised, k.ui.raised_hover, k.ui.text) };
+    let (fill, hover, color) = if primary {
+        (k.ui.signal, k.ui.signal_hover, k.ui.on_signal)
+    } else {
+        (k.ui.raised, k.ui.raised_hover, k.ui.text)
+    };
     let mut b = row()
         .key(key.to_owned())
         .h(44.0)
@@ -154,7 +197,11 @@ pub fn button(k: K, key: &str, label: &str, primary: bool) -> El {
         .role("button")
         .label(label.to_owned())
         .focusable(true)
-        .child(text(label.to_owned()).font(k.style(1, Weight::Emphasis)).color(color));
+        .child(
+            text(label.to_owned())
+                .font(k.style(1, Weight::Emphasis))
+                .color(color),
+        );
     if !primary {
         b = b.border(1.0, k.ui.rule);
     }
@@ -178,7 +225,11 @@ pub fn icon_button(k: K, key: &str, i: &'static Icon, label: &str) -> El {
 
 /// Progress through a set as a thin rule, filled in the set's tone.
 pub fn progress(k: K, found: usize, total: usize, color: rune::Color) -> El {
-    let share = if total == 0 { 0.0 } else { (found as f32 / total as f32).min(1.0) };
+    let share = if total == 0 {
+        0.0
+    } else {
+        (found as f32 / total as f32).min(1.0)
+    };
     el().w_full()
         .h(3.0)
         .radius(1.5)
@@ -190,12 +241,27 @@ pub fn progress(k: K, found: usize, total: usize, color: rune::Color) -> El {
 
 /// A skeleton line while something loads.
 pub fn skeleton(k: K, rows: usize) -> El {
-    let mut c = rune::col().w_full().px(16.0).gap(14.0).py(8.0).label("Loading");
+    let mut c = rune::col()
+        .w_full()
+        .px(16.0)
+        .gap(14.0)
+        .py(8.0)
+        .label("Loading");
     for i in 0..rows {
         let w = [0.62, 0.48, 0.7, 0.4, 0.56][i % 5];
-        c = c.child(row().gap(12.0).items_center().child(el().size(22.0, 22.0).radius(11.0).fill(k.ui.rule_soft)).child(
-            rune::col().grow(1.0).gap(6.0).child(el().w_frac(w).h(11.0).radius(4.0).fill(k.ui.rule)).child(el().w_frac(w * 0.5).h(9.0).radius(4.0).fill(k.ui.rule_soft)),
-        ));
+        c = c.child(
+            row()
+                .gap(12.0)
+                .items_center()
+                .child(el().size(22.0, 22.0).radius(11.0).fill(k.ui.rule_soft))
+                .child(
+                    rune::col()
+                        .grow(1.0)
+                        .gap(6.0)
+                        .child(el().w_frac(w).h(11.0).radius(4.0).fill(k.ui.rule))
+                        .child(el().w_frac(w * 0.5).h(9.0).radius(4.0).fill(k.ui.rule_soft)),
+                ),
+        );
     }
     c
 }
@@ -209,7 +275,9 @@ mod tests {
     fn rune_registers_the_fonts_under_the_themes_faces() {
         let ty = Theme::fallback().typography();
         for (url, face) in crate::FONTS.iter().zip([ty.text_face(), ty.display_face()]) {
-            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../static").join(url.trim_start_matches('/'));
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../static")
+                .join(url.trim_start_matches('/'));
             let woff2 = std::fs::read(&path).expect("font file");
             let sfnt = rune::text::decode_woff2(&woff2).expect("decodes");
             assert_eq!(rune::text::add_font(sfnt), vec![face.to_owned()], "{url}");

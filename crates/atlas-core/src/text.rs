@@ -50,7 +50,11 @@ fn flush(current: &mut String, tokens: &mut Vec<String>) {
 pub fn query_tokens(text: &str) -> Vec<String> {
     let tokens = tokenize(text);
     let meaningful: Vec<String> = tokens.iter().filter(|t| !is_stopword(t)).cloned().collect();
-    if meaningful.is_empty() { tokens } else { meaningful }
+    if meaningful.is_empty() {
+        tokens
+    } else {
+        meaningful
+    }
 }
 
 /// Naive English stemming so "stores" finds "store" and "jumps" finds "jump".
@@ -108,39 +112,361 @@ const fn intent(
     layers: &'static [&'static str],
     vehicles: bool,
 ) -> Intent {
-    Intent { words, title, why, categories, layers, vehicles }
+    Intent {
+        words,
+        title,
+        why,
+        categories,
+        layers,
+        vehicles,
+    }
 }
 
 pub const INTENTS: &[Intent] = &[
-    intent(&["fast", "quick", "supercar", "exotic", "super", "hypercar", "sports"], "Grab something fast", "Super, hyper and sports car spawns from the game files.", &["spawn-super", "spawn-hyper", "spawn-sports", "spawn-sports-classic", "standout-vehicles"], &[], true),
-    intent(&["car", "vehicle", "ride", "wheels", "drive", "steal"], "Grab a car", "Car spawn points read from the game files, nearest first.", &["spawn-sedan", "spawn-muscle", "spawn-suv", "spawn-coupe", "spawn-sports", "spawn-luxury", "standout-vehicles", "spawn-unique"], &[], true),
-    intent(&["truck", "pickup", "offroad", "4x4", "mud"], "Go off-road", "Pickup, off-road and truck spawns.", &["spawn-pickup", "spawn-off-road", "spawn-truck", "spawn-quad-bike"], &[], true),
-    intent(&["bike", "motorcycle", "motorbike", "chopper"], "Find a motorcycle", "Motorcycle spawn points.", &["spawn-motorcycle", "spawn-bicycle", "spawn-quad-bike"], &[], true),
-    intent(&["boat", "jetski", "water"], "Find a boat", "Boat spawn points and marinas.", &["spawn-boat", "landmark-marinas"], &[], true),
-    intent(&["helicopter", "heli", "chopper", "plane", "fly", "aircraft", "jet"], "Get airborne", "Helicopter and plane spawns, plus airfields.", &["spawn-helicopter", "spawn-plane", "landmark-airports"], &[], true),
-    intent(&["heist", "bank", "jewel", "jewelry", "jewellery", "big", "vault"], "Plan a big score", "Banks and high-end jewellers carry the biggest payouts.", &["big-banks", "banks", "high-end-jewelry-stores", "low-end-jewelry-stores"], &[], false),
-    intent(&["rob", "robbery", "heist", "score", "holdup", "stickup", "steal", "loot"], "Pull a robbery", "Robbable stores, banks, jewellers and safes.", &[], &["robberies"], false),
-    intent(&["money", "cash", "rich", "earn", "income", "broke"], "Make money", "Scores worth the most cash, plus criminal operations and towable ATMs.", &["big-banks", "banks", "high-end-jewelry-stores", "keypad-safes", "atm-towables", "convenience-stores"], &["crime"], false),
-    intent(&["safe", "code", "crack", "vault"], "Open safes", "Safe locations with their configured codes where known.", &["keypad-safes", "keypad-doors"], &[], false),
-    intent(&["cops", "police", "wanted", "heat", "stars", "lose", "escape", "hide"], "Lose the cops", "Pay 'n' Spray resprays clear your wanted level; garages and safehouses get you off the street.", &["pay-n-spray", "garages", "landmark-safehouses"], &[], false),
-    intent(&["gun", "guns", "weapon", "weapons", "ammo", "armor", "armour", "shoot"], "Gear up", "Gun stores and shooting ranges.", &["gun-stores", "shooting-ranges"], &[], false),
-    intent(&["fix", "repair", "upgrade", "tune", "customize", "customise", "mod", "paint"], "Fix or mod your ride", "Mod shops, Pay 'n' Spray and car washes.", &["mod-shops", "pay-n-spray", "car-washes"], &[], false),
-    intent(&["fuel", "gas", "petrol", "charge", "electric"], "Refuel", "Gas stations and EV chargers.", &["gas-stations", "electric-chargers"], &[], false),
-    intent(&["eat", "food", "hungry", "health", "drink", "heal", "snack"], "Eat and heal", "Cafes, kiosks, food trucks and bars.", &[], &["food"], false),
-    intent(&["clothes", "outfit", "clothing", "dress", "style", "shoes", "fashion"], "Change your look", "Clothing, footwear and formal wear stores.", &["hair-beauty", "tattoos"], &["shops"], false),
-    intent(&["haircut", "hair", "barber", "tattoo", "ink"], "Get a new look", "Salons and tattoo parlours.", &["hair-beauty", "tattoos"], &[], false),
-    intent(&["collect", "collectible", "collectibles", "completion", "hunt", "hidden", "treasure", "100"], "Go collecting", "Every collectible set, nearest first.", &[], &["collectibles"], false),
-    intent(&["stunt", "jump", "jumps", "flip", "air"], "Hit some stunts", "Stunt jumps, knife flights and base jumps.", &[], &["stunts"], false),
-    intent(&["race", "racing", "speed", "drift", "drag"], "Go racing", "Racing challenges, venues and street races.", &[], &["racing"], false),
-    intent(&["fun", "bored", "chill", "relax", "activity", "minigame", "sport", "play"], "Kill some time", "Activities, sports and minigames.", &[], &["activities"], false),
-    intent(&["fish", "fishing"], "Go fishing", "Fishing hotspots and aquatic wildlife habitats.", &["fishing-hotspots", "wildlife-aquatic"], &[], false),
-    intent(&["hunt", "hunting", "animal", "animals", "wildlife", "pelt", "photograph", "photo"], "Track wildlife", "Wildlife habitats clustered from spawn positions.", &[], &["wildlife"], false),
-    intent(&["secret", "secrets", "mystery", "easter", "egg", "ufo", "ghost", "weird", "alien"], "Hunt mysteries", "Easter eggs and mysteries.", &[], &["mysteries"], false),
-    intent(&["event", "events", "encounter", "encounters", "random", "stranger"], "Find random events", "Where random encounters can trigger.", &[], &["encounters"], false),
-    intent(&["gang", "drugs", "drug", "business", "operation", "crime", "criminal"], "Run operations", "Criminal operations and compounds.", &[], &["crime"], false),
-    intent(&["train", "travel", "transit", "ferry", "bus"], "Get around", "Train stations, ferries and bus stops.", &[], &["transit"], false),
-    intent(&["atm", "withdraw", "bank"], "Cash machines", "ATMs and banks.", &["atms", "banks"], &[], false),
-    intent(&["home", "safehouse", "sleep", "save", "house", "property", "garage"], "Head home", "Safehouses and garages.", &["landmark-safehouses", "garages", "purchasable-garages"], &[], false),
+    intent(
+        &[
+            "fast", "quick", "supercar", "exotic", "super", "hypercar", "sports",
+        ],
+        "Grab something fast",
+        "Super, hyper and sports car spawns from the game files.",
+        &[
+            "spawn-super",
+            "spawn-hyper",
+            "spawn-sports",
+            "spawn-sports-classic",
+            "standout-vehicles",
+        ],
+        &[],
+        true,
+    ),
+    intent(
+        &["car", "vehicle", "ride", "wheels", "drive", "steal"],
+        "Grab a car",
+        "Car spawn points read from the game files, nearest first.",
+        &[
+            "spawn-sedan",
+            "spawn-muscle",
+            "spawn-suv",
+            "spawn-coupe",
+            "spawn-sports",
+            "spawn-luxury",
+            "standout-vehicles",
+            "spawn-unique",
+        ],
+        &[],
+        true,
+    ),
+    intent(
+        &["truck", "pickup", "offroad", "4x4", "mud"],
+        "Go off-road",
+        "Pickup, off-road and truck spawns.",
+        &[
+            "spawn-pickup",
+            "spawn-off-road",
+            "spawn-truck",
+            "spawn-quad-bike",
+        ],
+        &[],
+        true,
+    ),
+    intent(
+        &["bike", "motorcycle", "motorbike", "chopper"],
+        "Find a motorcycle",
+        "Motorcycle spawn points.",
+        &["spawn-motorcycle", "spawn-bicycle", "spawn-quad-bike"],
+        &[],
+        true,
+    ),
+    intent(
+        &["boat", "jetski", "water"],
+        "Find a boat",
+        "Boat spawn points and marinas.",
+        &["spawn-boat", "landmark-marinas"],
+        &[],
+        true,
+    ),
+    intent(
+        &[
+            "helicopter",
+            "heli",
+            "chopper",
+            "plane",
+            "fly",
+            "aircraft",
+            "jet",
+        ],
+        "Get airborne",
+        "Helicopter and plane spawns, plus airfields.",
+        &["spawn-helicopter", "spawn-plane", "landmark-airports"],
+        &[],
+        true,
+    ),
+    intent(
+        &[
+            "heist",
+            "bank",
+            "jewel",
+            "jewelry",
+            "jewellery",
+            "big",
+            "vault",
+        ],
+        "Plan a big score",
+        "Banks and high-end jewellers carry the biggest payouts.",
+        &[
+            "big-banks",
+            "banks",
+            "high-end-jewelry-stores",
+            "low-end-jewelry-stores",
+        ],
+        &[],
+        false,
+    ),
+    intent(
+        &[
+            "rob", "robbery", "heist", "score", "holdup", "stickup", "steal", "loot",
+        ],
+        "Pull a robbery",
+        "Robbable stores, banks, jewellers and safes.",
+        &[],
+        &["robberies"],
+        false,
+    ),
+    intent(
+        &["money", "cash", "rich", "earn", "income", "broke"],
+        "Make money",
+        "Scores worth the most cash, plus criminal operations and towable ATMs.",
+        &[
+            "big-banks",
+            "banks",
+            "high-end-jewelry-stores",
+            "keypad-safes",
+            "atm-towables",
+            "convenience-stores",
+        ],
+        &["crime"],
+        false,
+    ),
+    intent(
+        &["safe", "code", "crack", "vault"],
+        "Open safes",
+        "Safe locations with their configured codes where known.",
+        &["keypad-safes", "keypad-doors"],
+        &[],
+        false,
+    ),
+    intent(
+        &[
+            "cops", "police", "wanted", "heat", "stars", "lose", "escape", "hide",
+        ],
+        "Lose the cops",
+        "Pay 'n' Spray resprays clear your wanted level; garages and safehouses get you off the street.",
+        &["pay-n-spray", "garages", "landmark-safehouses"],
+        &[],
+        false,
+    ),
+    intent(
+        &[
+            "gun", "guns", "weapon", "weapons", "ammo", "armor", "armour", "shoot",
+        ],
+        "Gear up",
+        "Gun stores and shooting ranges.",
+        &["gun-stores", "shooting-ranges"],
+        &[],
+        false,
+    ),
+    intent(
+        &[
+            "fix",
+            "repair",
+            "upgrade",
+            "tune",
+            "customize",
+            "customise",
+            "mod",
+            "paint",
+        ],
+        "Fix or mod your ride",
+        "Mod shops, Pay 'n' Spray and car washes.",
+        &["mod-shops", "pay-n-spray", "car-washes"],
+        &[],
+        false,
+    ),
+    intent(
+        &["fuel", "gas", "petrol", "charge", "electric"],
+        "Refuel",
+        "Gas stations and EV chargers.",
+        &["gas-stations", "electric-chargers"],
+        &[],
+        false,
+    ),
+    intent(
+        &["eat", "food", "hungry", "health", "drink", "heal", "snack"],
+        "Eat and heal",
+        "Cafes, kiosks, food trucks and bars.",
+        &[],
+        &["food"],
+        false,
+    ),
+    intent(
+        &[
+            "clothes", "outfit", "clothing", "dress", "style", "shoes", "fashion",
+        ],
+        "Change your look",
+        "Clothing, footwear and formal wear stores.",
+        &["hair-beauty", "tattoos"],
+        &["shops"],
+        false,
+    ),
+    intent(
+        &["haircut", "hair", "barber", "tattoo", "ink"],
+        "Get a new look",
+        "Salons and tattoo parlours.",
+        &["hair-beauty", "tattoos"],
+        &[],
+        false,
+    ),
+    intent(
+        &[
+            "collect",
+            "collectible",
+            "collectibles",
+            "completion",
+            "hunt",
+            "hidden",
+            "treasure",
+            "100",
+        ],
+        "Go collecting",
+        "Every collectible set, nearest first.",
+        &[],
+        &["collectibles"],
+        false,
+    ),
+    intent(
+        &["stunt", "jump", "jumps", "flip", "air"],
+        "Hit some stunts",
+        "Stunt jumps, knife flights and base jumps.",
+        &[],
+        &["stunts"],
+        false,
+    ),
+    intent(
+        &["race", "racing", "speed", "drift", "drag"],
+        "Go racing",
+        "Racing challenges, venues and street races.",
+        &[],
+        &["racing"],
+        false,
+    ),
+    intent(
+        &[
+            "fun", "bored", "chill", "relax", "activity", "minigame", "sport", "play",
+        ],
+        "Kill some time",
+        "Activities, sports and minigames.",
+        &[],
+        &["activities"],
+        false,
+    ),
+    intent(
+        &["fish", "fishing"],
+        "Go fishing",
+        "Fishing hotspots and aquatic wildlife habitats.",
+        &["fishing-hotspots", "wildlife-aquatic"],
+        &[],
+        false,
+    ),
+    intent(
+        &[
+            "hunt",
+            "hunting",
+            "animal",
+            "animals",
+            "wildlife",
+            "pelt",
+            "photograph",
+            "photo",
+        ],
+        "Track wildlife",
+        "Wildlife habitats clustered from spawn positions.",
+        &[],
+        &["wildlife"],
+        false,
+    ),
+    intent(
+        &[
+            "secret", "secrets", "mystery", "easter", "egg", "ufo", "ghost", "weird", "alien",
+        ],
+        "Hunt mysteries",
+        "Easter eggs and mysteries.",
+        &[],
+        &["mysteries"],
+        false,
+    ),
+    intent(
+        &[
+            "event",
+            "events",
+            "encounter",
+            "encounters",
+            "random",
+            "stranger",
+        ],
+        "Find random events",
+        "Where random encounters can trigger.",
+        &[],
+        &["encounters"],
+        false,
+    ),
+    intent(
+        &[
+            "gang",
+            "drugs",
+            "drug",
+            "business",
+            "operation",
+            "crime",
+            "criminal",
+        ],
+        "Run operations",
+        "Criminal operations and compounds.",
+        &[],
+        &["crime"],
+        false,
+    ),
+    intent(
+        &["train", "travel", "transit", "ferry", "bus"],
+        "Get around",
+        "Train stations, ferries and bus stops.",
+        &[],
+        &["transit"],
+        false,
+    ),
+    intent(
+        &["atm", "withdraw", "bank"],
+        "Cash machines",
+        "ATMs and banks.",
+        &["atms", "banks"],
+        &[],
+        false,
+    ),
+    intent(
+        &[
+            "home",
+            "safehouse",
+            "sleep",
+            "save",
+            "house",
+            "property",
+            "garage",
+        ],
+        "Head home",
+        "Safehouses and garages.",
+        &["landmark-safehouses", "garages", "purchasable-garages"],
+        &[],
+        false,
+    ),
 ];
 
 /// Player phrases rewritten into words the index contains. Each pattern
@@ -203,7 +529,12 @@ fn phrase_patterns() -> &'static [(Regex, &'static str)] {
     PATTERNS.get_or_init(|| {
         PHRASES
             .iter()
-            .map(|(pattern, to)| (Regex::new(&format!("(?i){pattern}")).expect("phrase pattern"), *to))
+            .map(|(pattern, to)| {
+                (
+                    Regex::new(&format!("(?i){pattern}")).expect("phrase pattern"),
+                    *to,
+                )
+            })
             .collect()
     })
 }
@@ -211,11 +542,15 @@ fn phrase_patterns() -> &'static [(Regex, &'static str)] {
 pub fn rewrite_phrases(text: &str) -> String {
     phrase_patterns()
         .iter()
-        .fold(text.to_owned(), |out, (pattern, to)| pattern.replacen(&out, 1, *to).into_owned())
+        .fold(text.to_owned(), |out, (pattern, to)| {
+            pattern.replacen(&out, 1, *to).into_owned()
+        })
 }
 
 /// Ranking words that are not place names. They must not be required FTS terms.
-const MODIFIERS: &[&str] = &["fastest", "quickest", "nearest", "closest", "biggest", "cheapest", "best"];
+const MODIFIERS: &[&str] = &[
+    "fastest", "quickest", "nearest", "closest", "biggest", "cheapest", "best",
+];
 
 /// OR-alternatives for a query token. Never extra AND terms.
 const SYNONYMS: &[(&str, &[&str])] = &[
@@ -252,7 +587,10 @@ const CATEGORY_HINTS: &[(&str, &[&str])] = &[
     ("motorcycle", &["spawn-motorcycle"]),
     ("tattoo", &["tattoos"]),
     ("gun", &["gun-stores"]),
-    ("clothes", &["casual-street", "formal", "sportswear", "souvenir-swimwear"]),
+    (
+        "clothes",
+        &["casual-street", "formal", "sportswear", "souvenir-swimwear"],
+    ),
     ("policestation", &["landmark-police-stations"]),
     ("police", &["landmark-police-stations"]),
     ("boat", &["spawn-boat"]),
@@ -260,7 +598,10 @@ const CATEGORY_HINTS: &[(&str, &[&str])] = &[
     ("nightclub", &["clubs"]),
 ];
 
-fn lookup(table: &'static [(&str, &'static [&'static str])], key: &str) -> Option<&'static [&'static str]> {
+fn lookup(
+    table: &'static [(&str, &'static [&'static str])],
+    key: &str,
+) -> Option<&'static [&'static str]> {
     table.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
 }
 
@@ -287,7 +628,9 @@ pub struct SearchPlan {
 pub fn search_plan(text: &str) -> SearchPlan {
     let rewritten = rewrite_phrases(text);
     let tokens = query_tokens(&rewritten);
-    let (modifiers, subject): (Vec<String>, Vec<String>) = tokens.into_iter().partition(|t| MODIFIERS.contains(&t.as_str()));
+    let (modifiers, subject): (Vec<String>, Vec<String>) = tokens
+        .into_iter()
+        .partition(|t| MODIFIERS.contains(&t.as_str()));
     let groups = subject
         .iter()
         .map(|token| {
@@ -296,9 +639,18 @@ pub fn search_plan(text: &str) -> SearchPlan {
         })
         .collect();
     let categories = unique(subject.iter().flat_map(|token| {
-        lookup(CATEGORY_HINTS, token).or_else(|| lookup(CATEGORY_HINTS, &stem(token))).unwrap_or(&[]).iter().map(|s| (*s).to_owned())
+        lookup(CATEGORY_HINTS, token)
+            .or_else(|| lookup(CATEGORY_HINTS, &stem(token)))
+            .unwrap_or(&[])
+            .iter()
+            .map(|s| (*s).to_owned())
     }));
-    SearchPlan { text: rewritten, groups, categories, modifiers }
+    SearchPlan {
+        text: rewritten,
+        groups,
+        categories,
+        modifiers,
+    }
 }
 
 fn kind_rank(kind: &str) -> u8 {
@@ -341,7 +693,11 @@ pub fn contained_names<'a, T: Named>(text: &str, items: &'a [T]) -> Vec<&'a T> {
         .iter()
         .copied()
         .filter(|&i| {
-            !hits.iter().any(|&o| o != i && names[o].contains(&names[i]) && items[o].name().len() > items[i].name().len())
+            !hits.iter().any(|&o| {
+                o != i
+                    && names[o].contains(&names[i])
+                    && items[o].name().len() > items[i].name().len()
+            })
         })
         .collect();
     kept.sort_by(|&a, &b| {
@@ -379,7 +735,10 @@ mod tests {
 
     #[test]
     fn tokenizes_like_the_typescript_tokenizer() {
-        assert_eq!(tokenize("Café Généralités, don't"), vec!["cafe", "generalites", "dont"]);
+        assert_eq!(
+            tokenize("Café Généralités, don't"),
+            vec!["cafe", "generalites", "dont"]
+        );
         assert_eq!(tokenize("  "), Vec::<String>::new());
         assert_eq!(query_tokens("where is the bank"), vec!["bank"]);
         assert_eq!(query_tokens("the"), vec!["the"]);
@@ -400,7 +759,10 @@ mod tests {
     fn a_gun_shop_query_hints_gun_stores_and_cannot_inject() {
         let plan = search_plan("ammu-nation\"; DROP TABLE places");
         assert!(plan.categories.contains(&"gun-stores".to_owned()));
-        assert!(plan.groups.iter().flatten().all(|t| t.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())));
+        assert!(plan.groups.iter().flatten().all(|t| {
+            t.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        }));
     }
 
     #[test]
@@ -416,7 +778,10 @@ mod tests {
     fn the_most_specific_place_name_in_the_query_wins() {
         let beach = contained_names("flamingo near ocean beach", REGIONS);
         assert_eq!(beach[0].0, "Ocean Beach");
-        let port: Vec<&str> = contained_names("airfield in port gellhorn", REGIONS).iter().map(|r| r.0).collect();
+        let port: Vec<&str> = contained_names("airfield in port gellhorn", REGIONS)
+            .iter()
+            .map(|r| r.0)
+            .collect();
         assert_eq!(port, vec!["Port Gellhorn"]);
         let both = contained_names("bank downtown vice city", REGIONS);
         assert_eq!(both[0].0, "Downtown");

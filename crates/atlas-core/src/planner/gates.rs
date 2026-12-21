@@ -7,7 +7,13 @@ use crate::planner::{Gate, GateShape, PlayerState};
 use crate::wire::FactValue;
 use std::collections::HashSet;
 
-const PREREQUISITE_RELS: [&str; 5] = ["requires", "prerequisite", "requires-mission", "requires-equipment", "unlocked-by"];
+const PREREQUISITE_RELS: [&str; 5] = [
+    "requires",
+    "prerequisite",
+    "requires-mission",
+    "requires-equipment",
+    "unlocked-by",
+];
 
 pub(crate) fn is_prerequisite(rel: &str) -> bool {
     PREREQUISITE_RELS.contains(&rel)
@@ -23,7 +29,8 @@ pub(crate) struct State<'a> {
 }
 
 fn reference_set(refs: &Option<Vec<String>>) -> Option<HashSet<String>> {
-    refs.as_ref().map(|r| r.iter().map(|x| x.trim().to_lowercase()).collect())
+    refs.as_ref()
+        .map(|r| r.iter().map(|x| x.trim().to_lowercase()).collect())
 }
 
 impl<'a> State<'a> {
@@ -49,11 +56,16 @@ impl<'a> State<'a> {
 
     /// Whether the player listed this entity as owned or completed.
     pub fn listed(&self, e: &Entity) -> bool {
-        self.inventory(&e.kind).is_some_and(|refs| listed_in(e, refs))
+        self.inventory(&e.kind)
+            .is_some_and(|refs| listed_in(e, refs))
     }
 
     pub fn completed_mission(&self, e: &Entity) -> bool {
-        e.kind == "mission" && self.missions.as_ref().is_some_and(|refs| listed_in(e, refs))
+        e.kind == "mission"
+            && self
+                .missions
+                .as_ref()
+                .is_some_and(|refs| listed_in(e, refs))
     }
 }
 
@@ -77,11 +89,16 @@ pub(crate) fn in_group(e: &Entity, name: &str) -> bool {
 }
 
 pub(crate) fn chapter_fact(e: &Entity) -> Option<&Fact> {
-    e.fact(if e.kind == "mission" { "chapter" } else { "availableFromChapter" })
+    e.fact(if e.kind == "mission" {
+        "chapter"
+    } else {
+        "availableFromChapter"
+    })
 }
 
 fn credible_parts(source: Option<&str>, status: &str) -> bool {
-    source.is_some_and(|s| !s.is_empty()) && (status == "confirmed" || status == "community-reported")
+    source.is_some_and(|s| !s.is_empty())
+        && (status == "confirmed" || status == "community-reported")
 }
 
 pub(crate) fn credible(f: Option<&Fact>) -> bool {
@@ -118,7 +135,12 @@ pub(crate) fn gate(e: &Entity, requirement: String, status: &str, f: Option<&Fac
 fn chapter_gate(e: &Entity, state: &State) -> Gate {
     let f = chapter_fact(e);
     let Some(FactValue::Num(number)) = recorded(f) else {
-        return gate(e, "Earliest chapter is not sourced.".into(), "unknown", None);
+        return gate(
+            e,
+            "Earliest chapter is not sourced.".into(),
+            "unknown",
+            None,
+        );
     };
     let number = *number;
     let shown = crate::wire::js_number_string(number);
@@ -133,10 +155,20 @@ fn chapter_gate(e: &Entity, state: &State) -> Gate {
 pub(crate) type Linked<'a> = dyn Fn(&str) -> Option<&'a Entity> + 'a;
 
 fn dependency_gates(e: &Entity, state: &State, linked: &Linked, path: &[String]) -> Vec<Gate> {
-    e.relations.iter().filter(|r| is_prerequisite(&r.rel)).flat_map(|edge| edge_gates(e, edge, state, linked, path)).collect()
+    e.relations
+        .iter()
+        .filter(|r| is_prerequisite(&r.rel))
+        .flat_map(|edge| edge_gates(e, edge, state, linked, path))
+        .collect()
 }
 
-fn edge_gates(e: &Entity, edge: &Relation, state: &State, linked: &Linked, path: &[String]) -> Vec<Gate> {
+fn edge_gates(
+    e: &Entity,
+    edge: &Relation,
+    state: &State,
+    linked: &Linked,
+    path: &[String],
+) -> Vec<Gate> {
     let label = format!("{} requires {}", e.name, edge.target_name);
     let evidence = |requirement: String, status: &str| Gate {
         id: e.id.clone(),
@@ -151,7 +183,10 @@ fn edge_gates(e: &Entity, edge: &Relation, state: &State, linked: &Linked, path:
     };
     let dep = linked(&edge.target);
     let Some(dep) = dep.filter(|_| credible_relation(edge)) else {
-        return vec![evidence(format!("{label}: unverified prerequisite"), "unknown")];
+        return vec![evidence(
+            format!("{label}: unverified prerequisite"),
+            "unknown",
+        )];
     };
     if path.contains(&dep.id) {
         return vec![evidence(format!("{label}: cyclic prerequisite"), "unknown")];
@@ -169,11 +204,22 @@ fn edge_gates(e: &Entity, edge: &Relation, state: &State, linked: &Linked, path:
 }
 
 fn randy_equipment(e: &Entity, state: &State) -> Vec<Gate> {
-    let route = e.relations.iter().find(|r| r.rel == "spawns-at" && r.note.as_deref().is_some_and(|n| n.contains("Requires the Key Cloner")));
-    let Some(route) = route.filter(|r| r.source.as_deref().is_some_and(|s| !s.is_empty()) && credible_relation(r)) else {
+    let route = e.relations.iter().find(|r| {
+        r.rel == "spawns-at"
+            && r.note
+                .as_deref()
+                .is_some_and(|n| n.contains("Requires the Key Cloner"))
+    });
+    let Some(route) = route
+        .filter(|r| r.source.as_deref().is_some_and(|s| !s.is_empty()) && credible_relation(r))
+    else {
         return Vec::new();
     };
-    let has = state.raw.equipment.as_ref().map(|items| items.iter().any(|id| ["key cloner", "equipment:key-cloner"].contains(&id.to_lowercase().as_str())));
+    let has = state.raw.equipment.as_ref().map(|items| {
+        items
+            .iter()
+            .any(|id| ["key cloner", "equipment:key-cloner"].contains(&id.to_lowercase().as_str()))
+    });
     vec![Gate {
         id: route.target.clone(),
         required_id: None,
@@ -191,24 +237,55 @@ fn route_requirements(e: &Entity, state: &State) -> Vec<Gate> {
     let f = chapter_fact(e);
     let note = f.and_then(|f| f.note.as_deref()).unwrap_or("");
     if e.id == "vehicle:furia" && note.contains("moving into the Y Hotel") {
-        return vec![gate(e, "Story move into the Y Hotel is unverified.".into(), "unknown", f)];
+        return vec![gate(
+            e,
+            "Story move into the Y Hotel is unverified.".into(),
+            "unknown",
+            f,
+        )];
     }
     if e.id == "vehicle:kayak" && note.contains("Ultimate Edition") {
-        return vec![gate(e, "Ultimate Edition entitlement is unverified.".into(), "unknown", f)];
+        return vec![gate(
+            e,
+            "Ultimate Edition entitlement is unverified.".into(),
+            "unknown",
+            f,
+        )];
     }
-    if e.id == "vehicle:zorrusso" { randy_equipment(e, state) } else { Vec::new() }
+    if e.id == "vehicle:zorrusso" {
+        randy_equipment(e, state)
+    } else {
+        Vec::new()
+    }
 }
 
 fn garage_gate(e: &Entity, state: &State) -> Option<Gate> {
     let f = chapter_fact(e);
-    let note = f.and_then(|f| f.note.as_deref()).unwrap_or("").to_lowercase();
-    if e.id != "vehicle:thrax" || !credible(f) || !note.contains("complete the no flusher investigation") {
+    let note = f
+        .and_then(|f| f.note.as_deref())
+        .unwrap_or("")
+        .to_lowercase();
+    if e.id != "vehicle:thrax"
+        || !credible(f)
+        || !note.contains("complete the no flusher investigation")
+    {
         return None;
     }
     let done = state.raw.completed_missions.as_ref().map(|refs| {
-        refs.iter().any(|r| ["no flusher investigation", "activity:no-flusher-investigation"].contains(&r.trim().to_lowercase().as_str()))
+        refs.iter().any(|r| {
+            [
+                "no flusher investigation",
+                "activity:no-flusher-investigation",
+            ]
+            .contains(&r.trim().to_lowercase().as_str())
+        })
     });
-    Some(gate(e, "Complete the No Flusher investigation".into(), check(done), f))
+    Some(gate(
+        e,
+        "Complete the No Flusher investigation".into(),
+        check(done),
+        f,
+    ))
 }
 
 /// Collapse a prose prerequisite only when one verified edge accounts for all of it.
@@ -217,17 +294,27 @@ pub(crate) fn single_mission_unlock(e: &Entity) -> bool {
         return false;
     }
     let requirement = e.fact("prerequisites");
-    let Some(FactValue::List(claims)) = requirement.map(|f| &f.value) else { return false };
+    let Some(FactValue::List(claims)) = requirement.map(|f| &f.value) else {
+        return false;
+    };
     if !credible(requirement) || claims.len() != 1 {
         return false;
     }
-    e.relations.iter().any(|r| r.rel == "requires-mission" && credible_relation(r) && claims[0] == format!("Finish {}.", r.target_name))
+    e.relations.iter().any(|r| {
+        r.rel == "requires-mission"
+            && credible_relation(r)
+            && claims[0] == format!("Finish {}.", r.target_name)
+    })
 }
 
 /// Every gate between the player and this entity.
 pub(crate) fn access_gates(e: &Entity, state: &State, linked: &Linked) -> Vec<Gate> {
     if state.listed(e) {
-        let requirement = if e.kind == "mission" { "Already completed" } else { "Already owned" };
+        let requirement = if e.kind == "mission" {
+            "Already completed"
+        } else {
+            "Already owned"
+        };
         return vec![Gate {
             id: e.id.clone(),
             required_id: None,
@@ -241,7 +328,12 @@ pub(crate) fn access_gates(e: &Entity, state: &State, linked: &Linked) -> Vec<Ga
         }];
     }
     let mut gates = vec![chapter_gate(e, state)];
-    gates.extend(dependency_gates(e, state, linked, std::slice::from_ref(&e.id)));
+    gates.extend(dependency_gates(
+        e,
+        state,
+        linked,
+        std::slice::from_ref(&e.id),
+    ));
     if let Some(garage) = garage_gate(e, state) {
         gates.push(garage);
         return gates;
@@ -251,7 +343,12 @@ pub(crate) fn access_gates(e: &Entity, state: &State, linked: &Linked) -> Vec<Ga
     }
     if let Some(price) = numeric(e, "price").filter(|_| e.kind == "property") {
         let met = state.raw.cash.map(|cash| cash >= price);
-        gates.push(gate(e, format!("Purchase price: ${}", crate::wire::js_number_string(price)), check(met), e.fact("price")));
+        gates.push(gate(
+            e,
+            format!("Purchase price: ${}", crate::wire::js_number_string(price)),
+            check(met),
+            e.fact("price"),
+        ));
     }
     gates.extend(route_requirements(e, state));
     gates.push(gate(e, "The available evidence does not establish all conditions for this activity or acquisition.".into(), "unknown", None));
@@ -266,5 +363,9 @@ pub(crate) fn verdict(e: &Entity, state: &State, gates: &[Gate]) -> &'static str
     if gates.iter().any(|g| g.status == "unmet") {
         return "blocked";
     }
-    if gates.iter().all(|g| g.status == "met") { "available" } else { "unknown" }
+    if gates.iter().all(|g| g.status == "met") {
+        "available"
+    } else {
+        "unknown"
+    }
 }

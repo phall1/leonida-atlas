@@ -36,10 +36,16 @@ pub const FONTS: [&str; 2] = ["/fonts/atlas-text-2.woff2", "/fonts/atlas-display
 
 /// The theme the page asked for (`?theme=`), else the saved one, else the system's preference.
 fn pick_theme(url: &str) -> &'static Theme {
-    let query = url.split_once('?').map_or("", |(_, q)| q.split('#').next().unwrap_or(""));
+    let query = url
+        .split_once('?')
+        .map_or("", |(_, q)| q.split('#').next().unwrap_or(""));
     let requested = route::param(query, atlas_theme::THEME_PARAM);
     let saved = platform::load(platform::keys::THEME);
-    Theme::pick(requested.as_deref(), saved.as_deref(), platform::prefers_light())
+    Theme::pick(
+        requested.as_deref(),
+        saved.as_deref(),
+        platform::prefers_light(),
+    )
 }
 
 /// The route to open: the mount's `data-route` when a prerendered page set one, else the URL.
@@ -58,12 +64,19 @@ fn poll(s: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= s.frame();
     let events = s.map.take_events();
     changed |= s.map_events(events);
-    if s.toast.as_ref().is_some_and(|(_, until)| platform::now_ms() > *until) {
+    if s.toast
+        .as_ref()
+        .is_some_and(|(_, until)| platform::now_ms() > *until)
+    {
         s.toast = None;
         changed = true;
     }
     if let Some((url, push)) = s.url.take() {
-        let _ = if push { tx.push_url(&url) } else { tx.replace_url(&url) };
+        let _ = if push {
+            tx.push_url(&url)
+        } else {
+            tx.replace_url(&url)
+        };
     }
     changed
 }
@@ -102,8 +115,14 @@ fn on_url_change(s: &mut State, url: &str, _: &mut Tx) {
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen(start))]
 pub fn start() {
     platform::mark("atlas-start");
-    let spec = AppSpec { poll: Some(poll), on_key: Some(on_key), ..AppSpec::new("Leonida Atlas", (1280.0, 800.0), init, ui::view) };
-    let mut app = App::new(spec).compositor(compositor::Atlas::new(WORLD_BASE.into())).on_url_change(on_url_change);
+    let spec = AppSpec {
+        poll: Some(poll),
+        on_key: Some(on_key),
+        ..AppSpec::new("Leonida Atlas", (1280.0, 800.0), init, ui::view)
+    };
+    let mut app = App::new(spec)
+        .compositor(compositor::Atlas::new(WORLD_BASE.into()))
+        .on_url_change(on_url_change);
     for font in FONTS {
         app = app.font_url(font);
     }
@@ -149,9 +168,16 @@ mod load {
     async fn bundle() -> Result<atlas_core::Atlas, String> {
         use crate::platform;
         let version = platform::fetch_text(crate::VERSION_URL).await?;
-        let key = serde_json::from_str::<serde_json::Value>(&version).ok().and_then(|v| v.get("sha256").and_then(|s| s.as_str()).map(str::to_owned)).unwrap_or_default();
+        let key = serde_json::from_str::<serde_json::Value>(&version)
+            .ok()
+            .and_then(|v| v.get("sha256").and_then(|s| s.as_str()).map(str::to_owned))
+            .unwrap_or_default();
         let (bytes, cached) = platform::cached_bytes(crate::BUNDLE_URL, &key).await?;
-        platform::mark(if cached { "atlas-from-cache" } else { "atlas-fetched" });
+        platform::mark(if cached {
+            "atlas-from-cache"
+        } else {
+            "atlas-fetched"
+        });
         let atlas = atlas_core::Atlas::from_bytes(&bytes).map_err(|e| e.to_string())?;
         platform::mark("atlas-decoded");
         Ok(atlas)
@@ -166,7 +192,10 @@ mod load {
         if let Ok(bytes) = read("basemap.bin") {
             handle.update(move |s: &mut State, _| s.land_basemap(&bytes));
         }
-        match read("atlas.bin").map_err(|e| e.to_string()).and_then(|b| atlas_core::Atlas::from_bytes(&b).map_err(|e| e.to_string())) {
+        match read("atlas.bin")
+            .map_err(|e| e.to_string())
+            .and_then(|b| atlas_core::Atlas::from_bytes(&b).map_err(|e| e.to_string()))
+        {
             Ok(atlas) => handle.update(move |s: &mut State, _| s.land(atlas)),
             Err(e) => handle.update(move |s: &mut State, _| s.fail(e)),
         }

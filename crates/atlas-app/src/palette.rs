@@ -15,7 +15,10 @@ fn srgb(paint: [f32; 4]) -> MapRgba {
 /// The 2D map's palette in `theme`.
 pub fn map_palette(theme: &Theme) -> MapPalette {
     let m = theme.map();
-    let label = |p: atlas_theme::LabelPaint<[f32; 4]>| LabelPaint { color: srgb(p.color), halo: srgb(p.halo) };
+    let label = |p: atlas_theme::LabelPaint<[f32; 4]>| LabelPaint {
+        color: srgb(p.color),
+        halo: srgb(p.halo),
+    };
     MapPalette {
         dark: theme.is_dark(),
         water: srgb(m.water),
@@ -28,12 +31,21 @@ pub fn map_palette(theme: &Theme) -> MapPalette {
         sand: srgb(m.cover.sand),
         wetland: srgb(m.cover.wetland),
         coast: srgb(m.coast),
-        major: RoadPaint { color: srgb(m.roads.major.fill), casing: srgb(m.roads.major.casing) },
+        major: RoadPaint {
+            color: srgb(m.roads.major.fill),
+            casing: srgb(m.roads.major.casing),
+        },
         major_glow: m.roads.major_glow,
-        minor: RoadPaint { color: srgb(m.roads.minor.fill), casing: srgb(m.roads.minor.casing) },
+        minor: RoadPaint {
+            color: srgb(m.roads.minor.fill),
+            casing: srgb(m.roads.minor.casing),
+        },
         track: srgb(m.roads.track),
         path: srgb(m.roads.path),
-        route: RoadPaint { color: srgb(m.route.fill), casing: srgb(m.route.casing) },
+        route: RoadPaint {
+            color: srgb(m.route.fill),
+            casing: srgb(m.route.casing),
+        },
         labels: LabelPalette {
             city: label(m.labels.city),
             area: label(m.labels.area),
@@ -94,12 +106,20 @@ mod tests {
     fn night_matches_the_maps_own_copy() {
         let ours = map_palette(Theme::by_id("night").unwrap());
         let theirs = MapPalette::night();
-        let close = |a: MapRgba, b: MapRgba| (a.r - b.r).abs() < 0.01 && (a.g - b.g).abs() < 0.01 && (a.b - b.b).abs() < 0.01 && (a.a - b.a).abs() < 0.01;
+        let close = |a: MapRgba, b: MapRgba| {
+            (a.r - b.r).abs() < 0.01
+                && (a.g - b.g).abs() < 0.01
+                && (a.b - b.b).abs() < 0.01
+                && (a.a - b.a).abs() < 0.01
+        };
         assert!(close(ours.water, theirs.water));
         assert!(close(ours.land, theirs.land));
         assert!(close(ours.major.color, theirs.major.color));
         assert!(close(ours.signal, theirs.signal));
-        assert!(close(ours.route.color, theirs.route.color) && close(ours.route.casing, theirs.route.casing));
+        assert!(
+            close(ours.route.color, theirs.route.color)
+                && close(ours.route.casing, theirs.route.casing)
+        );
         assert!(ours.dark);
         assert!(!map_palette(Theme::by_id("day").unwrap()).dark);
     }

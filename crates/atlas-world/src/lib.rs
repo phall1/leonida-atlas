@@ -48,14 +48,22 @@ pub struct WorldCompositor {
 
 impl WorldCompositor {
     pub fn new(config: WorldConfig, ground: Ground) -> WorldCompositor {
-        WorldCompositor { renderer: WorldRenderer::new(config, ground), moving: true }
+        WorldCompositor {
+            renderer: WorldRenderer::new(config, ground),
+            moving: true,
+        }
     }
 }
 
 impl<S: WorldHost + 'static> Compositor<S> for WorldCompositor {
     fn render(&mut self, f: &mut Frame<'_, S>) {
         let mark = self.renderer.config().mark;
-        let slot = f.effect_slot(mark).map(|s| [f64::from(s.rect[2] / s.scale), f64::from(s.rect[3] / s.scale)]);
+        let slot = f.effect_slot(mark).map(|s| {
+            [
+                f64::from(s.rect[2] / s.scale),
+                f64::from(s.rect[3] / s.scale),
+            ]
+        });
         let dt = f.dt.min(0.1);
         let controls = f.rt.state.world();
         if let Some(size) = slot {
@@ -67,7 +75,9 @@ impl<S: WorldHost + 'static> Compositor<S> for WorldCompositor {
         let (device, queue, clear) = (f.device, f.queue, f.rt.clear_color());
         f.prepare_ui();
         let renderer = &mut self.renderer;
-        f.ui.draw_with(f.encoder, f.target, clear, &mut |pass, site| renderer.paint(device, queue, pass, site));
+        f.ui.draw_with(f.encoder, f.target, clear, &mut |pass, site| {
+            renderer.paint(device, queue, pass, site)
+        });
     }
 
     fn animating(&self) -> bool {

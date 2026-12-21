@@ -37,7 +37,10 @@ impl std::fmt::Display for BundleError {
         match self {
             BundleError::NotABundle => write!(f, "not an atlas bundle (bad magic)"),
             BundleError::UnsupportedFormat { found, expected } => {
-                write!(f, "bundle format {found} is not supported (this engine reads {expected})")
+                write!(
+                    f,
+                    "bundle format {found} is not supported (this engine reads {expected})"
+                )
             }
             BundleError::Corrupt(reason) => write!(f, "corrupt bundle: {reason}"),
         }
@@ -52,13 +55,19 @@ impl Bundle {
         let search = SearchIndex::build(&data);
         let mut places_by_id: Vec<u32> = (0..data.places.len() as u32).collect();
         places_by_id.sort_by(|&a, &b| data.places[a as usize].id.cmp(&data.places[b as usize].id));
-        Bundle { data, roads, search, places_by_id }
+        Bundle {
+            data,
+            roads,
+            search,
+            places_by_id,
+        }
     }
 
     pub fn encode(&self) -> Vec<u8> {
         let mut copy = self.clone();
         copy.search.delta();
-        let body = encoding_binary(|| postcard::to_allocvec(&copy)).expect("a bundle always encodes");
+        let body =
+            encoding_binary(|| postcard::to_allocvec(&copy)).expect("a bundle always encodes");
         let mut out = Vec::with_capacity(body.len() + 8);
         out.extend_from_slice(MAGIC);
         out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
@@ -72,9 +81,13 @@ impl Bundle {
         }
         let found = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
         if found != FORMAT_VERSION {
-            return Err(BundleError::UnsupportedFormat { found, expected: FORMAT_VERSION });
+            return Err(BundleError::UnsupportedFormat {
+                found,
+                expected: FORMAT_VERSION,
+            });
         }
-        let mut bundle: Bundle = postcard::from_bytes(&bytes[8..]).map_err(|e| BundleError::Corrupt(e.to_string()))?;
+        let mut bundle: Bundle =
+            postcard::from_bytes(&bytes[8..]).map_err(|e| BundleError::Corrupt(e.to_string()))?;
         bundle.search.undelta();
         Ok(bundle)
     }

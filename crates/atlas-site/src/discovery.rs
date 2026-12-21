@@ -5,14 +5,14 @@
 //! A port of `src/server/Discovery.ts` and the document half of `Site.ts`.
 
 use crate::text::format_value;
-use atlas_core::catalogue::{entity_url, place_url, SITE, TYPES};
+use atlas_core::Atlas;
+use atlas_core::catalogue::{SITE, TYPES, entity_url, place_url};
 use atlas_core::knowledge::TypesResult;
 use atlas_core::model::Entity;
 use atlas_core::queries::catalog::Overview;
 use atlas_core::queries::entities::EntityQuery;
 use atlas_core::wire::js_number_string;
-use atlas_core::Atlas;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 pub const NAME: &str = "Leonida Atlas";
@@ -24,19 +24,55 @@ pub const MCP_PROTOCOLS: [&str; 4] = ["2026-07-28", "2025-11-25", "2025-06-18", 
 pub const PLACES_PER_SITEMAP: usize = 20000;
 
 const EXAMPLES: [(&str, &str); 13] = [
-    ("Player-state plan from Chapter 3 (no assumed inventory or completed missions)", "/api/plan?goal=chapter-plan&chapter=3"),
-    ("What can be answered (types, facts, coverage)", "/api/types"),
-    ("Hypercars (GTAVIMap 'Hyper' spawn group) available by Chapter 3", "/api/entities?type=vehicle&where=mapGroups=Hyper&chapter=3"),
-    ("Vehicles by GTABase speed rating (unknown sorted last)", "/api/entities?type=vehicle&sort=speedRating&limit=10"),
-    ("Trucks (Truck spawn group) by published cargo capacity (GTABase trunk storage, unit not stated)", "/api/entities?type=vehicle&where=mapGroups=Truck&sort=cargoCapacity"),
-    ("Garages by vehicle capacity, with price", "/api/entities?type=property&sort=vehicleCapacity"),
-    ("Robbery targets by maximum take", "/api/entities?type=robbery&sort=payoutMax&limit=10"),
-    ("Chapter 3 missions in story order", "/api/entities?type=mission&inChapter=3&sort=order&order=asc&limit=30"),
-    ("What is open after a given mission", "/api/entities?completedMission=mission:credit-check&type=robbery&sort=payoutMax"),
-    ("One record with relations, reverse relations and citations", "/api/entities/vehicle:thrax"),
-    ("Everything known about Chapter 3", "/api/entities/chapter:3"),
+    (
+        "Player-state plan from Chapter 3 (no assumed inventory or completed missions)",
+        "/api/plan?goal=chapter-plan&chapter=3",
+    ),
+    (
+        "What can be answered (types, facts, coverage)",
+        "/api/types",
+    ),
+    (
+        "Hypercars (GTAVIMap 'Hyper' spawn group) available by Chapter 3",
+        "/api/entities?type=vehicle&where=mapGroups=Hyper&chapter=3",
+    ),
+    (
+        "Vehicles by GTABase speed rating (unknown sorted last)",
+        "/api/entities?type=vehicle&sort=speedRating&limit=10",
+    ),
+    (
+        "Trucks (Truck spawn group) by published cargo capacity (GTABase trunk storage, unit not stated)",
+        "/api/entities?type=vehicle&where=mapGroups=Truck&sort=cargoCapacity",
+    ),
+    (
+        "Garages by vehicle capacity, with price",
+        "/api/entities?type=property&sort=vehicleCapacity",
+    ),
+    (
+        "Robbery targets by maximum take",
+        "/api/entities?type=robbery&sort=payoutMax&limit=10",
+    ),
+    (
+        "Chapter 3 missions in story order",
+        "/api/entities?type=mission&inChapter=3&sort=order&order=asc&limit=30",
+    ),
+    (
+        "What is open after a given mission",
+        "/api/entities?completedMission=mission:credit-check&type=robbery&sort=payoutMax",
+    ),
+    (
+        "One record with relations, reverse relations and citations",
+        "/api/entities/vehicle:thrax",
+    ),
+    (
+        "Everything known about Chapter 3",
+        "/api/entities/chapter:3",
+    ),
     ("Places by name or kind", "/api/search?q=gun+store"),
-    ("Driving route", "/api/route?fromX=1400&fromY=2800&toX=-6500&toY=3967"),
+    (
+        "Driving route",
+        "/api/route?fromX=1400&fromY=2800&toX=-6500&toY=3967",
+    ),
 ];
 
 /// The MCP tools as discovery documents list them: name, description, input schema.
@@ -52,7 +88,11 @@ fn type_lines(types: &TypesResult) -> String {
     TYPES
         .iter()
         .map(|t| {
-            let count = types.types.iter().find(|x| x.kind == t.kind).map_or(0, |x| x.count);
+            let count = types
+                .types
+                .iter()
+                .find(|x| x.kind == t.kind)
+                .map_or(0, |x| x.count);
             let gap = t.gap.map_or_else(String::new, |g| format!(" (gap: {g})"));
             format!("- [{}]({SITE}/{}): {count} records{gap}", t.plural, t.path)
         })
@@ -61,9 +101,22 @@ fn type_lines(types: &TypesResult) -> String {
 }
 
 pub fn llms_txt(overview: &Overview, types: &TypesResult) -> String {
-    let examples = EXAMPLES.iter().map(|(what, path)| format!("- {what}: {SITE}{path}")).collect::<Vec<_>>().join("\n");
-    let tools = atlas_core::tools().iter().map(|t| format!("- `{}`: {}.", t.name, first_sentence(&t.description))).collect::<Vec<_>>().join("\n");
-    let sources = overview.sources.iter().map(|s| format!("{} ({})", s.name, s.license)).collect::<Vec<_>>().join("; ");
+    let examples = EXAMPLES
+        .iter()
+        .map(|(what, path)| format!("- {what}: {SITE}{path}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let tools = atlas_core::tools()
+        .iter()
+        .map(|t| format!("- `{}`: {}.", t.name, first_sentence(&t.description)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let sources = overview
+        .sources
+        .iter()
+        .map(|s| format!("{} ({})", s.name, s.license))
+        .collect::<Vec<_>>()
+        .join("; ");
     format!(
         "# {NAME}
 
@@ -130,33 +183,76 @@ fn fact_line(e: &Entity, keys: &[&str]) -> String {
         .iter()
         .filter_map(|k| e.fact(k))
         .map(|f| {
-            let provenance = if f.status == "unknown" { String::new() } else { format!(" ({}, {})", f.status, f.source.as_deref().unwrap_or("undefined")) };
+            let provenance = if f.status == "unknown" {
+                String::new()
+            } else {
+                format!(
+                    " ({}, {})",
+                    f.status,
+                    f.source.as_deref().unwrap_or("undefined")
+                )
+            };
             format!("{}: {}{provenance}", f.label, format_value(f))
         })
         .collect();
-    let chapter = e.chapter.map_or_else(String::new, |c| format!("; from Chapter {}", js_number_string(c.0)));
+    let chapter = e.chapter.map_or_else(String::new, |c| {
+        format!("; from Chapter {}", js_number_string(c.0))
+    });
     format!("- [{}]({}): {}{chapter}", e.name, e.url, parts.join("; "))
 }
 
 fn section(title: &str, intro: &str, lines: Vec<String>) -> Vec<String> {
-    let mut out = vec![format!("## {title}"), String::new(), intro.to_owned(), String::new()];
+    let mut out = vec![
+        format!("## {title}"),
+        String::new(),
+        intro.to_owned(),
+        String::new(),
+    ];
     out.extend(lines);
     out.push(String::new());
     out
 }
 
 fn lines(atlas: &Atlas, q: Value, keys: &[&str]) -> Vec<String> {
-    atlas.entities(&query(q)).items.iter().map(|e| fact_line(e, keys)).collect()
+    atlas
+        .entities(&query(q))
+        .items
+        .iter()
+        .map(|e| fact_line(e, keys))
+        .collect()
 }
 
-const VEHICLE_KEYS: [&str; 11] = ["make", "vehicleClass", "mapGroups", "swankness", "speedRating", "topSpeed", "seats", "cargoCapacity", "price", "spawnCount", "storyDependent"];
+const VEHICLE_KEYS: [&str; 11] = [
+    "make",
+    "vehicleClass",
+    "mapGroups",
+    "swankness",
+    "speedRating",
+    "topSpeed",
+    "seats",
+    "cargoCapacity",
+    "price",
+    "spawnCount",
+    "storyDependent",
+];
 
 fn coverage_lines(types: &TypesResult) -> Vec<String> {
     types
         .types
         .iter()
         .filter(|t| !t.attributes.is_empty())
-        .map(|t| format!("- {} ({}): {}", t.name, t.count, t.attributes.iter().map(|a| format!("{} {}/{}", a.key, a.known, t.count)).collect::<Vec<_>>().join(", ")))
+        .map(|t| {
+            format!(
+                "- {} ({}): {}",
+                t.name,
+                t.count,
+                t.attributes
+                    .iter()
+                    .map(|a| format!("{} {}/{}", a.key, a.known, t.count))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })
         .collect()
 }
 
@@ -165,15 +261,35 @@ fn gap_lines(types: &TypesResult) -> Vec<String> {
         .types
         .iter()
         .filter(|t| t.count == 0 || t.gap.is_some())
-        .map(|t| format!("- {}: {}", t.name, t.gap.as_deref().unwrap_or("no records yet.")))
+        .map(|t| {
+            format!(
+                "- {}: {}",
+                t.name,
+                t.gap.as_deref().unwrap_or("no records yet.")
+            )
+        })
         .collect()
 }
 
 fn robbery_section(atlas: &Atlas) -> Vec<String> {
-    let page = atlas.entities(&query(json!({ "type": "robbery", "sort": "payoutMax", "has": "payoutMax", "limit": 60 })));
-    let keys = ["targetKind", "securityLevel", "payoutMin", "payoutMax", "vaults", "safes", "valuables"];
+    let page = atlas.entities(&query(
+        json!({ "type": "robbery", "sort": "payoutMax", "has": "payoutMax", "limit": 60 }),
+    ));
+    let keys = [
+        "targetKind",
+        "securityLevel",
+        "payoutMin",
+        "payoutMax",
+        "vaults",
+        "safes",
+        "valuables",
+    ];
     section(
-        &format!("Robbery targets by maximum take (top {} of {} with a take value)", page.items.len(), page.total),
+        &format!(
+            "Robbery targets by maximum take (top {} of {} with a take value)",
+            page.items.len(),
+            page.total
+        ),
         "Gross takes are conditional. Check chapter and mission prerequisites on the linked record before including a target in a plan.",
         page.items.iter().map(|r| fact_line(r, &keys)).collect(),
     )
@@ -190,8 +306,20 @@ pub fn llms_full(atlas: &Atlas) -> String {
         String::new(),
     ];
     out.extend(section("Coverage at a glance", "How many records know each fact. A fact with 0 known cannot be answered from any source here.", coverage_lines(&types)));
-    out.extend(section("Known gaps", "Types with no or thin data, and why.", gap_lines(&types)));
-    out.extend(section("Story chapters", "From GTA Atlas (CC BY-SA 4.0); order follows PC Gamer's published list.", lines(atlas, json!({ "type": "chapter", "sort": "number", "order": "asc" }), &["title", "missionCount"])));
+    out.extend(section(
+        "Known gaps",
+        "Types with no or thin data, and why.",
+        gap_lines(&types),
+    ));
+    out.extend(section(
+        "Story chapters",
+        "From GTA Atlas (CC BY-SA 4.0); order follows PC Gamer's published list.",
+        lines(
+            atlas,
+            json!({ "type": "chapter", "sort": "number", "order": "asc" }),
+            &["title", "missionCount"],
+        ),
+    ));
     out.extend(section(
         "Missions in story order",
         "A published order does not imply a prerequisite. Read each mission's sourced requirements and rewards.",
@@ -202,11 +330,23 @@ pub fn llms_full(atlas: &Atlas) -> String {
         "Measured top speed is unknown in every source; speedRating is GTABase's 0-10 in-game rating and swankness a desirability rating, neither a speed.",
         lines(atlas, json!({ "type": "vehicle", "where": "mapGroups=Hyper" }), &VEHICLE_KEYS),
     ));
-    out.extend(section("Super class (game files)", "", lines(atlas, json!({ "type": "vehicle", "where": "vehicleClass=Super" }), &VEHICLE_KEYS)));
+    out.extend(section(
+        "Super class (game files)",
+        "",
+        lines(
+            atlas,
+            json!({ "type": "vehicle", "where": "vehicleClass=Super" }),
+            &VEHICLE_KEYS,
+        ),
+    ));
     out.extend(section(
         "Vehicles with a published speed rating",
         "GTABase 0-10 in-game ratings, directly or via GTA Atlas.",
-        lines(atlas, json!({ "type": "vehicle", "sort": "speedRating", "has": "speedRating", "limit": 25 }), &["vehicleClass", "speedRating", "accelerationRating", "seats"]),
+        lines(
+            atlas,
+            json!({ "type": "vehicle", "sort": "speedRating", "has": "speedRating", "limit": 25 }),
+            &["vehicleClass", "speedRating", "accelerationRating", "seats"],
+        ),
     ));
     out.extend(section(
         "Trucks (GTAVIMap 'Truck' spawn group)",
@@ -216,12 +356,41 @@ pub fn llms_full(atlas: &Atlas) -> String {
     out.extend(section(
         "Properties (garages and safehouses)",
         "Price and vehicle capacity from GTA Atlas.",
-        lines(atlas, json!({ "type": "property", "sort": "vehicleCapacity" }), &["propertyType", "price", "vehicleCapacity", "unlockRequirement"]),
+        lines(
+            atlas,
+            json!({ "type": "property", "sort": "vehicleCapacity" }),
+            &[
+                "propertyType",
+                "price",
+                "vehicleCapacity",
+                "unlockRequirement",
+            ],
+        ),
     ));
     out.extend(robbery_section(atlas));
-    out.extend(section("Named valuables (rewards)", "", lines(atlas, json!({ "type": "reward" }), &["kind", "foundIn"])));
-    out.extend(section("Weapons with a published price", "", lines(atlas, json!({ "type": "weapon", "has": "price", "sort": "price" }), &["weaponClass", "price"])));
-    out.extend(section("Characters", "", lines(atlas, json!({ "type": "character" }), &["role", "affiliations"])));
+    out.extend(section(
+        "Named valuables (rewards)",
+        "",
+        lines(atlas, json!({ "type": "reward" }), &["kind", "foundIn"]),
+    ));
+    out.extend(section(
+        "Weapons with a published price",
+        "",
+        lines(
+            atlas,
+            json!({ "type": "weapon", "has": "price", "sort": "price" }),
+            &["weaponClass", "price"],
+        ),
+    ));
+    out.extend(section(
+        "Characters",
+        "",
+        lines(
+            atlas,
+            json!({ "type": "character" }),
+            &["role", "affiliations"],
+        ),
+    ));
     out.join("\n")
 }
 
@@ -263,38 +432,82 @@ Agentmap: {SITE}/.well-known/ai-catalog.json
 }
 
 fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 fn lastmod(built_at: &str) -> String {
     if built_at.is_empty() {
         return String::new();
     }
-    format!("<lastmod>{}</lastmod>", built_at.get(..10).unwrap_or(built_at))
+    format!(
+        "<lastmod>{}</lastmod>",
+        built_at.get(..10).unwrap_or(built_at)
+    )
 }
 
 pub fn urlset(urls: &[String], built_at: &str) -> String {
     let lastmod = lastmod(built_at);
-    let body = urls.iter().map(|u| format!("<url><loc>{}</loc>{lastmod}</url>", xml_escape(u))).collect::<Vec<_>>().join("\n");
-    format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n{body}\n</urlset>\n")
+    let body = urls
+        .iter()
+        .map(|u| format!("<url><loc>{}</loc>{lastmod}</url>", xml_escape(u)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n{body}\n</urlset>\n"
+    )
 }
 
 pub fn sitemap_index(sitemaps: &[String], built_at: &str) -> String {
     let lastmod = lastmod(built_at);
-    let body = sitemaps.iter().map(|u| format!("<sitemap><loc>{}</loc>{lastmod}</sitemap>", xml_escape(u))).collect::<Vec<_>>().join("\n");
-    format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n{body}\n</sitemapindex>\n")
+    let body = sitemaps
+        .iter()
+        .map(|u| format!("<sitemap><loc>{}</loc>{lastmod}</sitemap>", xml_escape(u)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n{body}\n</sitemapindex>\n"
+    )
 }
 
 /// Every sitemap: `(name, urls)`, for `/sitemaps/<name>.xml`.
 pub fn sitemaps(atlas: &Atlas) -> Vec<(String, Vec<String>)> {
-    let mut pages: Vec<String> = ["/", "/types", "/categories", "/downloads/", "/llms.txt", "/llms-full.txt", "/api/docs"].iter().map(|p| format!("{SITE}{p}")).collect();
+    let mut pages: Vec<String> = [
+        "/",
+        "/types",
+        "/categories",
+        "/downloads/",
+        "/llms.txt",
+        "/llms-full.txt",
+        "/api/docs",
+    ]
+    .iter()
+    .map(|p| format!("{SITE}{p}"))
+    .collect();
     pages.extend(TYPES.iter().map(|t| format!("{SITE}/{}", t.path)));
-    pages.extend(atlas.catalog().categories.iter().map(|c| format!("{SITE}/categories/{}", c.id)));
-    let entities = atlas.entity_index(None).iter().map(|e| entity_url(&e.kind, &e.id[e.kind.len() + 1..])).collect();
-    let mut out = vec![("pages".to_owned(), pages), ("entities".to_owned(), entities)];
+    pages.extend(
+        atlas
+            .catalog()
+            .categories
+            .iter()
+            .map(|c| format!("{SITE}/categories/{}", c.id)),
+    );
+    let entities = atlas
+        .entity_index(None)
+        .iter()
+        .map(|e| entity_url(&e.kind, &e.id[e.kind.len() + 1..]))
+        .collect();
+    let mut out = vec![
+        ("pages".to_owned(), pages),
+        ("entities".to_owned(), entities),
+    ];
     let places = atlas.place_index(None);
     for (i, chunk) in places.chunks(PLACES_PER_SITEMAP).enumerate() {
-        out.push((format!("places-{}", i + 1), chunk.iter().map(|p| place_url(&p.id)).collect()));
+        out.push((
+            format!("places-{}", i + 1),
+            chunk.iter().map(|p| place_url(&p.id)).collect(),
+        ));
     }
     out
 }
@@ -362,7 +575,11 @@ pub fn mcp_manifest() -> Value {
 }
 
 pub fn skill_md() -> String {
-    let examples = EXAMPLES.iter().map(|(what, path)| format!("- {what}: `{SITE}{path}`")).collect::<Vec<_>>().join("\n");
+    let examples = EXAMPLES
+        .iter()
+        .map(|(what, path)| format!("- {what}: `{SITE}{path}`"))
+        .collect::<Vec<_>>()
+        .join("\n");
     format!(
         "---
 name: leonida-atlas
@@ -392,7 +609,10 @@ Public, read-only GTA VI data at {SITE}. No key, no cookies, CORS open.
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 pub const SKILL_PATH: &str = "/.well-known/agent-skills/leonida-atlas/SKILL.md";

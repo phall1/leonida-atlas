@@ -60,7 +60,8 @@ pub fn settle(position: f32, velocity: f32, height: f32, peek: f32) -> Snap {
 /// Past its ends the sheet gives less and less (`rubberClamp`): `x` beyond `[min, max]` moves
 /// as UIKit's rubber band, `0.55` of the overshoot, shrinking with distance.
 pub fn rubber(x: f32, min: f32, max: f32, dimension: f32) -> f32 {
-    let band = |over: f32| (1.0 - 1.0 / (over * 0.55 / dimension.max(1.0) + 1.0)) * dimension.max(1.0);
+    let band =
+        |over: f32| (1.0 - 1.0 / (over * 0.55 / dimension.max(1.0) + 1.0)) * dimension.max(1.0);
     if x < min {
         min - band(min - x)
     } else if x > max {
@@ -72,7 +73,11 @@ pub fn rubber(x: f32, min: f32, max: f32, dimension: f32) -> f32 {
 
 /// The next detent a tap on the handle goes to.
 pub fn toggle(snap: Snap) -> Snap {
-    if snap == Snap::Peek { Snap::Half } else { Snap::Peek }
+    if snap == Snap::Peek {
+        Snap::Half
+    } else {
+        Snap::Peek
+    }
 }
 
 /// Whether a sideways swipe of `dx` released at `velocity` (points per second) dismisses a card

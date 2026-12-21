@@ -7,10 +7,12 @@ use crate::downloads::downloads;
 use crate::host;
 use crate::json::pretty;
 use crate::openapi;
-use crate::pages::{categories_doc, category_doc, entity_doc, entity_index_doc, place_doc, types_doc};
-use crate::render::{front_matter, to_html, to_markdown, Doc};
-use atlas_core::catalogue::{decode_component, type_by_path, type_spec, TYPES};
+use crate::pages::{
+    categories_doc, category_doc, entity_doc, entity_index_doc, place_doc, types_doc,
+};
+use crate::render::{Doc, front_matter, to_html, to_markdown};
 use atlas_core::Atlas;
+use atlas_core::catalogue::{TYPES, decode_component, type_by_path, type_spec};
 use std::collections::BTreeMap;
 
 /// Whether to prerender a page per place. 30,000 places make 60,000 files,
@@ -38,7 +40,10 @@ pub struct Page {
 
 impl Page {
     fn of(doc: &Doc) -> Page {
-        Page { html: to_html(doc), markdown: to_markdown(doc) }
+        Page {
+            html: to_html(doc),
+            markdown: to_markdown(doc),
+        }
     }
 }
 
@@ -62,7 +67,11 @@ pub fn page(atlas: &Atlas, path: &str) -> Option<Page> {
         [kind] => {
             let spec = type_by_path(kind)?;
             let types = atlas.types();
-            entity_index_doc(spec, &atlas.entity_index(Some(spec.kind)), types.types.iter().find(|t| t.kind == spec.kind))
+            entity_index_doc(
+                spec,
+                &atlas.entity_index(Some(spec.kind)),
+                types.types.iter().find(|t| t.kind == spec.kind),
+            )
         }
         [kind, key] => {
             let spec = type_by_path(kind)?;
@@ -101,7 +110,11 @@ fn add_pages(files: &mut Files, atlas: &Atlas, places: Places) {
     }
     for e in atlas.entity_index(None) {
         let spec = type_spec(&e.kind).expect("indexed entities have a known type");
-        put_site_page(files, atlas, &format!("{}/{}", spec.path, &e.id[e.kind.len() + 1..]));
+        put_site_page(
+            files,
+            atlas,
+            &format!("{}/{}", spec.path, &e.id[e.kind.len() + 1..]),
+        );
     }
     if places == Places::All {
         for p in atlas.place_index(None) {
@@ -118,10 +131,21 @@ fn add_discovery(files: &mut Files, atlas: &Atlas) {
     put(files, "llms-full.txt", discovery::llms_full(atlas));
     put(files, "robots.txt", discovery::robots_txt());
     let sitemaps = discovery::sitemaps(atlas);
-    let index: Vec<String> = sitemaps.iter().map(|(name, _)| format!("{}/sitemaps/{name}.xml", atlas_core::catalogue::SITE)).collect();
-    put(files, "sitemap.xml", discovery::sitemap_index(&index, &overview.built_at));
+    let index: Vec<String> = sitemaps
+        .iter()
+        .map(|(name, _)| format!("{}/sitemaps/{name}.xml", atlas_core::catalogue::SITE))
+        .collect();
+    put(
+        files,
+        "sitemap.xml",
+        discovery::sitemap_index(&index, &overview.built_at),
+    );
     for (name, urls) in &sitemaps {
-        put(files, format!("sitemaps/{name}.xml"), discovery::urlset(urls, &overview.built_at));
+        put(
+            files,
+            format!("sitemaps/{name}.xml"),
+            discovery::urlset(urls, &overview.built_at),
+        );
     }
     let skill = discovery::skill_md();
     let well_known = [

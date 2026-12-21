@@ -8,7 +8,7 @@ use atlas_core::catalogue::SITE;
 use atlas_core::model::{AtlasData, Place};
 use atlas_core::wire::{js_round, to_fixed1, to_js_json};
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// Game metres per map degree (`src/domain/World.ts`).
 const METRES_PER_DEGREE: f64 = 111_319.490_793;
@@ -63,8 +63,18 @@ fn files(data: &AtlasData, atlas_json: &[u8]) -> Vec<File> {
             media_type: "application/json",
             body: atlas_json.to_vec(),
         },
-        File { name: "entities.ndjson", description: "One knowledge-layer entity per line (facts with status and source, relations).", media_type: "application/x-ndjson", body: ndjson(&data.entities) },
-        File { name: "places.ndjson", description: "One place per line.", media_type: "application/x-ndjson", body: ndjson(&data.places) },
+        File {
+            name: "entities.ndjson",
+            description: "One knowledge-layer entity per line (facts with status and source, relations).",
+            media_type: "application/x-ndjson",
+            body: ndjson(&data.entities),
+        },
+        File {
+            name: "places.ndjson",
+            description: "One place per line.",
+            media_type: "application/x-ndjson",
+            body: ndjson(&data.places),
+        },
         File {
             name: "places.geojson",
             description: "Places as a GeoJSON FeatureCollection. Coordinates are game metres mapped to degrees near (0, 0) (1 degree = 111,319.49 m), as the web map draws them; the original x/y are in properties.",
@@ -105,7 +115,10 @@ fn row(f: &Value) -> String {
 }
 
 fn index_html(data: &AtlasData, version: &str, manifest: &Value) -> String {
-    let rows: String = manifest["files"].as_array().map(|files| files.iter().map(row).collect()).unwrap_or_default();
+    let rows: String = manifest["files"]
+        .as_array()
+        .map(|files| files.iter().map(row).collect())
+        .unwrap_or_default();
     format!(
         "<!doctype html>
 <html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
@@ -127,7 +140,10 @@ pub fn downloads(data: &AtlasData, atlas_json: &[u8]) -> Vec<(String, Vec<u8>)> 
     let files = files(data, atlas_json);
     let manifest = manifest(data, &version, &files);
     let index = index_html(data, &version, &manifest);
-    let mut out: Vec<(String, Vec<u8>)> = files.into_iter().map(|f| (f.name.to_owned(), f.body)).collect();
+    let mut out: Vec<(String, Vec<u8>)> = files
+        .into_iter()
+        .map(|f| (f.name.to_owned(), f.body))
+        .collect();
     out.push(("manifest.json".into(), pretty(&manifest).into_bytes()));
     out.push(("index.html".into(), index.into_bytes()));
     out

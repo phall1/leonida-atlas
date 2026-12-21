@@ -32,7 +32,13 @@ pub struct WorldPose {
 
 impl WorldPose {
     pub fn of(view: &MapView) -> WorldPose {
-        WorldPose { x: view.x, z: view.z, distance: view.distance, heading: view.heading, pitch: view.pitch }
+        WorldPose {
+            x: view.x,
+            z: view.z,
+            distance: view.distance,
+            heading: view.heading,
+            pitch: view.pitch,
+        }
     }
 }
 
@@ -63,7 +69,13 @@ fn wrap(a: f64) -> f64 {
 pub fn world_view_of(map: &MapCamera2D, height: f64) -> WorldPose {
     let [x, _, z] = to_scene(map.x, map.y, 0.0);
     let metres_tall = height / (2f64.powf(map.zoom) * K_2D);
-    WorldPose { x, z, distance: metres_tall / 2.0 / (fov() / 2.0).tan(), heading: -map.bearing, pitch: map.pitch.max(MIN_TILT) }
+    WorldPose {
+        x,
+        z,
+        distance: metres_tall / 2.0 / (fov() / 2.0).tan(),
+        heading: -map.bearing,
+        pitch: map.pitch.max(MIN_TILT),
+    }
 }
 
 /// The 2D map's camera for a 3D pose (the inverse of [`world_view_of`]), within the 2D map's
@@ -74,7 +86,9 @@ pub fn map_view_of(pose: &WorldPose, height: f64) -> MapCamera2D {
     MapCamera2D {
         x,
         y,
-        zoom: (height / metres_tall / K_2D).log2().clamp(ZOOM_2D_MIN, ZOOM_2D_MAX),
+        zoom: (height / metres_tall / K_2D)
+            .log2()
+            .clamp(ZOOM_2D_MIN, ZOOM_2D_MAX),
         pitch: pose.pitch.clamp(0.0, PITCH_2D_MAX),
         bearing: wrap(-pose.heading),
     }
@@ -100,22 +114,44 @@ pub fn world_hash(pose: &WorldPose, hours: f64) -> String {
 
 /// The 2D map's `?at=` value.
 pub fn format_at(map: &MapCamera2D) -> String {
-    format!("{},{},{:.2},{:.3},{:.3}", round_js(map.x), round_js(map.y), map.zoom, map.bearing, map.pitch)
+    format!(
+        "{},{},{:.2},{:.3},{:.3}",
+        round_js(map.x),
+        round_js(map.y),
+        map.zoom,
+        map.bearing,
+        map.pitch
+    )
 }
 
 /// Reads `?at=`: None unless it is five finite numbers.
 pub fn parse_at(value: Option<&str>) -> Option<MapCamera2D> {
-    let parts: Vec<f64> = value?.split(',').map(|p| p.trim().parse::<f64>()).collect::<Result<_, _>>().ok()?;
-    let [x, y, zoom, bearing, pitch] = parts[..] else { return None };
+    let parts: Vec<f64> = value?
+        .split(',')
+        .map(|p| p.trim().parse::<f64>())
+        .collect::<Result<_, _>>()
+        .ok()?;
+    let [x, y, zoom, bearing, pitch] = parts[..] else {
+        return None;
+    };
     if parts.iter().any(|p| !p.is_finite()) {
         return None;
     }
-    Some(MapCamera2D { x, y, zoom: zoom.clamp(ZOOM_2D_MIN, ZOOM_2D_MAX), bearing: wrap(bearing), pitch: pitch.clamp(0.0, PITCH_2D_MAX) })
+    Some(MapCamera2D {
+        x,
+        y,
+        zoom: zoom.clamp(ZOOM_2D_MIN, ZOOM_2D_MAX),
+        bearing: wrap(bearing),
+        pitch: pitch.clamp(0.0, PITCH_2D_MAX),
+    })
 }
 
 /// The 3D world's address for the 2D map's camera, at `hours` (golden hour by default).
 pub fn world_href(map: &MapCamera2D, height: f64, hours: Option<f64>) -> String {
-    format!("/3d/{}", world_hash(&world_view_of(map, height), hours.unwrap_or(DEFAULT_HOURS)))
+    format!(
+        "/3d/{}",
+        world_hash(&world_view_of(map, height), hours.unwrap_or(DEFAULT_HOURS))
+    )
 }
 
 /// The 2D map's address for a 3D pose.
@@ -136,39 +172,110 @@ mod tests {
 
     #[test]
     fn map_to_world_and_back_keeps_centre_bearing_and_zoom() {
-        let map = MapCamera2D { x: -684.0, y: -732.0, zoom: 15.0, pitch: 0.9, bearing: 0.8 };
+        let map = MapCamera2D {
+            x: -684.0,
+            y: -732.0,
+            zoom: 15.0,
+            pitch: 0.9,
+            bearing: 0.8,
+        };
         let pose = world_view_of(&map, 900.0);
         assert!((pose.heading + 0.8).abs() < 1e-9);
         let back = map_view_of(&pose, 900.0);
-        close(&[back.x, back.y, back.zoom, back.bearing, back.pitch], &[map.x, map.y, map.zoom, map.bearing, map.pitch], 1e-6);
+        close(
+            &[back.x, back.y, back.zoom, back.bearing, back.pitch],
+            &[map.x, map.y, map.zoom, map.bearing, map.pitch],
+            1e-6,
+        );
     }
 
     #[test]
     fn a_flat_map_opens_tilted_and_zoom_in_means_closer() {
-        let at = |zoom: f64| world_view_of(&MapCamera2D { x: 0.0, y: 0.0, zoom, pitch: 0.0, bearing: 0.0 }, 900.0);
+        let at = |zoom: f64| {
+            world_view_of(
+                &MapCamera2D {
+                    x: 0.0,
+                    y: 0.0,
+                    zoom,
+                    pitch: 0.0,
+                    bearing: 0.0,
+                },
+                900.0,
+            )
+        };
         assert!(at(14.0).pitch > 0.5);
         assert!((at(16.0).distance - at(15.0).distance / 2.0).abs() < 1e-6);
     }
 
     #[test]
     fn the_hash_from_the_map_opens_the_world_there() {
-        let href = world_href(&MapCamera2D { x: 1000.0, y: 2000.0, zoom: 14.0, pitch: 0.5, bearing: 0.8 }, 900.0, Some(12.0));
+        let href = world_href(
+            &MapCamera2D {
+                x: 1000.0,
+                y: 2000.0,
+                zoom: 14.0,
+                pitch: 0.5,
+                bearing: 0.8,
+            },
+            900.0,
+            Some(12.0),
+        );
         let (view, hours) = from_hash(&href[href.find('#').unwrap()..]).unwrap();
         assert!((hours - 12.0).abs() < 1e-6);
         assert_eq!(view.x, 1000.0 + 3584.0);
         assert_eq!(view.z, -(2000.0 - 768.0));
-        assert_eq!(world_hash(&WorldPose { x: 1.0, z: 2.0, distance: 3.0, heading: 0.5, pitch: 1.0 }, 6.0), "#1,2,3,0.50,1.00,6.00");
+        assert_eq!(
+            world_hash(
+                &WorldPose {
+                    x: 1.0,
+                    z: 2.0,
+                    distance: 3.0,
+                    heading: 0.5,
+                    pitch: 1.0
+                },
+                6.0
+            ),
+            "#1,2,3,0.50,1.00,6.00"
+        );
     }
 
     #[test]
     fn at_round_trips_and_rejects_junk() {
-        let map = MapCamera2D { x: 120.0, y: -340.0, zoom: 13.5, pitch: 0.4, bearing: -1.2 };
+        let map = MapCamera2D {
+            x: 120.0,
+            y: -340.0,
+            zoom: 13.5,
+            pitch: 0.4,
+            bearing: -1.2,
+        };
         let parsed = parse_at(Some(&format_at(&map))).unwrap();
-        close(&[parsed.x, parsed.y, parsed.zoom, parsed.bearing, parsed.pitch], &[map.x, map.y, map.zoom, map.bearing, map.pitch], 1e-2);
+        close(
+            &[
+                parsed.x,
+                parsed.y,
+                parsed.zoom,
+                parsed.bearing,
+                parsed.pitch,
+            ],
+            &[map.x, map.y, map.zoom, map.bearing, map.pitch],
+            1e-2,
+        );
         assert!(parse_at(Some("1,2,3")).is_none());
         assert!(parse_at(Some("a,b,c,d,e")).is_none());
         assert!(parse_at(None).is_none());
         assert_eq!(parse_at(Some("0,0,99,0,9")).unwrap().zoom, 19.5);
-        assert!(map_href(&WorldPose { x: 0.0, z: 0.0, distance: 1000.0, heading: 0.0, pitch: 0.5 }, 900.0).starts_with("/?at=-3584,768,"));
+        assert!(
+            map_href(
+                &WorldPose {
+                    x: 0.0,
+                    z: 0.0,
+                    distance: 1000.0,
+                    heading: 0.0,
+                    pitch: 0.5
+                },
+                900.0
+            )
+            .starts_with("/?at=-3584,768,")
+        );
     }
 }

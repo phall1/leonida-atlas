@@ -1,9 +1,9 @@
 //! Indexes over the knowledge layer (entities with sourced facts and
 //! relations), built once at load. The queries are in `queries::entities`.
 
-use crate::catalogue::{STATUS_MEANINGS, SITE, TYPES};
+use crate::catalogue::{SITE, STATUS_MEANINGS, TYPES};
 use crate::model::{Entity, Position};
-use crate::wire::{skip_none, FactValue};
+use crate::wire::{FactValue, skip_none};
 use serde::Serialize;
 use std::collections::HashMap;
 
@@ -105,9 +105,16 @@ impl Knowledge {
         });
         let mut by_type: HashMap<String, Vec<u32>> = HashMap::new();
         for &i in &ordered {
-            by_type.entry(entities[i as usize].kind.clone()).or_default().push(i);
+            by_type
+                .entry(entities[i as usize].kind.clone())
+                .or_default()
+                .push(i);
         }
-        let by_id: HashMap<String, u32> = entities.iter().enumerate().map(|(i, e)| (e.id.clone(), i as u32)).collect();
+        let by_id: HashMap<String, u32> = entities
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (e.id.clone(), i as u32))
+            .collect();
         let types = types_result(entities, &by_type);
         Knowledge {
             ordered,
@@ -131,7 +138,10 @@ fn backlinks(entities: &[Entity], by_id: &HashMap<String, u32>) -> HashMap<Strin
         for r in &e.relations {
             let list = out.entry(r.target.clone()).or_default();
             if list.len() < MAX_BACKLINKS {
-                list.push(Backlink { rel: r.rel.clone(), from: from.clone() });
+                list.push(Backlink {
+                    rel: r.rel.clone(),
+                    from: from.clone(),
+                });
             }
         }
     }
@@ -148,7 +158,14 @@ fn types_result(entities: &[Entity], by_type: &HashMap<String, Vec<u32>>) -> Typ
                 .attributes
                 .iter()
                 .map(|attr| {
-                    let known = list.iter().filter(|&&i| entities[i as usize].fact(attr.key).is_some_and(|f| f.is_known())).count() as u32;
+                    let known = list
+                        .iter()
+                        .filter(|&&i| {
+                            entities[i as usize]
+                                .fact(attr.key)
+                                .is_some_and(|f| f.is_known())
+                        })
+                        .count() as u32;
                     AttributeInfo {
                         key: attr.key.into(),
                         label: attr.label.into(),
@@ -171,7 +188,13 @@ fn types_result(entities: &[Entity], by_type: &HashMap<String, Vec<u32>>) -> Typ
             }
         })
         .collect();
-    let statuses = STATUS_MEANINGS.iter().map(|(s, m)| StatusMeaning { status: (*s).into(), meaning: (*m).into() }).collect();
+    let statuses = STATUS_MEANINGS
+        .iter()
+        .map(|(s, m)| StatusMeaning {
+            status: (*s).into(),
+            meaning: (*m).into(),
+        })
+        .collect();
     TypesResult { types, statuses }
 }
 
@@ -179,7 +202,8 @@ fn types_result(entities: &[Entity], by_type: &HashMap<String, Vec<u32>>) -> Typ
 fn synonyms(e: &Entity) -> Vec<String> {
     let value = |key: &str| e.fact(key).map(|f| &f.value);
     let groups_have = |name: &str| matches!(value("mapGroups"), Some(FactValue::List(g)) if g.iter().any(|x| x == name));
-    let class_is = |name: &str| matches!(value("vehicleClass"), Some(FactValue::Str(c)) if c == name);
+    let class_is =
+        |name: &str| matches!(value("vehicleClass"), Some(FactValue::Str(c)) if c == name);
     let mut words: Vec<String> = vec![e.kind.clone()];
     let mut add = |list: &[&str]| words.extend(list.iter().map(|w| (*w).to_owned()));
     if groups_have("Hyper") {
@@ -199,7 +223,10 @@ fn synonyms(e: &Entity) -> Vec<String> {
         "property" => add(&["garage", "storage", "safehouse", "real estate", "buy"]),
         "mission" => {
             add(&["mission", "story"]);
-            let chapter = value("chapter").filter(|v| !v.is_null()).map(FactValue::js_string).unwrap_or_default();
+            let chapter = value("chapter")
+                .filter(|v| !v.is_null())
+                .map(FactValue::js_string)
+                .unwrap_or_default();
             words.push(format!("chapter {chapter}"));
         }
         "reward" => add(&["valuable", "loot", "reward"]),
@@ -213,7 +240,12 @@ fn synonyms(e: &Entity) -> Vec<String> {
 fn search_text(e: &Entity) -> String {
     let mut parts: Vec<String> = vec![e.name.clone(), e.summary.clone()];
     parts.extend(e.area.iter().flatten().cloned());
-    parts.extend(e.facts.iter().filter(|f| !f.value.is_null()).map(|f| f.value.js_string()));
+    parts.extend(
+        e.facts
+            .iter()
+            .filter(|f| !f.value.is_null())
+            .map(|f| f.value.js_string()),
+    );
     parts.extend(synonyms(e));
     parts.join(" ").to_lowercase()
 }

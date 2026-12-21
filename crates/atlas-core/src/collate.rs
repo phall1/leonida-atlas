@@ -54,7 +54,10 @@ fn tertiary(a: &str, b: &str) -> Ordering {
 
 /// Orders two strings as `a.localeCompare(b)` does.
 pub fn locale_compare(a: &str, b: &str) -> Ordering {
-    primaries(a).cmp(&primaries(b)).then_with(|| tertiary(a, b)).then_with(|| a.cmp(b))
+    primaries(a)
+        .cmp(&primaries(b))
+        .then_with(|| tertiary(a, b))
+        .then_with(|| a.cmp(b))
 }
 
 #[cfg(test)]
@@ -65,7 +68,10 @@ mod tests {
     fn punctuation_digits_then_letters_ignoring_case() {
         assert_eq!(locale_compare("a", "B"), Ordering::Less);
         assert_eq!(locale_compare("a", "A"), Ordering::Less);
-        assert_eq!(locale_compare("vehicle:a-b", "vehicle:a_b"), Ordering::Greater);
+        assert_eq!(
+            locale_compare("vehicle:a-b", "vehicle:a_b"),
+            Ordering::Greater
+        );
         assert_eq!(locale_compare("x9", "xa"), Ordering::Less);
         assert_eq!(locale_compare("é", "f"), Ordering::Less);
         assert_eq!(locale_compare("abc", "ab"), Ordering::Greater);

@@ -23,7 +23,10 @@ struct Rule {
 }
 
 fn rule(pattern: impl Into<String>, headers: &[&str]) -> Rule {
-    Rule { pattern: pattern.into(), headers: headers.iter().map(|h| (*h).to_owned()).collect() }
+    Rule {
+        pattern: pattern.into(),
+        headers: headers.iter().map(|h| (*h).to_owned()).collect(),
+    }
 }
 
 fn alternate(markdown: &str) -> String {
@@ -38,8 +41,18 @@ fn canonical(url: &str) -> String {
 fn page_rules(pattern: &str) -> Vec<Rule> {
     let cache = format!("Cache-Control: {PAGE_CACHE}");
     let markdown_type = format!("Content-Type: {MARKDOWN}");
-    let html = rule(pattern, &[&cache, &alternate(&format!("{SITE}{pattern}.md"))]);
-    let mut md = rule(format!("{pattern}.md"), &["! Link", &canonical(&format!("{SITE}{pattern}")), &markdown_type]);
+    let html = rule(
+        pattern,
+        &[&cache, &alternate(&format!("{SITE}{pattern}.md"))],
+    );
+    let mut md = rule(
+        format!("{pattern}.md"),
+        &[
+            "! Link",
+            &canonical(&format!("{SITE}{pattern}")),
+            &markdown_type,
+        ],
+    );
     if !pattern.contains(':') {
         // A fixed path does not match its `.md` twin, so that rule needs its own cache header.
         md.headers.insert(0, cache.clone());
@@ -49,17 +62,38 @@ fn page_rules(pattern: &str) -> Vec<Rule> {
 
 fn asset_rules() -> Vec<Rule> {
     vec![
-        rule("/assets/*", &["Cache-Control: public, max-age=31536000, immutable"]),
-        rule("/fonts/*", &["Cache-Control: public, max-age=31536000, immutable"]),
+        rule(
+            "/assets/*",
+            &["Cache-Control: public, max-age=31536000, immutable"],
+        ),
+        rule(
+            "/fonts/*",
+            &["Cache-Control: public, max-age=31536000, immutable"],
+        ),
         // The app's JS snippets live in content-addressed folders (`snippets/<crate>-<hash>/`),
         // so a new build has new paths. `app.js` and `app_bg.wasm` keep their names (the shell
         // asks for them with `?v=<hash>`) and revalidate.
-        rule("/app/snippets/*", &["Cache-Control: public, max-age=31536000, immutable"]),
+        rule(
+            "/app/snippets/*",
+            &["Cache-Control: public, max-age=31536000, immutable"],
+        ),
         rule("/icons/*", &["Cache-Control: public, max-age=86400"]),
-        rule("/manifest.webmanifest", &["Cache-Control: public, max-age=3600", "Content-Type: application/manifest+json"]),
+        rule(
+            "/manifest.webmanifest",
+            &[
+                "Cache-Control: public, max-age=3600",
+                "Content-Type: application/manifest+json",
+            ],
+        ),
         rule("/*.wasm", &["Content-Type: application/wasm"]),
         // Data packs are not content-hashed, so they revalidate after five minutes.
-        rule("/data/*", &["Cache-Control: public, max-age=300", "Access-Control-Allow-Origin: *"]),
+        rule(
+            "/data/*",
+            &[
+                "Cache-Control: public, max-age=300",
+                "Access-Control-Allow-Origin: *",
+            ],
+        ),
         // Binary packs: Cloudflare compresses only listed types, not
         // application/octet-stream; served as protobuf they travel brotli-compressed.
         rule("/data/*.bin", &["Content-Type: application/x-protobuf"]),
@@ -67,7 +101,10 @@ fn asset_rules() -> Vec<Rule> {
 }
 
 fn discovery_rules() -> Vec<Rule> {
-    let open = ["Cache-Control: public, max-age=300", "Access-Control-Allow-Origin: *"];
+    let open = [
+        "Cache-Control: public, max-age=300",
+        "Access-Control-Allow-Origin: *",
+    ];
     let typed = |pattern: &str, kind: &str| {
         let content_type = format!("Content-Type: {kind}");
         rule(pattern, &[open[0], open[1], &content_type])
@@ -84,21 +121,55 @@ fn discovery_rules() -> Vec<Rule> {
         typed("/api/layers/*", "application/json"),
         typed("/api/v1/layers/*", "application/json"),
         rule("/.well-known/*", &open),
-        rule("/.well-known/api-catalog", &["Content-Type: application/linkset+json"]),
-        rule("/.well-known/agent-skills/*.md", &[&format!("Content-Type: {MARKDOWN}")]),
-        rule("/downloads/*", &["Cache-Control: public, max-age=3600", "Access-Control-Allow-Origin: *"]),
-        rule("/downloads/*.ndjson", &["Content-Type: application/x-ndjson"]),
-        rule("/downloads/*.geojson", &["Content-Type: application/geo+json"]),
+        rule(
+            "/.well-known/api-catalog",
+            &["Content-Type: application/linkset+json"],
+        ),
+        rule(
+            "/.well-known/agent-skills/*.md",
+            &[&format!("Content-Type: {MARKDOWN}")],
+        ),
+        rule(
+            "/downloads/*",
+            &[
+                "Cache-Control: public, max-age=3600",
+                "Access-Control-Allow-Origin: *",
+            ],
+        ),
+        rule(
+            "/downloads/*.ndjson",
+            &["Content-Type: application/x-ndjson"],
+        ),
+        rule(
+            "/downloads/*.geojson",
+            &["Content-Type: application/geo+json"],
+        ),
     ]
 }
 
 fn page_rule_set(places: bool) -> Vec<Rule> {
     let mut rules = vec![
         // Every single-segment Markdown page (`/types.md`, `/vehicles.md`, ...).
-        rule("/:page.md", &[&format!("Cache-Control: {PAGE_CACHE}"), "! Link", &canonical(&format!("{SITE}/:page")), &format!("Content-Type: {MARKDOWN}")]),
+        rule(
+            "/:page.md",
+            &[
+                &format!("Cache-Control: {PAGE_CACHE}"),
+                "! Link",
+                &canonical(&format!("{SITE}/:page")),
+                &format!("Content-Type: {MARKDOWN}"),
+            ],
+        ),
         rule("/index.md", &["! Link", &canonical(&format!("{SITE}/"))]),
     ];
-    let html_only = |pattern: &str| rule(pattern, &[&format!("Cache-Control: {PAGE_CACHE}"), &alternate(&format!("{SITE}{pattern}.md"))]);
+    let html_only = |pattern: &str| {
+        rule(
+            pattern,
+            &[
+                &format!("Cache-Control: {PAGE_CACHE}"),
+                &alternate(&format!("{SITE}{pattern}.md")),
+            ],
+        )
+    };
     rules.extend(["/types", "/categories"].map(html_only));
     rules.extend(TYPES.iter().map(|t| html_only(&format!("/{}", t.path))));
     rules.extend(page_rules("/categories/:id"));
@@ -113,7 +184,9 @@ fn page_rule_set(places: bool) -> Vec<Rule> {
 }
 
 fn render(rules: &[Rule]) -> String {
-    let mut out = String::from("# Generated by atlas-site. Edit crates/atlas-site/src/host.rs, not this file.\n");
+    let mut out = String::from(
+        "# Generated by atlas-site. Edit crates/atlas-site/src/host.rs, not this file.\n",
+    );
     for r in rules {
         out.push('\n');
         out.push_str(&r.pattern);

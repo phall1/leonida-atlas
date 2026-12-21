@@ -3,7 +3,7 @@
 
 use crate::atlas::Atlas;
 use crate::model::{Place, Point, Species, Vehicle, Weapon};
-use crate::queries::{check_range, check_text, check_words, PlaceHit};
+use crate::queries::{PlaceHit, check_range, check_text, check_words};
 use crate::text::{match_token, stemmed_tokens};
 use crate::wire::Scalar;
 use serde::{Deserialize, Serialize};
@@ -151,7 +151,9 @@ fn leading_integer(s: &str) -> i64 {
         Some(rest) => (-1, rest),
         None => (1, s.strip_prefix('+').unwrap_or(s)),
     };
-    let end = digits.find(|c: char| !c.is_ascii_digit()).unwrap_or(digits.len());
+    let end = digits
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(digits.len());
     sign * digits[..end].parse::<i64>().unwrap_or(0)
 }
 
@@ -165,11 +167,15 @@ impl Atlas {
         }
         if let Some(class) = &params.vehicle_class {
             let needle = class.to_lowercase();
-            if !like_contains(&v.vehicle_class.to_lowercase(), &needle) && !like_contains(&v.kind.to_lowercase(), &needle) {
+            if !like_contains(&v.vehicle_class.to_lowercase(), &needle)
+                && !like_contains(&v.kind.to_lowercase(), &needle)
+            {
                 return false;
             }
         }
-        params.min_swankness.is_none_or(|min| v.swankness.is_some_and(|s| s.0 >= min))
+        params
+            .min_swankness
+            .is_none_or(|min| v.swankness.is_some_and(|s| s.0 >= min))
     }
 
     pub fn vehicles(&self, params: &VehicleParams) -> VehicleResult {
@@ -183,15 +189,27 @@ impl Atlas {
             .map(|(v, words)| (v, vehicle_score(v, words, &tokens)))
             .filter(|(_, score)| tokens.is_empty() || *score >= 0.5)
             .collect();
-        ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.0.spawn_count.0.total_cmp(&a.0.spawn_count.0)));
+        ranked.sort_by(|a, b| {
+            b.1.total_cmp(&a.1)
+                .then(b.0.spawn_count.0.total_cmp(&a.0.spawn_count.0))
+        });
         let limit = params.limit.map_or(10, |l| l as usize);
         VehicleResult {
             total: ranked.len() as u64,
-            vehicles: ranked.iter().take(limit).map(|(v, _)| self.vehicle_hit(v, params.near, 5)).collect(),
+            vehicles: ranked
+                .iter()
+                .take(limit)
+                .map(|(v, _)| self.vehicle_hit(v, params.near, 5))
+                .collect(),
         }
     }
 
-    pub(crate) fn vehicle_hit(&self, vehicle: &Vehicle, near: Option<Point>, limit: usize) -> VehicleHit {
+    pub(crate) fn vehicle_hit(
+        &self,
+        vehicle: &Vehicle,
+        near: Option<Point>,
+        limit: usize,
+    ) -> VehicleHit {
         let areas = self.lookup.vehicle_areas.get(&vehicle.id);
         let spawns = match (areas, self.places.by_vehicle.get(&vehicle.id)) {
             (Some(_), Some(list)) => self.hits(&self.nearest_of(list, near, limit), near),
@@ -200,14 +218,31 @@ impl Atlas {
         VehicleHit {
             vehicle: vehicle.clone(),
             spawns,
-            areas: areas.into_iter().flatten().map(|(area, count)| AreaCount { area: area.clone(), count: *count }).collect(),
+            areas: areas
+                .into_iter()
+                .flatten()
+                .map(|(area, count)| AreaCount {
+                    area: area.clone(),
+                    count: *count,
+                })
+                .collect(),
         }
     }
 
     /// The first places of a category, nearest first when a point is given.
-    pub(crate) fn nearest_in_category(&self, category: &str, from: Option<Point>, limit: usize) -> Vec<PlaceHit> {
-        let Some(&c) = self.lookup.category_by_id.get(category) else { return Vec::new() };
-        self.hits(&self.nearest_of(&self.places.by_category[c], from, limit), from)
+    pub(crate) fn nearest_in_category(
+        &self,
+        category: &str,
+        from: Option<Point>,
+        limit: usize,
+    ) -> Vec<PlaceHit> {
+        let Some(&c) = self.lookup.category_by_id.get(category) else {
+            return Vec::new();
+        };
+        self.hits(
+            &self.nearest_of(&self.places.by_category[c], from, limit),
+            from,
+        )
     }
 
     pub fn weapons(&self, params: &WeaponParams) -> WeaponResult {
@@ -217,13 +252,24 @@ impl Atlas {
             .lookup
             .weapons
             .iter()
-            .filter(|&&i| class.as_deref().is_none_or(|c| self.data.weapons[i].weapon_class.to_lowercase().contains(c)))
-            .filter(|&&i| tokens.iter().all(|t| match_token(&self.lookup.weapon_words[i], t) > 0.0))
+            .filter(|&&i| {
+                class
+                    .as_deref()
+                    .is_none_or(|c| self.data.weapons[i].weapon_class.to_lowercase().contains(c))
+            })
+            .filter(|&&i| {
+                tokens
+                    .iter()
+                    .all(|t| match_token(&self.lookup.weapon_words[i], t) > 0.0)
+            })
             .map(|&i| self.data.weapons[i].clone())
             .collect();
         let mut where_to_buy = self.nearest_in_category("gun-stores", params.near, 5);
         where_to_buy.extend(self.nearest_in_category("shooting-ranges", params.near, 2));
-        WeaponResult { weapons, where_to_buy }
+        WeaponResult {
+            weapons,
+            where_to_buy,
+        }
     }
 
     pub fn wildlife(&self, params: &SpeciesParams) -> SpeciesResult {
@@ -233,10 +279,18 @@ impl Atlas {
             .species
             .iter()
             .copied()
-            .filter(|&i| tokens.iter().all(|t| match_token(&self.lookup.species_words[i], t) > 0.0))
+            .filter(|&i| {
+                tokens
+                    .iter()
+                    .all(|t| match_token(&self.lookup.species_words[i], t) > 0.0)
+            })
             .collect();
         // Whole-word matches ("deer") before prefixes ("deerfly").
-        let exact = |i: usize| !tokens.iter().all(|t| self.lookup.species_name_words[i].contains(t));
+        let exact = |i: usize| {
+            !tokens
+                .iter()
+                .all(|t| self.lookup.species_name_words[i].contains(t))
+        };
         matches.sort_by_key(|&i| exact(i));
         let limit = params.limit.map_or(10, |l| l as usize);
         let species = matches
@@ -244,7 +298,10 @@ impl Atlas {
             .take(limit)
             .map(|i| {
                 let s = &self.data.species[i];
-                SpeciesHit { species: s.clone(), habitats: self.habitats(&s.id, params.near) }
+                SpeciesHit {
+                    species: s.clone(),
+                    habitats: self.habitats(&s.id, params.near),
+                }
             })
             .collect();
         SpeciesResult { species }
@@ -252,7 +309,9 @@ impl Atlas {
 
     /// Six habitats: nearest first, or the most spawn positions first.
     fn habitats(&self, species: &str, near: Option<Point>) -> Vec<PlaceHit> {
-        let Some(list) = self.places.by_species.get(species) else { return Vec::new() };
+        let Some(list) = self.places.by_species.get(species) else {
+            return Vec::new();
+        };
         if near.is_some() {
             return self.hits(&self.nearest_of(list, near, 6), near);
         }

@@ -6,9 +6,9 @@
 //! `--server-json FILE` (default: `server.json` beside the data directory),
 //! `--places none|all` (default `none`: the Worker renders place pages).
 
-use atlas_core::model::{AtlasData, RoadGraphData};
 use atlas_core::Atlas;
-use atlas_site::{build, Inputs, Places};
+use atlas_core::model::{AtlasData, RoadGraphData};
+use atlas_site::{Inputs, Places, build};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -30,7 +30,12 @@ fn parse_places(value: &str) -> Result<Places, Failure> {
 }
 
 fn args() -> Result<Args, Failure> {
-    let mut args = Args { data: "data".into(), out: "dist".into(), server_json: None, places: Places::None };
+    let mut args = Args {
+        data: "data".into(),
+        out: "dist".into(),
+        server_json: None,
+        places: Places::None,
+    };
     let mut list = std::env::args().skip(1);
     while let Some(flag) = list.next() {
         let value = list.next().ok_or_else(|| format!("{flag} needs a value"))?;
@@ -50,7 +55,10 @@ fn read(path: &Path) -> Result<Vec<u8>, Failure> {
 }
 
 fn default_server_json(data: &Path) -> PathBuf {
-    let parent = data.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let parent = data
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     parent.join("server.json")
 }
 
@@ -61,9 +69,22 @@ fn main() -> Result<(), Failure> {
     let data: AtlasData = serde_json::from_slice(&atlas_json)?;
     let roads: RoadGraphData = serde_json::from_slice(&read(&args.data.join("roads.json"))?)?;
     let atlas = Atlas::from_data(data, roads);
-    let server_path = args.server_json.clone().unwrap_or_else(|| default_server_json(&args.data));
-    let server_json = server_path.exists().then(|| read(&server_path)).transpose()?;
-    let files = build(&Inputs { atlas: &atlas, atlas_json: &atlas_json, server_json: server_json.as_deref() }, args.places);
+    let server_path = args
+        .server_json
+        .clone()
+        .unwrap_or_else(|| default_server_json(&args.data));
+    let server_json = server_path
+        .exists()
+        .then(|| read(&server_path))
+        .transpose()?;
+    let files = build(
+        &Inputs {
+            atlas: &atlas,
+            atlas_json: &atlas_json,
+            server_json: server_json.as_deref(),
+        },
+        args.places,
+    );
     let mut bytes = 0usize;
     for (path, body) in &files {
         let target = args.out.join(path);

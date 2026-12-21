@@ -25,19 +25,34 @@ pub struct Bounds {
 
 impl Bounds {
     pub const fn new(min_x: f64, min_y: f64, max_x: f64, max_y: f64) -> Bounds {
-        Bounds { min_x, min_y, max_x, max_y }
+        Bounds {
+            min_x,
+            min_y,
+            max_x,
+            max_y,
+        }
     }
 
     /// The smallest box around `points`; None when there are none.
     pub fn around(points: impl IntoIterator<Item = (f64, f64)>) -> Option<Bounds> {
         points.into_iter().fold(None, |b, (x, y)| {
             let b = b.unwrap_or(Bounds::new(x, y, x, y));
-            Some(Bounds::new(b.min_x.min(x), b.min_y.min(y), b.max_x.max(x), b.max_y.max(y)))
+            Some(Bounds::new(
+                b.min_x.min(x),
+                b.min_y.min(y),
+                b.max_x.max(x),
+                b.max_y.max(y),
+            ))
         })
     }
 
     pub fn grow(self, by: f64) -> Bounds {
-        Bounds::new(self.min_x - by, self.min_y - by, self.max_x + by, self.max_y + by)
+        Bounds::new(
+            self.min_x - by,
+            self.min_y - by,
+            self.max_x + by,
+            self.max_y + by,
+        )
     }
 
     pub fn contains(&self, x: f64, y: f64) -> bool {
@@ -45,7 +60,10 @@ impl Bounds {
     }
 
     pub fn centre(&self) -> (f64, f64) {
-        ((self.min_x + self.max_x) / 2.0, (self.min_y + self.max_y) / 2.0)
+        (
+            (self.min_x + self.max_x) / 2.0,
+            (self.min_y + self.max_y) / 2.0,
+        )
     }
 }
 
@@ -60,7 +78,12 @@ pub struct Padding {
 
 impl Padding {
     pub const fn new(top: f64, right: f64, bottom: f64, left: f64) -> Padding {
-        Padding { top, right, bottom, left }
+        Padding {
+            top,
+            right,
+            bottom,
+            left,
+        }
     }
 }
 
@@ -79,7 +102,15 @@ pub struct Camera {
 
 impl Default for Camera {
     fn default() -> Self {
-        Camera { x: 0.0, y: 0.0, zoom: 11.0, pitch: 0.0, bearing: 0.0, width: 1.0, height: 1.0 }
+        Camera {
+            x: 0.0,
+            y: 0.0,
+            zoom: 11.0,
+            pitch: 0.0,
+            bearing: 0.0,
+            width: 1.0,
+            height: 1.0,
+        }
     }
 }
 
@@ -107,24 +138,43 @@ pub fn zoom_for(scale: f64) -> f64 {
 impl Camera {
     /// A camera over (x, y) at `zoom`, straight down, north up, in a viewport.
     pub fn new(x: f64, y: f64, zoom: f64, width: f64, height: f64) -> Camera {
-        Camera { x, y, ..Camera::default() }.sized(width, height).with_zoom(zoom)
+        Camera {
+            x,
+            y,
+            ..Camera::default()
+        }
+        .sized(width, height)
+        .with_zoom(zoom)
     }
 
     /// The same camera in a viewport of this size (CSS pixels).
     pub fn sized(self, width: f64, height: f64) -> Camera {
-        Camera { width: width.max(1.0), height: height.max(1.0), ..self }
+        Camera {
+            width: width.max(1.0),
+            height: height.max(1.0),
+            ..self
+        }
     }
 
     pub fn with_zoom(self, zoom: f64) -> Camera {
-        Camera { zoom: zoom.clamp(MIN_ZOOM, MAX_ZOOM), ..self }
+        Camera {
+            zoom: zoom.clamp(MIN_ZOOM, MAX_ZOOM),
+            ..self
+        }
     }
 
     pub fn with_pitch(self, pitch: f64) -> Camera {
-        Camera { pitch: pitch.clamp(0.0, MAX_PITCH), ..self }
+        Camera {
+            pitch: pitch.clamp(0.0, MAX_PITCH),
+            ..self
+        }
     }
 
     pub fn with_bearing(self, bearing: f64) -> Camera {
-        Camera { bearing: wrap_angle(bearing), ..self }
+        Camera {
+            bearing: wrap_angle(bearing),
+            ..self
+        }
     }
 
     pub fn at(self, x: f64, y: f64) -> Camera {
@@ -160,14 +210,19 @@ impl Camera {
     pub fn footprint(&self, margin: f64) -> Bounds {
         let p = self.projector();
         let (w, h) = (self.width + margin, self.height + margin);
-        let corners = [(-margin, -margin), (w, -margin), (-margin, h), (w, h)].map(|(sx, sy)| p.unproject(sx, sy));
+        let corners = [(-margin, -margin), (w, -margin), (-margin, h), (w, h)]
+            .map(|(sx, sy)| p.unproject(sx, sy));
         Bounds::around(corners.iter().map(|c| (c[0], c[1]))).expect("four corners")
     }
 
     /// Moves the camera so ground point (gx, gy) sits under CSS pixel (sx, sy).
     pub fn keep_under(self, gx: f64, gy: f64, sx: f64, sy: f64) -> Camera {
         let [x, y] = self.unproject(sx, sy);
-        Camera { x: self.x + gx - x, y: self.y + gy - y, ..self }
+        Camera {
+            x: self.x + gx - x,
+            y: self.y + gy - y,
+            ..self
+        }
     }
 
     /// Drags the ground by (dx, dy) CSS pixels: what was under the pointer follows it.
@@ -186,7 +241,8 @@ impl Camera {
     /// Turns the map by `delta` radians (clockwise bearing), around CSS pixel (sx, sy).
     pub fn rotate_around(self, delta: f64, sx: f64, sy: f64) -> Camera {
         let [gx, gy] = self.unproject(sx, sy);
-        self.with_bearing(self.bearing + delta).keep_under(gx, gy, sx, sy)
+        self.with_bearing(self.bearing + delta)
+            .keep_under(gx, gy, sx, sy)
     }
 
     /// Tilts by `delta` radians, keeping the centre where it is.
@@ -196,7 +252,11 @@ impl Camera {
 
     /// Keeps the centre over `bounds`.
     pub fn clamp_to(self, bounds: &Bounds) -> Camera {
-        Camera { x: self.x.clamp(bounds.min_x, bounds.max_x), y: self.y.clamp(bounds.min_y, bounds.max_y), ..self }
+        Camera {
+            x: self.x.clamp(bounds.min_x, bounds.max_x),
+            y: self.y.clamp(bounds.min_y, bounds.max_y),
+            ..self
+        }
     }
 
     /// The view that fits a box inside the padded viewport, straight down, at the current bearing.
@@ -212,16 +272,28 @@ impl Camera {
     }
 
     /// The view that puts a ground point at the centre of the padded viewport.
-    pub fn centred(&self, x: f64, y: f64, zoom: f64, padding: Padding, pitch: f64, bearing: f64) -> Camera {
+    pub fn centred(
+        &self,
+        x: f64,
+        y: f64,
+        zoom: f64,
+        padding: Padding,
+        pitch: f64,
+        bearing: f64,
+    ) -> Camera {
         let k = scale_at(zoom);
         // Screen right and screen up, in metres, turned into the world by the bearing.
         let right = -(padding.left - padding.right) / 2.0 / k;
         let up = (padding.top - padding.bottom) / 2.0 / k / pitch.cos().max(0.35);
         let (cb, sb) = (bearing.cos(), bearing.sin());
-        Camera { x: x + right * cb + up * sb, y: y - right * sb + up * cb, ..*self }
-            .with_zoom(zoom)
-            .with_pitch(pitch)
-            .with_bearing(bearing)
+        Camera {
+            x: x + right * cb + up * sb,
+            y: y - right * sb + up * cb,
+            ..*self
+        }
+        .with_zoom(zoom)
+        .with_pitch(pitch)
+        .with_bearing(bearing)
     }
 
     /// The zoom at the bottom of the screen: the nearest ground, when tilted.
@@ -273,7 +345,13 @@ impl Projector {
             -k * (cb * x - sb * y), -c * k * (sb * x + cb * y), -s * k * (sb * x + cb * y) - d, 1.0,
         ];
         let matrix = mul(&proj, &view);
-        Projector { matrix, inverse: invert(&matrix), origin, width: w, height: h }
+        Projector {
+            matrix,
+            inverse: invert(&matrix),
+            origin,
+            width: w,
+            height: h,
+        }
     }
 
     /// The matrix as the GPU takes it (column-major `f32`).
@@ -296,7 +374,10 @@ impl Projector {
         }
         let cx = (m[0] * x + m[4] * y + m[8] * z + m[12]) / cw;
         let cy = (m[1] * x + m[5] * y + m[9] * z + m[13]) / cw;
-        Some([(cx + 1.0) * 0.5 * self.width, (1.0 - cy) * 0.5 * self.height])
+        Some([
+            (cx + 1.0) * 0.5 * self.width,
+            (1.0 - cy) * 0.5 * self.height,
+        ])
     }
 
     /// The ground point (z = 0) under CSS pixel (sx, sy).
@@ -313,9 +394,16 @@ impl Projector {
             ]
         };
         let (a, b) = (at(-1.0), at(1.0));
-        let t = if (b[2] - a[2]).abs() < 1e-9 { 0.0 } else { a[2] / (a[2] - b[2]) };
+        let t = if (b[2] - a[2]).abs() < 1e-9 {
+            0.0
+        } else {
+            a[2] / (a[2] - b[2])
+        };
         let t = t.clamp(0.0, 1.0);
-        [a[0] + (b[0] - a[0]) * t + self.origin.0, a[1] + (b[1] - a[1]) * t + self.origin.1]
+        [
+            a[0] + (b[0] - a[0]) * t + self.origin.0,
+            a[1] + (b[1] - a[1]) * t + self.origin.1,
+        ]
     }
 }
 
@@ -330,11 +418,44 @@ fn mul(a: &[f64; 16], b: &[f64; 16]) -> [f64; 16] {
 }
 
 fn invert(m: &[f64; 16]) -> [f64; 16] {
-    let [a00, a01, a02, a03, a10, a11, a12, a13, a20, a21, a22, a23, a30, a31, a32, a33] = *m;
-    let (b00, b01, b02) = (a00 * a11 - a01 * a10, a00 * a12 - a02 * a10, a00 * a13 - a03 * a10);
-    let (b03, b04, b05) = (a01 * a12 - a02 * a11, a01 * a13 - a03 * a11, a02 * a13 - a03 * a12);
-    let (b06, b07, b08) = (a20 * a31 - a21 * a30, a20 * a32 - a22 * a30, a20 * a33 - a23 * a30);
-    let (b09, b10, b11) = (a21 * a32 - a22 * a31, a21 * a33 - a23 * a31, a22 * a33 - a23 * a32);
+    let [
+        a00,
+        a01,
+        a02,
+        a03,
+        a10,
+        a11,
+        a12,
+        a13,
+        a20,
+        a21,
+        a22,
+        a23,
+        a30,
+        a31,
+        a32,
+        a33,
+    ] = *m;
+    let (b00, b01, b02) = (
+        a00 * a11 - a01 * a10,
+        a00 * a12 - a02 * a10,
+        a00 * a13 - a03 * a10,
+    );
+    let (b03, b04, b05) = (
+        a01 * a12 - a02 * a11,
+        a01 * a13 - a03 * a11,
+        a02 * a13 - a03 * a12,
+    );
+    let (b06, b07, b08) = (
+        a20 * a31 - a21 * a30,
+        a20 * a32 - a22 * a30,
+        a20 * a33 - a23 * a30,
+    );
+    let (b09, b10, b11) = (
+        a21 * a32 - a22 * a31,
+        a21 * a33 - a23 * a31,
+        a22 * a33 - a23 * a32,
+    );
     let det = 1.0 / (b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06);
     [
         (a11 * b11 - a12 * b10 + a13 * b09) * det,
@@ -362,7 +483,9 @@ mod tests {
 
     /// A phone-sized camera over (1000, -500), as test/engine-camera.test.ts sets one up.
     fn camera(zoom: f64, pitch: f64, bearing: f64) -> Camera {
-        Camera::new(1000.0, -500.0, zoom, 390.0, 844.0).with_pitch(pitch).with_bearing(bearing)
+        Camera::new(1000.0, -500.0, zoom, 390.0, 844.0)
+            .with_pitch(pitch)
+            .with_bearing(bearing)
     }
 
     fn close(a: f64, b: f64, eps: f64) -> bool {
@@ -377,7 +500,10 @@ mod tests {
                 for (sx, sy) in [(195.0, 422.0), (20.0, 700.0), (370.0, 820.0)] {
                     let [x, y] = c.unproject(sx, sy);
                     let p = c.project(x, y).expect("in front");
-                    assert!(close(p[0], sx, 0.01) && close(p[1], sy, 0.01), "{bearing} {pitch}: {p:?} vs {sx},{sy}");
+                    assert!(
+                        close(p[0], sx, 0.01) && close(p[1], sy, 0.01),
+                        "{bearing} {pitch}: {p:?} vs {sx},{sy}"
+                    );
                 }
             }
         }
@@ -423,7 +549,10 @@ mod tests {
 
     #[test]
     fn zoom_is_clamped_to_its_limits() {
-        assert_eq!(camera(14.0, 0.0, 0.0).zoom_around(-40.0, 0.0, 0.0).zoom, MIN_ZOOM);
+        assert_eq!(
+            camera(14.0, 0.0, 0.0).zoom_around(-40.0, 0.0, 0.0).zoom,
+            MIN_ZOOM
+        );
         assert_eq!(camera(14.0, 0.0, 0.0).with_zoom(40.0).zoom, MAX_ZOOM);
         assert_eq!(camera(14.0, 0.0, 0.0).tilt_by(9.0).pitch, MAX_PITCH);
     }
@@ -453,10 +582,21 @@ mod tests {
         let pad = Padding::new(28.0, 72.0, 28.0, 40.0);
         let f = c.fit(&b, pad, MAX_ZOOM);
         assert_eq!(f.pitch, 0.0);
-        for (x, y) in [(b.min_x, b.min_y), (b.max_x, b.max_y), (b.min_x, b.max_y), (b.max_x, b.min_y)] {
+        for (x, y) in [
+            (b.min_x, b.min_y),
+            (b.max_x, b.max_y),
+            (b.min_x, b.max_y),
+            (b.max_x, b.min_y),
+        ] {
             let p = f.project(x, y).unwrap();
-            assert!(p[0] >= pad.left - 0.5 && p[0] <= 390.0 - pad.right + 0.5, "{p:?}");
-            assert!(p[1] >= pad.top - 0.5 && p[1] <= 844.0 - pad.bottom + 0.5, "{p:?}");
+            assert!(
+                p[0] >= pad.left - 0.5 && p[0] <= 390.0 - pad.right + 0.5,
+                "{p:?}"
+            );
+            assert!(
+                p[1] >= pad.top - 0.5 && p[1] <= 844.0 - pad.bottom + 0.5,
+                "{p:?}"
+            );
         }
     }
 
@@ -488,7 +628,12 @@ mod tests {
         let c = camera(14.0, 0.6, 1.0);
         let a = c.projector();
         let b = Projector::new(&c, (-3584.0, 768.0));
-        assert_eq!(a.project(1010.0, -480.0, 0.0).map(|p| p.map(|v| (v * 1e6).round())), b.project(1010.0, -480.0, 0.0).map(|p| p.map(|v| (v * 1e6).round())));
+        assert_eq!(
+            a.project(1010.0, -480.0, 0.0)
+                .map(|p| p.map(|v| (v * 1e6).round())),
+            b.project(1010.0, -480.0, 0.0)
+                .map(|p| p.map(|v| (v * 1e6).round()))
+        );
         let (ua, ub) = (a.unproject(10.0, 20.0), b.unproject(10.0, 20.0));
         assert!(close(ua[0], ub[0], 1e-6) && close(ua[1], ub[1], 1e-6));
     }

@@ -6,7 +6,7 @@ use crate::atlas::Atlas;
 use crate::fts::FtsQuery;
 use crate::geo::distance_sq;
 use crate::model::{Category, Point, Region};
-use crate::queries::{check_range, check_text, check_words, PlaceHit};
+use crate::queries::{PlaceHit, check_range, check_text, check_words};
 use crate::text::{contained_names, match_token, plain, search_plan, stem, stemmed_tokens, unique};
 use serde::{Deserialize, Serialize};
 
@@ -75,32 +75,71 @@ impl Atlas {
             .iter()
             .map(|ic| {
                 let total = tokens.iter().fold(0.0, |s, t| {
-                    s + match_token(&ic.own, t).max(match_token(&ic.specific, t) * 0.8).max(match_token(&ic.general, t) * 0.45)
+                    s + match_token(&ic.own, t)
+                        .max(match_token(&ic.specific, t) * 0.8)
+                        .max(match_token(&ic.general, t) * 0.45)
                 });
-                (&self.data.categories[ic.category], total / tokens.len() as f64)
+                (
+                    &self.data.categories[ic.category],
+                    total / tokens.len() as f64,
+                )
             })
             .filter(|(c, score)| *score >= 0.5 && c.count.0 > 0.0)
             .collect();
-        scored.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.0.count.0.total_cmp(&a.0.count.0)));
+        scored.sort_by(|a, b| {
+            b.1.total_cmp(&a.1)
+                .then(b.0.count.0.total_cmp(&a.0.count.0))
+        });
         scored.into_iter().take(limit).map(|(c, _)| c).collect()
     }
 
     pub fn search(&self, params: &SearchParams) -> SearchResult {
         let plan = search_plan(&params.q);
-        let locations: Vec<&Region> = contained_names(&params.q, &self.data.regions).into_iter().take(3).collect();
-        let location_words: Vec<String> = locations.iter().flat_map(|r| plain(&r.name).split(' ').map(str::to_owned).collect::<Vec<_>>()).collect();
-        let groups: Vec<Vec<String>> = plan.groups.iter().filter(|g| !location_words.contains(&g[0])).cloned().collect();
+        let locations: Vec<&Region> = contained_names(&params.q, &self.data.regions)
+            .into_iter()
+            .take(3)
+            .collect();
+        let location_words: Vec<String> = locations
+            .iter()
+            .flat_map(|r| {
+                plain(&r.name)
+                    .split(' ')
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let groups: Vec<Vec<String>> = plan
+            .groups
+            .iter()
+            .filter(|g| !location_words.contains(&g[0]))
+            .cloned()
+            .collect();
         let matched = self.match_categories(&plan.text, 6);
-        let hinted: Vec<&Category> = plan.categories.iter().filter_map(|id| self.category(id)).collect();
+        let hinted: Vec<&Category> = plan
+            .categories
+            .iter()
+            .filter_map(|id| self.category(id))
+            .collect();
         let mut categories: Vec<Category> = hinted.iter().map(|c| (*c).clone()).collect();
-        categories.extend(matched.iter().filter(|c| !hinted.iter().any(|h| h.id == c.id)).map(|c| (*c).clone()));
+        categories.extend(
+            matched
+                .iter()
+                .filter(|c| !hinted.iter().any(|h| h.id == c.id))
+                .map(|c| (*c).clone()),
+        );
         categories.truncate(6);
-        let boosted_from = if hinted.is_empty() { matched.iter().take(2).copied().collect() } else { hinted.clone() };
+        let boosted_from = if hinted.is_empty() {
+            matched.iter().take(2).copied().collect()
+        } else {
+            hinted.clone()
+        };
         let regions = self.query_regions(&locations, &plan.groups);
         let ranking = Ranking {
             boosted: boosted_from.iter().map(|c| c.id.clone()).collect(),
             hinted: !hinted.is_empty(),
-            near: params.near.or_else(|| locations.first().map(|r| r.position.xy())),
+            near: params
+                .near
+                .or_else(|| locations.first().map(|r| r.position.xy())),
             locations,
             layer: params.layer.as_deref(),
             category: params.category.as_deref(),
@@ -108,8 +147,18 @@ impl Atlas {
         let ranked = self.candidates(&groups, &ranking);
         let limit = params.limit.map_or(25, |l| l as usize);
         let total = ranked.len() as u64;
-        let hits = ranked.into_iter().take(limit).map(|(i, score)| self.hit(i, params.near, Some(score))).collect();
-        SearchResult { query: params.q.clone(), total, hits, categories, regions }
+        let hits = ranked
+            .into_iter()
+            .take(limit)
+            .map(|(i, score)| self.hit(i, params.near, Some(score)))
+            .collect();
+        SearchResult {
+            query: params.q.clone(),
+            total,
+            hits,
+            categories,
+            regions,
+        }
     }
 
     /// Regions named in the query, or regions whose words every subject matches.
@@ -159,24 +208,42 @@ impl Atlas {
     fn rank(&self, base: Base, ranking: &Ranking) -> Vec<(u32, f64)> {
         let scored: Vec<(u32, f64)> = match base {
             Base::Fts(query) => self.search.query(&query),
-            Base::InRegions => self.every_place(|i| ranking.locations.iter().any(|r| self.place_at(i).area.contains(&r.name))),
-            Base::InCategories => self.every_place(|i| ranking.boosted.contains(&self.place_at(i).category)),
+            Base::InRegions => self.every_place(|i| {
+                ranking
+                    .locations
+                    .iter()
+                    .any(|r| self.place_at(i).area.contains(&r.name))
+            }),
+            Base::InCategories => {
+                self.every_place(|i| ranking.boosted.contains(&self.place_at(i).category))
+            }
         };
         let mut ranked: Vec<(u32, f64)> = scored
             .into_iter()
             .filter(|&(i, _)| self.passes_filters(i, ranking))
             .map(|(i, score)| (i, self.boost(i, score, ranking)))
             .collect();
-        ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| self.place_at(a.0).id.cmp(&self.place_at(b.0).id)));
+        ranked.sort_by(|a, b| {
+            b.1.total_cmp(&a.1)
+                .then_with(|| self.place_at(a.0).id.cmp(&self.place_at(b.0).id))
+        });
         ranked
     }
 
     fn every_place(&self, keep: impl Fn(u32) -> bool) -> Vec<(u32, f64)> {
-        (0..self.data.places.len() as u32).filter(|&i| keep(i)).map(|i| (i, 0.0)).collect()
+        (0..self.data.places.len() as u32)
+            .filter(|&i| keep(i))
+            .map(|i| (i, 0.0))
+            .collect()
     }
 
     fn passes_filters(&self, place: u32, ranking: &Ranking) -> bool {
-        ranking.layer.is_none_or(|l| self.layer_of(place as usize) == l) && ranking.category.is_none_or(|c| self.place_at(place).category == c)
+        ranking
+            .layer
+            .is_none_or(|l| self.layer_of(place as usize) == l)
+            && ranking
+                .category
+                .is_none_or(|c| self.place_at(place).category == c)
     }
 
     /// The SQL rank terms, added in the same order.
@@ -205,11 +272,17 @@ fn forms(token: &str) -> [String; 2] {
 
 /// Every group must match: `("a"* OR "b"*) AND "c"*`.
 fn and_query(groups: &[Vec<String>]) -> FtsQuery {
-    let groups = groups.iter().map(|g| unique(g.iter().flat_map(|t| forms(t)))).collect();
+    let groups = groups
+        .iter()
+        .map(|g| unique(g.iter().flat_map(|t| forms(t))))
+        .collect();
     FtsQuery { groups, all: true }
 }
 
 /// Any word matches: `"a"* OR "b"* OR "c"*`.
 fn or_query(groups: &[Vec<String>]) -> FtsQuery {
-    FtsQuery { groups: vec![unique(groups.iter().flatten().flat_map(|t| forms(t)))], all: false }
+    FtsQuery {
+        groups: vec![unique(groups.iter().flatten().flat_map(|t| forms(t)))],
+        all: false,
+    }
 }

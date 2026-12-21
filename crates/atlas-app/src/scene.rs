@@ -13,15 +13,59 @@ use atlas_theme::{Theme, Tone, linear_to_srgb};
 /// first and as a glyph, 3 only up close.
 pub fn tier(category: &str, layer: &str) -> u8 {
     const TIER_0: &[&str] = &[
-        "big-banks", "banks", "high-end-jewelry-stores", "contacts", "gun-stores", "mod-shops", "pay-n-spray", "purchasable-garages", "standout-vehicles",
-        "spawn-hyper", "wildlife-legendary", "kentons-treasures", "landmark-safehouses", "landmark-airports", "landmark-racetracks", "presidential-bunkers",
+        "big-banks",
+        "banks",
+        "high-end-jewelry-stores",
+        "contacts",
+        "gun-stores",
+        "mod-shops",
+        "pay-n-spray",
+        "purchasable-garages",
+        "standout-vehicles",
+        "spawn-hyper",
+        "wildlife-legendary",
+        "kentons-treasures",
+        "landmark-safehouses",
+        "landmark-airports",
+        "landmark-racetracks",
+        "presidential-bunkers",
         "ufo-abduction",
     ];
-    const TIER_2_LAYERS: &[&str] = &["food", "transit", "encounters", "amenities", "landmarks", "wildlife", "vehicles"];
+    const TIER_2_LAYERS: &[&str] = &[
+        "food",
+        "transit",
+        "encounters",
+        "amenities",
+        "landmarks",
+        "wildlife",
+        "vehicles",
+    ];
     const TIER_3: &[&str] = &[
-        "bus-stops", "fuel-pumps", "electric-chargers", "atms", "landmark-landmarks-other", "wildlife-land-air", "wildlife-aquatic", "wildlife-pets",
-        "spawn-boat", "spawn-trailer", "spawn-industrial", "spawn-pickup", "spawn-van", "spawn-quad-bike", "spawn-bicycle", "spawn-sedan", "spawn-suv",
-        "spawn-utility", "spawn-bus", "spawn-law-enforcement", "spawn-truck", "spawn-other", "spawn-drone", "spawn-compact", "spawn-motorcycle",
+        "bus-stops",
+        "fuel-pumps",
+        "electric-chargers",
+        "atms",
+        "landmark-landmarks-other",
+        "wildlife-land-air",
+        "wildlife-aquatic",
+        "wildlife-pets",
+        "spawn-boat",
+        "spawn-trailer",
+        "spawn-industrial",
+        "spawn-pickup",
+        "spawn-van",
+        "spawn-quad-bike",
+        "spawn-bicycle",
+        "spawn-sedan",
+        "spawn-suv",
+        "spawn-utility",
+        "spawn-bus",
+        "spawn-law-enforcement",
+        "spawn-truck",
+        "spawn-other",
+        "spawn-drone",
+        "spawn-compact",
+        "spawn-motorcycle",
         "spawn-off-road",
     ];
     if TIER_0.contains(&category) {
@@ -55,9 +99,22 @@ pub struct MapData {
 impl MapData {
     pub fn new(atlas: &Atlas, theme: &Theme) -> MapData {
         let data = atlas.data();
-        let layer_bits: HashMap<String, u8> = data.layers.iter().enumerate().map(|(i, l)| (l.id.clone(), i.min(31) as u8)).collect();
-        let tones: HashMap<&str, Rgba> = data.layers.iter().map(|l| (l.id.as_str(), tone_rgba(theme, &l.tone))).collect();
-        let layer_of: HashMap<&str, &str> = data.categories.iter().map(|c| (c.id.as_str(), c.layer.as_str())).collect();
+        let layer_bits: HashMap<String, u8> = data
+            .layers
+            .iter()
+            .enumerate()
+            .map(|(i, l)| (l.id.clone(), i.min(31) as u8))
+            .collect();
+        let tones: HashMap<&str, Rgba> = data
+            .layers
+            .iter()
+            .map(|l| (l.id.as_str(), tone_rgba(theme, &l.tone)))
+            .collect();
+        let layer_of: HashMap<&str, &str> = data
+            .categories
+            .iter()
+            .map(|c| (c.id.as_str(), c.layer.as_str()))
+            .collect();
         let points: Vec<MapPoint> = data
             .places
             .iter()
@@ -68,7 +125,10 @@ impl MapData {
                     id: i as u32,
                     x: p.position.x.get(),
                     y: p.position.y.get(),
-                    color: tones.get(layer).copied().unwrap_or_else(|| tone_rgba(theme, "bone")),
+                    color: tones
+                        .get(layer)
+                        .copied()
+                        .unwrap_or_else(|| tone_rgba(theme, "bone")),
                     layer: *layer_bits.get(layer)?,
                     priority: tier(&p.category, layer),
                     label: Arc::from(p.name.as_str()),
@@ -79,16 +139,35 @@ impl MapData {
             .regions
             .iter()
             .filter_map(|r| {
-                Some(MapRegion { name: Arc::from(r.name.as_str()), kind: RegionKind::from_name(&r.kind)?, x: r.position.x.get(), y: r.position.y.get(), importance: r.importance.get() })
+                Some(MapRegion {
+                    name: Arc::from(r.name.as_str()),
+                    kind: RegionKind::from_name(&r.kind)?,
+                    x: r.position.x.get(),
+                    y: r.position.y.get(),
+                    importance: r.importance.get(),
+                })
             })
             .collect();
-        let index = data.places.iter().enumerate().map(|(i, p)| (p.id.clone(), i as u32)).collect();
-        MapData { points: points.into(), regions: regions.into(), layer_bits, index }
+        let index = data
+            .places
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (p.id.clone(), i as u32))
+            .collect();
+        MapData {
+            points: points.into(),
+            regions: regions.into(),
+            layer_bits,
+            index,
+        }
     }
 
     /// The `MapScene::layers` mask with these layers hidden.
     pub fn layer_mask(&self, hidden: &[String]) -> u32 {
-        self.layer_bits.iter().filter(|(id, _)| !hidden.contains(id)).fold(0, |mask, (_, &bit)| mask | 1 << bit)
+        self.layer_bits
+            .iter()
+            .filter(|(id, _)| !hidden.contains(id))
+            .fold(0, |mask, (_, &bit)| mask | 1 << bit)
     }
 }
 

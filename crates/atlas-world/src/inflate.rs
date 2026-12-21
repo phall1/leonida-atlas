@@ -48,7 +48,18 @@ mod tests {
     use super::*;
 
     fn gzip(data: &[u8], name: Option<&str>) -> Vec<u8> {
-        let mut out = vec![0x1f, 0x8b, 8, if name.is_some() { FNAME } else { 0 }, 0, 0, 0, 0, 0, 3];
+        let mut out = vec![
+            0x1f,
+            0x8b,
+            8,
+            if name.is_some() { FNAME } else { 0 },
+            0,
+            0,
+            0,
+            0,
+            0,
+            3,
+        ];
         if let Some(name) = name {
             out.extend(name.as_bytes());
             out.push(0);

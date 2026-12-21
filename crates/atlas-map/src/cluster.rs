@@ -28,7 +28,13 @@ pub fn cluster(points: &[[f64; 2]], radius: f64) -> Vec<Cluster> {
             let seed = points[out[*c].members[0]];
             (seed[0] - x).hypot(seed[1] - y) < radius
         };
-        let joined = (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (cx + dx, cy + dy))).find_map(|k| cells.get(&k).and_then(|list| list.iter().copied().find(near)));
+        let joined = (-1..=1)
+            .flat_map(|dx| (-1..=1).map(move |dy| (cx + dx, cy + dy)))
+            .find_map(|k| {
+                cells
+                    .get(&k)
+                    .and_then(|list| list.iter().copied().find(near))
+            });
         if let Some(c) = joined {
             let g = &mut out[c];
             g.members.push(i);
@@ -38,7 +44,11 @@ pub fn cluster(points: &[[f64; 2]], radius: f64) -> Vec<Cluster> {
             continue;
         }
         cells.entry((cx, cy)).or_default().push(out.len());
-        out.push(Cluster { members: vec![i], x, y });
+        out.push(Cluster {
+            members: vec![i],
+            x,
+            y,
+        });
     }
     out
 }
@@ -52,7 +62,10 @@ pub struct Occupancy {
 
 impl Occupancy {
     pub fn new(radius: f64) -> Occupancy {
-        Occupancy { radius: radius.max(1e-3), cells: HashMap::new() }
+        Occupancy {
+            radius: radius.max(1e-3),
+            cells: HashMap::new(),
+        }
     }
 
     fn key(&self, v: f64) -> i64 {
@@ -66,9 +79,14 @@ impl Occupancy {
 
     pub fn is_free(&self, p: [f64; 2]) -> bool {
         let (cx, cy) = (self.key(p[0]), self.key(p[1]));
-        (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (cx + dx, cy + dy))).all(|k| {
-            self.cells.get(&k).is_none_or(|list| list.iter().all(|q| (q[0] - p[0]).hypot(q[1] - p[1]) >= self.radius))
-        })
+        (-1..=1)
+            .flat_map(|dx| (-1..=1).map(move |dy| (cx + dx, cy + dy)))
+            .all(|k| {
+                self.cells.get(&k).is_none_or(|list| {
+                    list.iter()
+                        .all(|q| (q[0] - p[0]).hypot(q[1] - p[1]) >= self.radius)
+                })
+            })
     }
 
     /// Takes the spot if it is free; returns whether it was.
@@ -87,9 +105,18 @@ mod tests {
 
     #[test]
     fn clusters_gather_close_points_in_order_and_average_their_centre() {
-        let pts = [[100.0, 100.0], [110.0, 100.0], [300.0, 300.0], [104.0, 120.0], [f64::NAN, 0.0]];
+        let pts = [
+            [100.0, 100.0],
+            [110.0, 100.0],
+            [300.0, 300.0],
+            [104.0, 120.0],
+            [f64::NAN, 0.0],
+        ];
         let groups = cluster(&pts, 30.0);
-        assert_eq!(groups.iter().map(|g| g.members.clone()).collect::<Vec<_>>(), vec![vec![0, 1, 3], vec![2]]);
+        assert_eq!(
+            groups.iter().map(|g| g.members.clone()).collect::<Vec<_>>(),
+            vec![vec![0, 1, 3], vec![2]]
+        );
         assert!((groups[0].x - (100.0 + 110.0 + 104.0) / 3.0).abs() < 1e-6);
         assert!((groups[0].y - (100.0 + 100.0 + 120.0) / 3.0).abs() < 1e-6);
     }

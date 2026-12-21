@@ -15,16 +15,38 @@ pub struct MapCompositor<S: 'static> {
 
 impl<S: 'static> MapCompositor<S> {
     pub fn new(mark: u32, model: fn(&S) -> &MapModel) -> MapCompositor<S> {
-        MapCompositor { renderer: MapRenderer::new(), mark, model }
+        MapCompositor {
+            renderer: MapRenderer::new(),
+            mark,
+            model,
+        }
     }
 }
 
 /// Encodes the map's frame for the slot tagged `mark`, if it is laid out this frame.
-pub fn encode_map<S: 'static>(renderer: &mut MapRenderer, f: &mut Frame<'_, S>, mark: u32, model: fn(&S) -> &MapModel) {
-    let Some(slot) = f.effect_slot(mark).map(|s| Slot { rect: s.rect, scale: s.scale }) else { return };
+pub fn encode_map<S: 'static>(
+    renderer: &mut MapRenderer,
+    f: &mut Frame<'_, S>,
+    mark: u32,
+    model: fn(&S) -> &MapModel,
+) {
+    let Some(slot) = f.effect_slot(mark).map(|s| Slot {
+        rect: s.rect,
+        scale: s.scale,
+    }) else {
+        return;
+    };
     let key = f.device_key();
     let target = f.size;
-    renderer.encode(f.device, f.queue, f.encoder, key, model(&f.rt.state), slot, target);
+    renderer.encode(
+        f.device,
+        f.queue,
+        f.encoder,
+        key,
+        model(&f.rt.state),
+        slot,
+        target,
+    );
 }
 
 impl<S: 'static> Compositor<S> for MapCompositor<S> {

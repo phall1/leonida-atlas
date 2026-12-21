@@ -1,7 +1,10 @@
 //! The map in a Rune view: the effect slot the renderer paints, the labels over it as Rune
 //! text, and the gesture handlers that drive the [`MapModel`].
 
-use rune::{Drag, El, MagnifyEvent, Phase, PointerButton, PointerEvent, RotateEvent, TextStyle, Tx, WheelEvent, el, text};
+use rune::{
+    Drag, El, MagnifyEvent, Phase, PointerButton, PointerEvent, RotateEvent, TextStyle, Tx,
+    WheelEvent, el, text,
+};
 
 use crate::labels::{self, Label};
 use crate::model::MapModel;
@@ -17,7 +20,12 @@ pub fn map_view<S: 'static>(model: &MapModel, mark: u32, lens: fn(&mut S) -> &mu
     let frame = model.layout();
     let placed = labels::layout(&model.scene, &model.index(), &model.camera, &frame);
     let palette = model.scene.palette;
-    let mut root = el().key("atlas-map").w_full().h_full().clip_soft(0.0).child(rune::effect(mark).key(SLOT_KEY).w_full().h_full());
+    let mut root = el()
+        .key("atlas-map")
+        .w_full()
+        .h_full()
+        .clip_soft(0.0)
+        .child(rune::effect(mark).key(SLOT_KEY).w_full().h_full());
     for label in &placed {
         root = root.child(label_el(label, &palette));
     }
@@ -30,7 +38,13 @@ fn handlers<S: 'static>(root: El, lens: fn(&mut S) -> &mut MapModel) -> El {
         .pointer_buttons([PointerButton::Secondary])
         .on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| drag(lens(s), d, tx))
         .on_wheel(move |s: &mut S, ev: WheelEvent, _: &mut Tx| {
-            lens(s).wheel(f64::from(ev.dx), f64::from(ev.dy), f64::from(ev.x), f64::from(ev.y), ev.touch);
+            lens(s).wheel(
+                f64::from(ev.dx),
+                f64::from(ev.dy),
+                f64::from(ev.x),
+                f64::from(ev.y),
+                ev.touch,
+            );
             true
         })
         .on_magnify(move |s: &mut S, ev: MagnifyEvent, _: &mut Tx| {
@@ -53,7 +67,11 @@ fn drag(m: &mut MapModel, d: &Drag, tx: &Tx) {
     match d.phase {
         Phase::Down => {
             let mods = tx.mods();
-            m.press(x, y, tx.button() == PointerButton::Secondary || mods.ctrl || mods.shift);
+            m.press(
+                x,
+                y,
+                tx.button() == PointerButton::Secondary || mods.ctrl || mods.shift,
+            );
         }
         Phase::Move => m.drag_to(x, y),
         Phase::Up if d.cancelled() => m.release(x, y, [0.0; 2], 0, d.touch()),
@@ -66,16 +84,31 @@ fn label_el(l: &Label, palette: &MapPalette) -> El {
     let (size, weight, halo) = l.style.metrics();
     let paint = l.style.paint(palette);
     let color = paint.color.with_alpha(paint.color.a * l.alpha).rune();
-    let mut t = text(&*l.text).font(TextStyle::new(size, weight)).color(color).nowrap();
+    let mut t = text(&*l.text)
+        .font(TextStyle::new(size, weight))
+        .color(color)
+        .nowrap();
     if halo > 0.0 {
         let h = paint.halo.with_alpha(paint.halo.a * l.alpha).rune();
         let r = halo * 0.55;
-        for (dx, dy) in [(r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r), (r, r), (-r, -r), (r, -r), (-r, r)] {
+        for (dx, dy) in [
+            (r, 0.0),
+            (-r, 0.0),
+            (0.0, r),
+            (0.0, -r),
+            (r, r),
+            (-r, -r),
+            (r, -r),
+            (-r, r),
+        ] {
             t = t.text_shadow(dx, dy, 0.0, h);
         }
         t = t.text_shadow(0.0, 0.0, halo, h);
     }
     // Keyed by text, so a label that stays keeps its element as the map moves.
-    el().key(format!("atlas-map/label/{:?}/{}", l.style, l.text)).absolute(l.x as f32, l.y as f32).size(l.w as f32, l.h as f32).center().child(t)
+    el().key(format!("atlas-map/label/{:?}/{}", l.style, l.text))
+        .absolute(l.x as f32, l.y as f32)
+        .size(l.w as f32, l.h as f32)
+        .center()
+        .child(t)
 }
-

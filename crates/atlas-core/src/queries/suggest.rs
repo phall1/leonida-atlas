@@ -2,9 +2,9 @@
 
 use crate::atlas::Atlas;
 use crate::model::{Category, Point};
-use crate::queries::things::{VehicleHit, VehicleParams, STOP_VEHICLE};
-use crate::queries::{check_range, check_words, PlaceHit};
-use crate::text::{query_tokens, stem, tokenize, INTENTS};
+use crate::queries::things::{STOP_VEHICLE, VehicleHit, VehicleParams};
+use crate::queries::{PlaceHit, check_range, check_words};
+use crate::text::{INTENTS, query_tokens, stem, tokenize};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -60,11 +60,24 @@ impl<'a> Picks<'a> {
         if category.count.0 == 0.0 || !self.seen.insert(category.id.as_str()) {
             return;
         }
-        self.list.push(Pick { category, title: title.to_owned(), why: why.to_owned() });
+        self.list.push(Pick {
+            category,
+            title: title.to_owned(),
+            why: why.to_owned(),
+        });
     }
 }
 
-const FAST_WORDS: [&str; 8] = ["fast", "quick", "super", "exotic", "best", "nice", "expensive", "luxury"];
+const FAST_WORDS: [&str; 8] = [
+    "fast",
+    "quick",
+    "super",
+    "exotic",
+    "best",
+    "nice",
+    "expensive",
+    "luxury",
+];
 
 impl Atlas {
     pub fn suggest(&self, params: &SuggestParams) -> SuggestResult {
@@ -82,14 +95,27 @@ impl Atlas {
             })
             .collect();
         let vehicles = self.suggested_vehicles(params, &tokens, wants_vehicles);
-        SuggestResult { goal: params.goal.clone(), options, vehicles }
+        SuggestResult {
+            goal: params.goal.clone(),
+            options,
+            vehicles,
+        }
     }
 
     /// Intents by how many of their words the goal uses, then matching categories.
     fn pick_categories(&self, goal: &str, tokens: &HashSet<String>) -> (Vec<Pick<'_>>, bool) {
         let mut intents: Vec<(usize, &crate::text::Intent)> = INTENTS
             .iter()
-            .map(|intent| (intent.words.iter().filter(|w| tokens.contains(&stem(w))).count(), intent))
+            .map(|intent| {
+                (
+                    intent
+                        .words
+                        .iter()
+                        .filter(|w| tokens.contains(&stem(w)))
+                        .count(),
+                    intent,
+                )
+            })
             .filter(|(hits, _)| *hits > 0)
             .collect();
         intents.sort_by_key(|&(hits, _)| std::cmp::Reverse(hits));
@@ -101,7 +127,13 @@ impl Atlas {
                 picks.add(self.category(id), intent.title, intent.why);
             }
             for layer in intent.layers {
-                let in_layer = self.lookup.categories.iter().map(|&i| &self.data.categories[i]).filter(|c| c.layer == *layer).take(4);
+                let in_layer = self
+                    .lookup
+                    .categories
+                    .iter()
+                    .map(|&i| &self.data.categories[i])
+                    .filter(|c| c.layer == *layer)
+                    .take(4);
                 for category in in_layer {
                     picks.add(Some(category), intent.title, intent.why);
                 }
@@ -116,7 +148,12 @@ impl Atlas {
     }
 
     /// Vehicles the goal names; else spawnable ones (super cars for "fast").
-    fn suggested_vehicles(&self, params: &SuggestParams, tokens: &HashSet<String>, wants_vehicles: bool) -> Vec<VehicleHit> {
+    fn suggested_vehicles(
+        &self,
+        params: &SuggestParams,
+        tokens: &HashSet<String>,
+        wants_vehicles: bool,
+    ) -> Vec<VehicleHit> {
         let named = self.vehicles(&VehicleParams {
             q: Some(params.goal.clone()),
             only_spawnable: Some(true),
@@ -127,7 +164,9 @@ impl Atlas {
         let is_named = named.vehicles.iter().any(|v| {
             tokenize(&format!("{} {}", v.vehicle.name, v.vehicle.model))
                 .iter()
-                .any(|w| w.len() > 2 && tokens.contains(&stem(w)) && !STOP_VEHICLE.contains(&w.as_str()))
+                .any(|w| {
+                    w.len() > 2 && tokens.contains(&stem(w)) && !STOP_VEHICLE.contains(&w.as_str())
+                })
         });
         if is_named {
             return named.vehicles;

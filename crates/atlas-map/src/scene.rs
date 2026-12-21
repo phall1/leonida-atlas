@@ -95,7 +95,10 @@ pub struct MapLine {
 impl MapLine {
     /// A route in the palette's route colours.
     pub fn route(points: impl Into<Arc<[[f64; 2]]>>) -> MapLine {
-        MapLine { points: points.into(), paint: None }
+        MapLine {
+            points: points.into(),
+            paint: None,
+        }
     }
 
     /// The box around its points; None when it has none.
@@ -154,7 +157,11 @@ impl MapScene {
 
     /// The box around every route's points, for framing them; None when there are none.
     pub fn route_bounds(&self) -> Option<Bounds> {
-        Bounds::around(self.routes.iter().flat_map(|l| l.points.iter().map(|p| (p[0], p[1]))))
+        Bounds::around(
+            self.routes
+                .iter()
+                .flat_map(|l| l.points.iter().map(|p| (p[0], p[1]))),
+        )
     }
 
     /// The camera's limits: the basemap's island with a margin of sea.
@@ -184,10 +191,17 @@ impl PointIndex {
         let mut cells: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
         let mut by_id = HashMap::with_capacity(points.len());
         for (i, p) in points.iter().enumerate() {
-            cells.entry((cell(p.x), cell(p.y))).or_default().push(i as u32);
+            cells
+                .entry((cell(p.x), cell(p.y)))
+                .or_default()
+                .push(i as u32);
             by_id.entry(p.id).or_insert(i as u32);
         }
-        PointIndex { cells, by_id, source: Arc::clone(points) }
+        PointIndex {
+            cells,
+            by_id,
+            source: Arc::clone(points),
+        }
     }
 
     /// Whether this index was built from `points`.
@@ -204,8 +218,15 @@ impl PointIndex {
     pub fn within(&self, b: &Bounds) -> impl Iterator<Item = u32> + '_ {
         let (x0, x1, y0, y1) = (cell(b.min_x), cell(b.max_x), cell(b.min_y), cell(b.max_y));
         let span = i64::from(x1 - x0 + 1) * i64::from(y1 - y0 + 1);
-        let (x1, y1) = if span > 4000 { (x0 - 1, y0 - 1) } else { (x1, y1) };
-        (x0..=x1).flat_map(move |x| (y0..=y1).filter_map(move |y| self.cells.get(&(x, y)))).flatten().copied()
+        let (x1, y1) = if span > 4000 {
+            (x0 - 1, y0 - 1)
+        } else {
+            (x1, y1)
+        };
+        (x0..=x1)
+            .flat_map(move |x| (y0..=y1).filter_map(move |y| self.cells.get(&(x, y))))
+            .flatten()
+            .copied()
     }
 }
 
@@ -217,8 +238,18 @@ mod tests {
     fn route_bounds_cover_every_route() {
         let mut scene = MapScene::default();
         assert_eq!(scene.route_bounds(), None);
-        scene.routes = vec![MapLine::route(vec![[0.0, 5.0], [10.0, -2.0]]), MapLine::route(vec![[-4.0, 1.0]])].into();
-        assert_eq!(scene.route_bounds(), Some(Bounds::new(-4.0, -2.0, 10.0, 5.0)));
-        assert_eq!(scene.routes[0].bounds(), Some(Bounds::new(0.0, -2.0, 10.0, 5.0)));
+        scene.routes = vec![
+            MapLine::route(vec![[0.0, 5.0], [10.0, -2.0]]),
+            MapLine::route(vec![[-4.0, 1.0]]),
+        ]
+        .into();
+        assert_eq!(
+            scene.route_bounds(),
+            Some(Bounds::new(-4.0, -2.0, 10.0, 5.0))
+        );
+        assert_eq!(
+            scene.routes[0].bounds(),
+            Some(Bounds::new(0.0, -2.0, 10.0, 5.0))
+        );
     }
 }

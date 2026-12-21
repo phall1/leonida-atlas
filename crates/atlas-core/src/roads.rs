@@ -49,7 +49,11 @@ impl MinHeap {
                 break;
             }
             let r = l + 1;
-            let c = if r < n && self.keys[r] < self.keys[l] { r } else { l };
+            let c = if r < n && self.keys[r] < self.keys[l] {
+                r
+            } else {
+                l
+            };
             if self.keys[c] >= last_key {
                 break;
             }
@@ -107,17 +111,40 @@ impl Roads {
     pub fn new(graph: &RoadGraphData) -> Roads {
         let n = graph.xy.len() / 2;
         let x: Vec<f64> = (0..n).map(|i| f64::from(graph.xy[2 * i]) / 10.0).collect();
-        let y: Vec<f64> = (0..n).map(|i| f64::from(graph.xy[2 * i + 1]) / 10.0).collect();
+        let y: Vec<f64> = (0..n)
+            .map(|i| f64::from(graph.xy[2 * i + 1]) / 10.0)
+            .collect();
         let mut grid: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
         for i in 0..n {
-            grid.entry((cell(x[i]), cell(y[i]))).or_default().push(i as u32);
+            grid.entry((cell(x[i]), cell(y[i])))
+                .or_default()
+                .push(i as u32);
         }
-        let linked = (0..n).map(|u| graph.offsets[u + 1] > graph.offsets[u]).collect();
+        let linked = (0..n)
+            .map(|u| graph.offsets[u + 1] > graph.offsets[u])
+            .collect();
         let (offsets, targets) = both_directions(graph, n);
         let lengths = edge_lengths(&x, &y, &offsets, &targets);
         let component = components(&offsets, &targets);
-        let scratch = Scratch { g: vec![0.0; n], h: vec![0.0; n], prev: vec![-1; n], seen: vec![0; n], closed: vec![0; n], generation: 0 };
-        Roads { x, y, linked, offsets, targets, lengths, component, grid, scratch: Mutex::new(scratch) }
+        let scratch = Scratch {
+            g: vec![0.0; n],
+            h: vec![0.0; n],
+            prev: vec![-1; n],
+            seen: vec![0; n],
+            closed: vec![0; n],
+            generation: 0,
+        };
+        Roads {
+            x,
+            y,
+            linked,
+            offsets,
+            targets,
+            lengths,
+            component,
+            grid,
+            scratch: Mutex::new(scratch),
+        }
     }
 
     pub fn node_count(&self) -> usize {
@@ -134,7 +161,12 @@ impl Roads {
                     if i.abs().max(j.abs()) != ring {
                         continue;
                     }
-                    self.scan_cell((cx.saturating_add(i), cy.saturating_add(j)), px, py, &mut best);
+                    self.scan_cell(
+                        (cx.saturating_add(i), cy.saturating_add(j)),
+                        px,
+                        py,
+                        &mut best,
+                    );
                 }
             }
             // Anything in a further ring is at least ring * CELL away.
@@ -146,7 +178,9 @@ impl Roads {
     }
 
     fn scan_cell(&self, key: (i32, i32), px: f64, py: f64, best: &mut Option<(u32, f64)>) {
-        let Some(nodes) = self.grid.get(&key) else { return };
+        let Some(nodes) = self.grid.get(&key) else {
+            return;
+        };
         for &node in nodes {
             if !self.linked[node as usize] {
                 continue;
@@ -165,7 +199,10 @@ impl Roads {
         if self.component[start as usize] != self.component[goal as usize] {
             return None;
         }
-        let mut s = self.scratch.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut s = self
+            .scratch
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let generation = next_generation(&mut s);
         self.search(&mut s, generation, start as usize, goal as usize);
         if s.seen[goal as usize] != generation {
@@ -206,7 +243,14 @@ impl Roads {
         }
     }
 
-    fn relax(&self, s: &mut Scratch, generation: u32, u: usize, goal: (f64, f64), heap: &mut MinHeap) {
+    fn relax(
+        &self,
+        s: &mut Scratch,
+        generation: u32,
+        u: usize,
+        goal: (f64, f64),
+        heap: &mut MinHeap,
+    ) {
         let gu = s.g[u];
         for e in self.offsets[u] as usize..self.offsets[u + 1] as usize {
             let v = self.targets[e] as usize;
@@ -250,7 +294,8 @@ fn both_directions(graph: &RoadGraphData, n: usize) -> (Vec<u32>, Vec<u32>) {
     }
     let mut targets = vec![0u32; 2 * graph.targets.len()];
     let mut cursor = offsets.clone();
-    let out_edges = |u: usize| &graph.targets[graph.offsets[u] as usize..graph.offsets[u + 1] as usize];
+    let out_edges =
+        |u: usize| &graph.targets[graph.offsets[u] as usize..graph.offsets[u + 1] as usize];
     for u in 0..n {
         for &v in out_edges(u) {
             targets[cursor[u] as usize] = v;
@@ -317,7 +362,12 @@ pub fn simplify(points: &[[f64; 2]], tolerance: f64) -> Vec<[f64; 2]> {
             stack.push((index, b));
         }
     }
-    points.iter().zip(keep).filter(|(_, k)| *k).map(|(p, _)| *p).collect()
+    points
+        .iter()
+        .zip(keep)
+        .filter(|(_, k)| *k)
+        .map(|(p, _)| *p)
+        .collect()
 }
 
 fn farthest(points: &[[f64; 2]], a: usize, b: usize) -> (usize, f64) {
@@ -344,12 +394,20 @@ mod tests {
     #[test]
     fn simplify_keeps_corners_and_drops_collinear_points() {
         let line = [[0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [2.0, 5.0]];
-        assert_eq!(simplify(&line, 0.5), vec![[0.0, 0.0], [2.0, 0.0], [2.0, 5.0]]);
+        assert_eq!(
+            simplify(&line, 0.5),
+            vec![[0.0, 0.0], [2.0, 0.0], [2.0, 5.0]]
+        );
     }
 
     #[test]
     fn far_off_points_find_no_node_without_overflowing() {
-        let graph = RoadGraphData { xy: vec![0, 0, 100, 0], offsets: vec![0, 1, 1], targets: vec![1], ..RoadGraphData::default() };
+        let graph = RoadGraphData {
+            xy: vec![0, 0, 100, 0],
+            offsets: vec![0, 1, 1],
+            targets: vec![1],
+            ..RoadGraphData::default()
+        };
         let roads = Roads::new(&graph);
         assert_eq!(roads.nearest_node(1.0, 0.0).map(|(node, _)| node), Some(0));
         for far in [f64::MAX, f64::MIN, 1e300, f64::INFINITY, f64::NEG_INFINITY] {

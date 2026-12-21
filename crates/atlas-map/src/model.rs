@@ -142,7 +142,15 @@ impl MapModel {
     /// What lies under CSS pixel (x, y), within `slack` px.
     pub fn pick(&self, x: f64, y: f64, slack: f64) -> Option<Hit> {
         let layout = self.layout();
-        pick(&self.scene, &self.index(), &self.camera, &layout.hidden, &layout.markers, [x, y], slack)
+        pick(
+            &self.scene,
+            &self.index(),
+            &self.camera,
+            &layout.hidden,
+            &layout.markers,
+            [x, y],
+            slack,
+        )
     }
 
     /// Whether a gesture, a glide or a flight is moving the camera.
@@ -166,7 +174,9 @@ impl MapModel {
         if self.placed || self.camera.width < 2.0 {
             return;
         }
-        let Some(b) = self.scene.basemap.as_ref().map(|b| b.bounds) else { return };
+        let Some(b) = self.scene.basemap.as_ref().map(|b| b.bounds) else {
+            return;
+        };
         self.camera = self.camera.fit(&b, self.padding, 19.5);
         self.placed = true;
     }
@@ -196,7 +206,10 @@ impl MapModel {
 
     /// Flies to the view that fits `bounds` (grown by `margin` metres), no closer than `max_zoom`.
     pub fn fit(&mut self, bounds: &Bounds, margin: f64, max_zoom: f64, seconds: f64) {
-        let to = self.camera.fit(&bounds.grow(margin), self.padding, max_zoom).with_pitch(self.camera.pitch);
+        let to = self
+            .camera
+            .fit(&bounds.grow(margin), self.padding, max_zoom)
+            .with_pitch(self.camera.pitch);
         self.animate(to, seconds);
     }
 
@@ -223,9 +236,16 @@ impl MapModel {
         self.fling = None;
         let from = self.camera;
         let to = self.clamp(to);
-        let dist_px = (to.x - from.x).hypot(to.y - from.y) * scale_at(from.zoom).min(scale_at(to.zoom));
+        let dist_px =
+            (to.x - from.x).hypot(to.y - from.y) * scale_at(from.zoom).min(scale_at(to.zoom));
         let bump = (dist_px / from.width.max(1.0)).log2().clamp(0.0, 2.5);
-        self.flight = Some(Flight { from, to, start: None, duration: (seconds * (1.0 + bump * 0.15)).max(1e-3), bump });
+        self.flight = Some(Flight {
+            from,
+            to,
+            start: None,
+            duration: (seconds * (1.0 + bump * 0.15)).max(1e-3),
+            bump,
+        });
         self.placed = true;
     }
 
@@ -247,7 +267,9 @@ impl MapModel {
             }
             return true;
         }
-        let Some(fling) = self.fling.as_mut() else { return false };
+        let Some(fling) = self.fling.as_mut() else {
+            return false;
+        };
         let last = fling.last.replace(now).unwrap_or(now - 1.0 / 60.0);
         // A stale clock (the first frame after rest) steps one frame, not the whole pause.
         let dt = match (now - last) * 1000.0 {
@@ -274,12 +296,20 @@ impl MapModel {
         // A press catches the map mid-glide, like a thumb on a spinning list.
         self.stop();
         let mode = if turn { DragMode::Turn } else { DragMode::Pan };
-        self.grab = Some(Grab { mode, ground: self.camera.unproject(x, y), start: [x, y], camera: self.camera, moved: false });
+        self.grab = Some(Grab {
+            mode,
+            ground: self.camera.unproject(x, y),
+            start: [x, y],
+            camera: self.camera,
+            moved: false,
+        });
     }
 
     /// The pointer moved to (x, y) while pressed.
     pub fn drag_to(&mut self, x: f64, y: f64) {
-        let Some(grab) = self.grab.as_mut() else { return };
+        let Some(grab) = self.grab.as_mut() else {
+            return;
+        };
         let (dx, dy) = (x - grab.start[0], y - grab.start[1]);
         grab.moved |= dx.hypot(dy) > TAP_SLOP;
         if !grab.moved {
@@ -288,7 +318,9 @@ impl MapModel {
         let grab = *grab;
         self.hovered = None;
         self.camera = match grab.mode {
-            DragMode::Pan => self.clamp(self.camera.keep_under(grab.ground[0], grab.ground[1], x, y)),
+            DragMode::Pan => {
+                self.clamp(self.camera.keep_under(grab.ground[0], grab.ground[1], x, y))
+            }
             DragMode::Turn => {
                 let (cx, cy) = (self.camera.width / 2.0, self.camera.height / 2.0);
                 let turned = grab.camera.with_pitch(grab.camera.pitch - dy * TILT_PER_PX);
@@ -342,7 +374,10 @@ impl MapModel {
     /// A pinch: scale by `1 + delta` around (x, y).
     pub fn magnify(&mut self, delta: f64, x: f64, y: f64) {
         self.stop();
-        self.camera = self.clamp(self.camera.zoom_around((1.0 + delta).max(0.01).log2(), x, y));
+        self.camera = self.clamp(
+            self.camera
+                .zoom_around((1.0 + delta).max(0.01).log2(), x, y),
+        );
     }
 
     /// A two-finger turn of `degrees` (positive counterclockwise) around (x, y).
@@ -365,14 +400,23 @@ impl MapModel {
 }
 
 fn ease(t: f64) -> f64 {
-    if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0 }
+    if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+    }
 }
 
 fn flight_at(f: &Flight, e: f64) -> Camera {
     let (a, b) = (f.from, f.to);
     let lerp = |x: f64, y: f64| x + (y - x) * e;
-    Camera { x: lerp(a.x, b.x), y: lerp(a.y, b.y), pitch: lerp(a.pitch, b.pitch), ..a }
-        .with_zoom(lerp(a.zoom, b.zoom) - f.bump * (PI * e).sin())
+    Camera {
+        x: lerp(a.x, b.x),
+        y: lerp(a.y, b.y),
+        pitch: lerp(a.pitch, b.pitch),
+        ..a
+    }
+    .with_zoom(lerp(a.zoom, b.zoom) - f.bump * (PI * e).sin())
     .with_bearing(a.bearing + angle_delta(a.bearing, b.bearing) * e)
 }
 
@@ -386,7 +430,10 @@ mod tests {
     fn model() -> MapModel {
         let mut m = MapModel::default();
         m.resize(400.0, 300.0);
-        m.set_basemap(Arc::new(Basemap { bounds: Bounds::new(-5000.0, -5000.0, 5000.0, 5000.0), ..Basemap::default() }));
+        m.set_basemap(Arc::new(Basemap {
+            bounds: Bounds::new(-5000.0, -5000.0, 5000.0, 5000.0),
+            ..Basemap::default()
+        }));
         m.jump(Camera::new(0.0, 0.0, 15.0, 400.0, 300.0));
         m
     }
@@ -394,14 +441,21 @@ mod tests {
     #[test]
     fn the_island_is_fitted_once_both_basemap_and_viewport_are_here() {
         let mut m = MapModel::default();
-        m.set_basemap(Arc::new(Basemap { bounds: Bounds::new(-5000.0, -5000.0, 5000.0, 5000.0), ..Basemap::default() }));
+        m.set_basemap(Arc::new(Basemap {
+            bounds: Bounds::new(-5000.0, -5000.0, 5000.0, 5000.0),
+            ..Basemap::default()
+        }));
         assert_eq!(m.camera.zoom, 11.0, "no viewport yet");
         m.resize(400.0, 300.0);
         let p = m.camera.project(5000.0, 5000.0).unwrap();
         assert!(p[0] <= 400.5 && p[1] >= -0.5, "the island fits: {p:?}");
         let fitted = m.camera;
         m.resize(500.0, 300.0);
-        assert_eq!((m.camera.x, m.camera.zoom), (fitted.x, fitted.zoom), "a resize keeps the camera");
+        assert_eq!(
+            (m.camera.x, m.camera.zoom),
+            (fitted.x, fitted.zoom),
+            "a resize keeps the camera"
+        );
     }
 
     #[test]
@@ -427,10 +481,25 @@ mod tests {
     #[test]
     fn a_tap_reports_the_place_under_it_and_a_double_click_zooms_in() {
         let mut m = model();
-        m.scene.points = vec![MapPoint { id: 42, x: 0.0, y: 0.0, color: Rgba::hex(0xffffff), layer: 0, priority: 0, label: "Bank".into() }].into();
+        m.scene.points = vec![MapPoint {
+            id: 42,
+            x: 0.0,
+            y: 0.0,
+            color: Rgba::hex(0xffffff),
+            layer: 0,
+            priority: 0,
+            label: "Bank".into(),
+        }]
+        .into();
         m.press(203.0, 150.0, false);
         m.release(203.0, 150.0, [0.0; 2], 1, false);
-        assert!(matches!(m.take_events()[..], [MapEvent::Tap { hit: Some(Hit::Point(42)), .. }]));
+        assert!(matches!(
+            m.take_events()[..],
+            [MapEvent::Tap {
+                hit: Some(Hit::Point(42)),
+                ..
+            }]
+        ));
         m.press(50.0, 50.0, false);
         m.release(50.0, 50.0, [0.0; 2], 2, false);
         let mut t = 0.0;
@@ -478,7 +547,11 @@ mod tests {
         while m.step(t) {
             t += 0.05;
         }
-        assert!((m.camera.x - 1000.0).abs() < 1e-6 && (m.camera.y - 2000.0).abs() < 1e-6 && m.camera.zoom == 16.0);
+        assert!(
+            (m.camera.x - 1000.0).abs() < 1e-6
+                && (m.camera.y - 2000.0).abs() < 1e-6
+                && m.camera.zoom == 16.0
+        );
         m.fly_to(90_000.0, 0.0, 16.0, 0.1);
         while m.step(t) {
             t += 0.05;

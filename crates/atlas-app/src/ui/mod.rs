@@ -32,7 +32,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             }
         })
         .child(stage(s, k));
-    root = root.child(if desktop { side_panel(s, k, h) } else { bottom_sheet(s, k, h) });
+    root = root.child(if desktop {
+        side_panel(s, k, h)
+    } else {
+        bottom_sheet(s, k, h)
+    });
     root = root.child(hud(s, k));
     if s.picking_me {
         root = root.child(pill(k, "Tap where you are", desktop, w));
@@ -49,11 +53,20 @@ fn stage(s: &State, k: K) -> El {
         Mode::Map => map_view(&s.map, MAP_MARK, |s: &mut State| &mut s.map),
         Mode::World => world_slot(s, k),
     };
-    el().key("stage").absolute(0.0, 0.0).w_full().h_full().fill(s.map.scene.palette.water.rune()).child(inner)
+    el().key("stage")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .fill(s.map.scene.palette.water.rune())
+        .child(inner)
 }
 
 fn world_slot(s: &State, k: K) -> El {
-    let hint = if s.world.drone() { "Drone: WASD to fly, Space and C up and down, drag to look, V for orbit" } else { "Drag to move, right-drag to turn, scroll to zoom, V for drone" };
+    let hint = if s.world.drone() {
+        "Drone: WASD to fly, Space and C up and down, drag to look, V for orbit"
+    } else {
+        "Drag to move, right-drag to turn, scroll to zoom, V for drone"
+    };
     el().w_full()
         .h_full()
         .child(
@@ -63,41 +76,81 @@ fn world_slot(s: &State, k: K) -> El {
                 .h_full()
                 .label("The 3D world")
                 .pointer_buttons([PointerButton::Secondary])
-                .on_drag(|s: &mut State, d: &mut Drag, tx: &mut Tx| s.world.on_drag(d, tx.button() == PointerButton::Secondary))
+                .on_drag(|s: &mut State, d: &mut Drag, tx: &mut Tx| {
+                    s.world.on_drag(d, tx.button() == PointerButton::Secondary)
+                })
                 .on_wheel(|s: &mut State, e, _| s.world.on_wheel(&e))
                 .on_magnify(|s: &mut State, e, _| s.world.on_magnify(&e))
                 .on_rotate(|s: &mut State, e, _| s.world.on_rotate(&e)),
         )
-        .child(text(hint).font(k.small()).color(k.ui.text3).pin(None, None, Some(16.0), Some(16.0)).px(10.0).py(6.0).radius(k.radii().panel).fill(k.ui.sheet.alpha(0.82)))
+        .child(
+            text(hint)
+                .font(k.small())
+                .color(k.ui.text3)
+                .pin(None, None, Some(16.0), Some(16.0))
+                .px(10.0)
+                .py(6.0)
+                .radius(k.radii().panel)
+                .fill(k.ui.sheet.alpha(0.82)),
+        )
 }
 
 /// The search field and the button beside it: where the player says where they are.
 fn search_row(s: &State, k: K, desktop: bool) -> El {
     let hgt = if desktop { 44.0 } else { 48.0 };
-    let field = text_input(&s.search, if desktop { k.label() } else { k.style(2, Weight::Body) })
-        .key("search")
-        .label("Search Leonida")
-        .placeholder("Search Leonida", k.ui.muted)
-        .color(k.ui.text)
-        .grow(1.0)
-        .pl(42.0)
-        .pr(36.0)
-        .on_edit(|s: &mut State| &mut s.search)
-        .on_input_change(|s: &mut State, _: &mut Tx| s.typed())
-        .on_input_key(|s: &mut State, e: &rune::KeyEvent, tx: &mut Tx| {
-            if e.key != rune::Key::Escape {
-                return false;
-            }
-            tx.blur();
-            s.go_back();
-            true
-        })
-        .on_submit(|s: &mut State, _| s.submit());
+    let field = text_input(
+        &s.search,
+        if desktop {
+            k.label()
+        } else {
+            k.style(2, Weight::Body)
+        },
+    )
+    .key("search")
+    .label("Search Leonida")
+    .placeholder("Search Leonida", k.ui.muted)
+    .color(k.ui.text)
+    .grow(1.0)
+    .pl(42.0)
+    .pr(36.0)
+    .on_edit(|s: &mut State| &mut s.search)
+    .on_input_change(|s: &mut State, _: &mut Tx| s.typed())
+    .on_input_key(|s: &mut State, e: &rune::KeyEvent, tx: &mut Tx| {
+        if e.key != rune::Key::Escape {
+            return false;
+        }
+        tx.blur();
+        s.go_back();
+        true
+    })
+    .on_submit(|s: &mut State, _| s.submit());
     let clear = if s.search.text.is_empty() {
-        let hint = if desktop { text("/").font(k.small()).color(k.ui.subtle).px(6.0).py(1.0).radius(k.radii().tag).border(1.0, k.ui.rule) } else { el() };
-        el().pin(None, Some((hgt - 20.0) / 2.0), Some(10.0), None).child(hint).a11y_hidden()
+        let hint = if desktop {
+            text("/")
+                .font(k.small())
+                .color(k.ui.subtle)
+                .px(6.0)
+                .py(1.0)
+                .radius(k.radii().tag)
+                .border(1.0, k.ui.rule)
+        } else {
+            el()
+        };
+        el().pin(None, Some((hgt - 20.0) / 2.0), Some(10.0), None)
+            .child(hint)
+            .a11y_hidden()
     } else {
-        el().key("search/clear").pin(None, Some((hgt - 28.0) / 2.0), Some(6.0), None).size(28.0, 28.0).center().radius(14.0).hover_fill(k.ui.rule_soft).role("button").label("Clear").focusable(true).on_press(|s: &mut State| s.home()).child(glyph(&icons::CLOSE, 14.0, k.ui.muted))
+        el().key("search/clear")
+            .pin(None, Some((hgt - 28.0) / 2.0), Some(6.0), None)
+            .size(28.0, 28.0)
+            .center()
+            .radius(14.0)
+            .hover_fill(k.ui.rule_soft)
+            .role("button")
+            .label("Clear")
+            .focusable(true)
+            .on_press(|s: &mut State| s.home())
+            .child(glyph(&icons::CLOSE, 14.0, k.ui.muted))
     };
     let field_box = row()
         .key("search/box")
@@ -108,10 +161,18 @@ fn search_row(s: &State, k: K, desktop: bool) -> El {
         .fill(k.ui.raised)
         .border(1.0, k.ui.rule)
         .focus_within_ring(2.0, 0.0, k.ui.rule_focus)
-        .child(el().absolute(13.0, (hgt - 18.0) / 2.0).child(glyph(&icons::SEARCH, 18.0, k.ui.muted)))
+        .child(el().absolute(13.0, (hgt - 18.0) / 2.0).child(glyph(
+            &icons::SEARCH,
+            18.0,
+            k.ui.muted,
+        )))
         .child(field)
         .child(clear);
-    let me_label = if s.me.is_some() { "Move your position" } else { "Set your position" };
+    let me_label = if s.me.is_some() {
+        "Move your position"
+    } else {
+        "Set your position"
+    };
     let me_on = s.picking_me;
     let me = el()
         .key("me")
@@ -119,26 +180,66 @@ fn search_row(s: &State, k: K, desktop: bool) -> El {
         .center()
         .radius(k.radii().plate + 4.0)
         .fill(if me_on { k.ui.signal } else { k.ui.raised })
-        .hover_fill(if me_on { k.ui.signal_hover } else { k.ui.raised_hover })
+        .hover_fill(if me_on {
+            k.ui.signal_hover
+        } else {
+            k.ui.raised_hover
+        })
         .border(1.0, k.ui.rule)
         .role("button")
         .checked(me_on)
         .label(me_label)
         .focusable(true)
         .on_press(|s: &mut State| s.toggle_pick_me())
-        .child(glyph(&icons::LOCATE, 20.0, if me_on { k.ui.on_signal } else if s.me.is_some() { k.ui.signal } else { k.ui.text2 }));
+        .child(glyph(
+            &icons::LOCATE,
+            20.0,
+            if me_on {
+                k.ui.on_signal
+            } else if s.me.is_some() {
+                k.ui.signal
+            } else {
+                k.ui.text2
+            },
+        ));
     row().w_full().gap(8.0).child(field_box).child(me)
 }
 
 fn wordmark(k: K) -> El {
     let mark = el().size(10.0, 10.0).radius(5.0).fill(k.ui.signal);
-    let name = row().gap(9.0).items_center().key("wordmark").role("button").label("Leonida Atlas, clear the map").focusable(true).on_press(|s: &mut State| s.home()).child(mark).child(text("LEONIDA ATLAS").font(k.display(2).tracking(1.2)).color(k.ui.text_strong));
-    let nav = row().gap(14.0).child(nav_link(k, "API", "/api/docs")).child(nav_link(k, "MCP", "/llms.txt")).child(nav_link(k, "About", "/about"));
-    row().w_full().px(4.0).items_center().child(name.grow(1.0)).child(nav)
+    let name = row()
+        .gap(9.0)
+        .items_center()
+        .key("wordmark")
+        .role("button")
+        .label("Leonida Atlas, clear the map")
+        .focusable(true)
+        .on_press(|s: &mut State| s.home())
+        .child(mark)
+        .child(
+            text("LEONIDA ATLAS")
+                .font(k.display(2).tracking(1.2))
+                .color(k.ui.text_strong),
+        );
+    let nav = row()
+        .gap(14.0)
+        .child(nav_link(k, "API", "/api/docs"))
+        .child(nav_link(k, "MCP", "/llms.txt"))
+        .child(nav_link(k, "About", "/about"));
+    row()
+        .w_full()
+        .px(4.0)
+        .items_center()
+        .child(name.grow(1.0))
+        .child(nav)
 }
 
 fn nav_link(k: K, label: &str, href: &str) -> El {
-    text(label.to_owned()).font(k.small()).color(k.ui.muted).href(href.to_owned()).role("link")
+    text(label.to_owned())
+        .font(k.small())
+        .color(k.ui.muted)
+        .href(href.to_owned())
+        .role("link")
 }
 
 fn status_line(s: &State) -> String {
@@ -147,7 +248,10 @@ fn status_line(s: &State) -> String {
         (Load::Failed(why), _) => format!("The atlas didn't load: {why}"),
         (_, Panel::Place(p)) => format!("{} open", p.detail.hit.place.name),
         (_, Panel::Entity(e)) => format!("{} open", e.entity.name),
-        (_, Panel::Results) => s.live.as_ref().map_or_else(String::new, |l| format!("{} places found", l.search.total)),
+        (_, Panel::Results) => s
+            .live
+            .as_ref()
+            .map_or_else(String::new, |l| format!("{} places found", l.search.total)),
         _ => String::new(),
     }
 }
@@ -156,16 +260,41 @@ fn status_line(s: &State) -> String {
 fn content(s: &State, k: K) -> El {
     let mut c = col().w_full().gap(18.0).pt(4.0).pb(28.0);
     if let Load::Loading(what) = &s.load {
-        c = c.child(row().px(16.0).gap(10.0).items_center().child(el().size(8.0, 8.0).radius(4.0).fill(k.ui.signal).looping(rune::LoopSpec::opacity(1.2, 0.0, 0.35, 1.0))).child(text(format!("{what}…")).font(k.label()).color(k.ui.muted)));
+        c = c.child(
+            row()
+                .px(16.0)
+                .gap(10.0)
+                .items_center()
+                .child(
+                    el().size(8.0, 8.0)
+                        .radius(4.0)
+                        .fill(k.ui.signal)
+                        .looping(rune::LoopSpec::opacity(1.2, 0.0, 0.35, 1.0)),
+                )
+                .child(text(format!("{what}…")).font(k.label()).color(k.ui.muted)),
+        );
         return c.child(kit::skeleton(k, 5));
     }
     if let Load::Failed(why) = &s.load {
-        return c.child(text(format!("The atlas didn't load ({why}). Reload to try again.")).font(k.label()).color(k.ui.danger).wrap().px(16.0).role("alert"));
+        return c.child(
+            text(format!(
+                "The atlas didn't load ({why}). Reload to try again."
+            ))
+            .font(k.label())
+            .color(k.ui.danger)
+            .wrap()
+            .px(16.0)
+            .role("alert"),
+        );
     }
     if let Some(route) = &s.route {
         c = c.child(panel::route_panel(k, route));
     }
-    let body = el().key(panel_key(&s.panel)).w_full().child(panel::body(s)).transition(rune::Transition::offset(0.0, 10.0));
+    let body = el()
+        .key(panel_key(&s.panel))
+        .w_full()
+        .child(panel::body(s))
+        .transition(rune::Transition::offset(0.0, 10.0));
     c.child(body).child(fine_print(k))
 }
 
@@ -201,14 +330,33 @@ fn side_panel(s: &State, k: K, h: f32) -> El {
         .clip_rounded(r)
         .role("complementary")
         .label("Search and places")
-        .child(col().w_full().padding(12.0).gap(14.0).child(wordmark(k)).child(search_row(s, k, true)))
+        .child(
+            col()
+                .w_full()
+                .padding(12.0)
+                .gap(14.0)
+                .child(wordmark(k))
+                .child(search_row(s, k, true)),
+        )
         .child(el().w_full().h(1.0).fill(k.ui.rule_soft))
-        .child(col().key("panel/scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).child(content(s, k)))
+        .child(
+            col()
+                .key("panel/scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .child(content(s, k)),
+        )
         .child(live_status(s))
 }
 
 fn live_status(s: &State) -> El {
-    text(status_line(s)).role("status").live_region(rune::LiveRegion::Polite).size(1.0, 1.0).opacity(0.0)
+    text(status_line(s))
+        .role("status")
+        .live_region(rune::LiveRegion::Polite)
+        .size(1.0, 1.0)
+        .opacity(0.0)
 }
 
 /// The phone's sheet: the handle and search row always show; drag the top to move it.
@@ -226,7 +374,11 @@ fn bottom_sheet(s: &State, k: K, h: f32) -> El {
         .h(26.0)
         .center()
         .role("button")
-        .label(if s.sheet == Snap::Peek { "Show the list" } else { "Show the map" })
+        .label(if s.sheet == Snap::Peek {
+            "Show the list"
+        } else {
+            "Show the map"
+        })
         .expanded(s.sheet != Snap::Peek)
         .focusable(true)
         .on_press(|s: &mut State| s.sheet = sheet::toggle(s.sheet))
@@ -251,7 +403,16 @@ fn bottom_sheet(s: &State, k: K, h: f32) -> El {
         .role("complementary")
         .label("Search and places")
         .child(top)
-        .child(col().key("sheet/scroll").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec::default()).pb(sheet::offset(s.sheet, h, sheet::PEEK)).child(content(s, k)))
+        .child(
+            col()
+                .key("sheet/scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .pb(sheet::offset(s.sheet, h, sheet::PEEK))
+                .child(content(s, k)),
+        )
         .child(live_status(s));
     if s.sheet_drag.is_none() {
         sheet_el = sheet_el.motion(rune::Spring::new(0.44, 0.08));
@@ -281,11 +442,26 @@ fn hud(s: &State, k: K) -> El {
         Mode::Map => ("3D", &icons::CUBE, "Fly over it in 3D"),
         Mode::World => ("Map", &icons::MAP, "Back to the map"),
     };
-    let toggle = hud_button(k, "hud/3d", glyph_icon, label, aria).on_press(|s: &mut State| s.toggle_world());
-    let mut c = col().key("hud").pin(None, Some(12.0), Some(12.0), None).gap(8.0).items_end().child(toggle);
+    let toggle =
+        hud_button(k, "hud/3d", glyph_icon, label, aria).on_press(|s: &mut State| s.toggle_world());
+    let mut c = col()
+        .key("hud")
+        .pin(None, Some(12.0), Some(12.0), None)
+        .gap(8.0)
+        .items_end()
+        .child(toggle);
     if s.mode == Mode::World {
         let drone = if s.world.drone() { "Orbit" } else { "Drone" };
-        c = c.child(hud_button(k, "hud/drone", &icons::ROCKET, drone, "Switch drone and orbit (V)").on_press(|s: &mut State| s.world.toggle_drone()));
+        c = c.child(
+            hud_button(
+                k,
+                "hud/drone",
+                &icons::ROCKET,
+                drone,
+                "Switch drone and orbit (V)",
+            )
+            .on_press(|s: &mut State| s.world.toggle_drone()),
+        );
         c = c.child(hour_dial(s, k));
     }
     c
@@ -308,20 +484,44 @@ fn hud_button(k: K, key: &str, i: &'static rune::Icon, label: &str, aria: &str) 
         .label(aria.to_owned())
         .focusable(true)
         .child(glyph(i, 18.0, k.ui.text2))
-        .child(text(label.to_owned()).font(k.style(1, Weight::Emphasis)).color(k.ui.text))
+        .child(
+            text(label.to_owned())
+                .font(k.style(1, Weight::Emphasis))
+                .color(k.ui.text),
+        )
 }
 
 /// The hour of the day in 3D: tap for the next of five moods.
 fn hour_dial(s: &State, k: K) -> El {
-    const HOURS: [(f64, &str); 5] = [(7.0, "Morning"), (12.5, "Noon"), (18.7, "Golden hour"), (20.6, "Dusk"), (23.5, "Night")];
+    const HOURS: [(f64, &str); 5] = [
+        (7.0, "Morning"),
+        (12.5, "Noon"),
+        (18.7, "Golden hour"),
+        (20.6, "Dusk"),
+        (23.5, "Night"),
+    ];
     let now = s.world.hours;
-    let i = HOURS.iter().position(|(h, _)| (h - now).abs() < 0.2).unwrap_or(2);
+    let i = HOURS
+        .iter()
+        .position(|(h, _)| (h - now).abs() < 0.2)
+        .unwrap_or(2);
     let (next, _) = HOURS[(i + 1) % HOURS.len()];
-    hud_button(k, "hud/hour", &icons::CLOCK, HOURS[i].1, "Change the time of day").on_press(move |s: &mut State| s.world.set_hours(next))
+    hud_button(
+        k,
+        "hud/hour",
+        &icons::CLOCK,
+        HOURS[i].1,
+        "Change the time of day",
+    )
+    .on_press(move |s: &mut State| s.world.set_hours(next))
 }
 
 fn pill(k: K, label: &str, desktop: bool, w: f32) -> El {
-    let x = if desktop { PANEL_W + 2.0 * PANEL_MARGIN + (w - PANEL_W - 2.0 * PANEL_MARGIN) / 2.0 - 90.0 } else { w / 2.0 - 90.0 };
+    let x = if desktop {
+        PANEL_W + 2.0 * PANEL_MARGIN + (w - PANEL_W - 2.0 * PANEL_MARGIN) / 2.0 - 90.0
+    } else {
+        w / 2.0 - 90.0
+    };
     row()
         .key("picking")
         .absolute(x, 14.0)
@@ -334,11 +534,41 @@ fn pill(k: K, label: &str, desktop: bool, w: f32) -> El {
         .border(1.0, k.ui.signal)
         .shadow(6.0, 18.0, k.ui.shadow)
         .role("status")
-        .child(el().size(8.0, 8.0).radius(4.0).fill(k.ui.signal).looping(rune::LoopSpec::opacity(1.2, 0.0, 0.35, 1.0)))
-        .child(text(label.to_owned()).font(k.style(1, Weight::Emphasis)).color(k.ui.text))
+        .child(
+            el().size(8.0, 8.0)
+                .radius(4.0)
+                .fill(k.ui.signal)
+                .looping(rune::LoopSpec::opacity(1.2, 0.0, 0.35, 1.0)),
+        )
+        .child(
+            text(label.to_owned())
+                .font(k.style(1, Weight::Emphasis))
+                .color(k.ui.text),
+        )
 }
 
 fn toast_el(k: K, label: &str, desktop: bool) -> El {
-    let el_ = row().key("toast").px(16.0).h(40.0).items_center().radius(20.0).fill(k.ui.raised).border(1.0, k.ui.rule).shadow(8.0, 24.0, k.ui.shadow).role("status").child(text(label.to_owned()).font(k.style(1, Weight::Emphasis)).color(k.ui.text));
-    if desktop { el_.pin(None, None, Some(24.0), Some(24.0)) } else { row().pin(Some(0.0), Some(16.0), Some(0.0), None).justify_center().child(el_) }
+    let el_ = row()
+        .key("toast")
+        .px(16.0)
+        .h(40.0)
+        .items_center()
+        .radius(20.0)
+        .fill(k.ui.raised)
+        .border(1.0, k.ui.rule)
+        .shadow(8.0, 24.0, k.ui.shadow)
+        .role("status")
+        .child(
+            text(label.to_owned())
+                .font(k.style(1, Weight::Emphasis))
+                .color(k.ui.text),
+        );
+    if desktop {
+        el_.pin(None, None, Some(24.0), Some(24.0))
+    } else {
+        row()
+            .pin(Some(0.0), Some(16.0), Some(0.0), None)
+            .justify_center()
+            .child(el_)
+    }
 }

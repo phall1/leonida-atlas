@@ -54,7 +54,10 @@ impl TileKey {
     /// The tile's south-west corner in game metres.
     pub fn origin(self) -> [f64; 2] {
         let size = tile_size(self.level);
-        [ORIGIN[0] + f64::from(self.col) * size, ORIGIN[1] + f64::from(self.row) * size]
+        [
+            ORIGIN[0] + f64::from(self.col) * size,
+            ORIGIN[1] + f64::from(self.row) * size,
+        ]
     }
 
     pub fn size(self) -> f64 {
@@ -64,7 +67,12 @@ impl TileKey {
     /// The four tiles one level down.
     pub fn children(self) -> [TileKey; 4] {
         let (l, c, r) = (self.level + 1, self.col * 2, self.row * 2);
-        [TileKey::new(l, c, r), TileKey::new(l, c + 1, r), TileKey::new(l, c, r + 1), TileKey::new(l, c + 1, r + 1)]
+        [
+            TileKey::new(l, c, r),
+            TileKey::new(l, c + 1, r),
+            TileKey::new(l, c, r + 1),
+            TileKey::new(l, c + 1, r + 1),
+        ]
     }
 
     /// `level/col_row`, as the manifest lists tiles.
@@ -76,7 +84,11 @@ impl TileKey {
     pub fn parse(name: &str) -> Option<TileKey> {
         let (level, rest) = name.split_once('/')?;
         let (col, row) = rest.split_once('_')?;
-        Some(TileKey::new(level.parse().ok()?, col.parse().ok()?, row.parse().ok()?))
+        Some(TileKey::new(
+            level.parse().ok()?,
+            col.parse().ok()?,
+            row.parse().ok()?,
+        ))
     }
 
     /// The tile's file under a base URL: `{base}/t/{level}/{col}_{row}.bin`.
@@ -225,7 +237,10 @@ struct Quant {
 
 impl Quant {
     fn of(key: TileKey) -> Quant {
-        Quant { origin: key.origin(), size: key.size() }
+        Quant {
+            origin: key.origin(),
+            size: key.size(),
+        }
     }
     fn decode(&self, axis: usize, v: u16) -> f32 {
         (self.origin[axis] - self.size / 2.0 + f64::from(v) / 65535.0 * self.size * 2.0) as f32
@@ -255,11 +270,23 @@ pub fn decode_tile(bytes: &[u8]) -> Result<Tile, TileError> {
     let heights = (0..HEIGHTS * HEIGHTS)
         .map(|_| r.u16().map(|v| min_height + f32::from(v) / 65535.0 * span))
         .collect::<Result<Vec<_>, _>>()?;
-    let fields = r.bytes(FIELD * FIELD * FIELDS)?.iter().map(|&b| b as i8).collect();
+    let fields = r
+        .bytes(FIELD * FIELD * FIELDS)?
+        .iter()
+        .map(|&b| b as i8)
+        .collect();
     let q = Quant::of(key);
     let roads = read_roads(&mut r, &q)?;
     let buildings = read_buildings(&mut r, &q)?;
-    Ok(Tile { key, heights, min_height, max_height, fields, roads, buildings })
+    Ok(Tile {
+        key,
+        heights,
+        min_height,
+        max_height,
+        fields,
+        roads,
+        buildings,
+    })
 }
 
 fn read_roads(r: &mut Reader<'_>, q: &Quant) -> Result<Vec<Road>, TileError> {
@@ -269,9 +296,19 @@ fn read_roads(r: &mut Reader<'_>, q: &Quant) -> Result<Vec<Road>, TileError> {
         let flags = r.u8()?;
         let n = usize::from(r.u16()?);
         let points = (0..n)
-            .map(|_| Ok([q.decode(0, r.u16()?), q.decode(1, r.u16()?), f32::from(r.i16()?) / 10.0]))
+            .map(|_| {
+                Ok([
+                    q.decode(0, r.u16()?),
+                    q.decode(1, r.u16()?),
+                    f32::from(r.i16()?) / 10.0,
+                ])
+            })
             .collect::<Result<Vec<_>, TileError>>()?;
-        roads.push(Road { cls: flags & 0x7f, elevated: flags & 0x80 != 0, points });
+        roads.push(Road {
+            cls: flags & 0x7f,
+            elevated: flags & 0x80 != 0,
+            points,
+        });
     }
     Ok(roads)
 }
@@ -286,8 +323,16 @@ fn read_buildings(r: &mut Reader<'_>, q: &Quant) -> Result<Vec<Building>, TileEr
         let len = usize::from(r.u8()?);
         let name = String::from_utf8_lossy(r.bytes(len)?).into_owned();
         let n = usize::from(r.u16()?);
-        let footprint = (0..n).map(|_| Ok([q.decode(0, r.u16()?), q.decode(1, r.u16()?)])).collect::<Result<Vec<_>, TileError>>()?;
-        buildings.push(Building { z, height, kind, name, footprint });
+        let footprint = (0..n)
+            .map(|_| Ok([q.decode(0, r.u16()?), q.decode(1, r.u16()?)]))
+            .collect::<Result<Vec<_>, TileError>>()?;
+        buildings.push(Building {
+            z,
+            height,
+            kind,
+            name,
+            footprint,
+        });
     }
     Ok(buildings)
 }
@@ -304,7 +349,12 @@ pub fn encode_tile(tile: &Tile) -> Vec<u8> {
     w.extend(tile.max_height.to_le_bytes());
     let span = (tile.max_height - tile.min_height).max(1e-3);
     for h in &tile.heights {
-        w.extend((((h - tile.min_height) / span * 65535.0).round().clamp(0.0, 65535.0) as u16).to_le_bytes());
+        w.extend(
+            (((h - tile.min_height) / span * 65535.0)
+                .round()
+                .clamp(0.0, 65535.0) as u16)
+                .to_le_bytes(),
+        );
     }
     w.extend(tile.fields.iter().map(|&f| f as u8));
     let q = Quant::of(tile.key);
@@ -354,18 +404,24 @@ impl Tile {
         let hi = FIELD as f64 - 1.001;
         let fx = ((x - ox) / size * (FIELD - 1) as f64).clamp(0.0, hi);
         let fy = ((y - oy) / size * (FIELD - 1) as f64).clamp(0.0, hi);
-        let v = bilinear(fx, fy, |i, j| f32::from(self.fields[(j * FIELD + i) * FIELDS + k]));
+        let v = bilinear(fx, fy, |i, j| {
+            f32::from(self.fields[(j * FIELD + i) * FIELDS + k])
+        });
         v / 127.0 * field_range(self.key.level) as f32
     }
 
     /// The field sample `k` at grid vertex (i, j), in metres.
     pub fn field_sample(&self, k: usize, i: usize, j: usize) -> f32 {
-        f32::from(self.fields[(j * FIELD + i) * FIELDS + k]) / 127.0 * field_range(self.key.level) as f32
+        f32::from(self.fields[(j * FIELD + i) * FIELDS + k]) / 127.0
+            * field_range(self.key.level) as f32
     }
 
     /// The tallest roof above sea, for bounding boxes.
     pub fn top(&self) -> f32 {
-        self.buildings.iter().map(|b| b.z + b.height).fold(self.max_height, f32::max)
+        self.buildings
+            .iter()
+            .map(|b| b.z + b.height)
+            .fold(self.max_height, f32::max)
     }
 }
 
@@ -413,7 +469,10 @@ impl Manifest {
 
     /// Every tile that exists.
     pub fn keys(&self) -> impl Iterator<Item = TileKey> + '_ {
-        self.tiles.iter().flatten().filter_map(|name| TileKey::parse(name))
+        self.tiles
+            .iter()
+            .flatten()
+            .filter_map(|name| TileKey::parse(name))
     }
 
     /// The level-0 tiles that exist.
@@ -447,13 +506,22 @@ mod tests {
             min_height: -2.0,
             max_height: 23.5,
             fields,
-            roads: vec![Road { cls: 1, elevated: true, points: vec![[x + 10.0, y + 20.0, 4.5], [x + 300.0, y + 40.0, 12.2]] }],
+            roads: vec![Road {
+                cls: 1,
+                elevated: true,
+                points: vec![[x + 10.0, y + 20.0, 4.5], [x + 300.0, y + 40.0, 12.2]],
+            }],
             buildings: vec![Building {
                 z: 1.5,
                 height: 87.0,
                 kind: HeightKind::Measured,
                 name: "Torre Ñandú".into(),
-                footprint: vec![[x + 200.0, y + 220.0], [x + 224.0, y + 220.0], [x + 224.0, y + 236.0], [x + 210.0, y + 240.0]],
+                footprint: vec![
+                    [x + 200.0, y + 220.0],
+                    [x + 224.0, y + 220.0],
+                    [x + 224.0, y + 236.0],
+                    [x + 210.0, y + 240.0],
+                ],
             }],
         }
     }
@@ -470,12 +538,22 @@ mod tests {
         assert_eq!(back.roads.len(), 1);
         assert!(back.roads[0].elevated);
         assert_eq!(back.roads[0].cls, 1);
-        for (a, b) in back.roads[0].points.iter().flatten().zip(tile.roads[0].points.iter().flatten()) {
+        for (a, b) in back.roads[0]
+            .points
+            .iter()
+            .flatten()
+            .zip(tile.roads[0].points.iter().flatten())
+        {
             assert!((a - b).abs() < 0.2, "{a} vs {b}");
         }
         let b = &back.buildings[0];
         assert_eq!(b.footprint.len(), 4);
-        for (p, q) in b.footprint.iter().flatten().zip(tile.buildings[0].footprint.iter().flatten()) {
+        for (p, q) in b
+            .footprint
+            .iter()
+            .flatten()
+            .zip(tile.buildings[0].footprint.iter().flatten())
+        {
             assert!((p - q).abs() < 0.05);
         }
         assert!((b.height - 87.0).abs() < 0.1);
@@ -498,7 +576,9 @@ mod tests {
     fn field_at_returns_signed_metres() {
         let tile = sample();
         let [x, y] = tile.key.origin();
-        assert!((f64::from(tile.field_at(0, x, y)) - (-32.0 / 127.0) * field_range(3)).abs() < 1e-4);
+        assert!(
+            (f64::from(tile.field_at(0, x, y)) - (-32.0 / 127.0) * field_range(3)).abs() < 1e-4
+        );
         assert!(tile.field_at(0, x + tile_size(3) / 2.0, y).abs() < 1e-5);
     }
 
@@ -513,8 +593,12 @@ mod tests {
     /// Every real tile decodes (set ATLAS_WORLD to the built `data/world/3d`).
     #[test]
     fn real_tiles_decode() {
-        let Ok(base) = std::env::var("ATLAS_WORLD") else { return };
-        let manifest = Manifest::parse(&std::fs::read_to_string(format!("{base}/world.json")).unwrap()).unwrap();
+        let Ok(base) = std::env::var("ATLAS_WORLD") else {
+            return;
+        };
+        let manifest =
+            Manifest::parse(&std::fs::read_to_string(format!("{base}/world.json")).unwrap())
+                .unwrap();
         let mut count = 0;
         for key in manifest.keys() {
             let raw = crate::inflate::gunzip(&std::fs::read(key.url(&base)).unwrap()).unwrap();

@@ -13,7 +13,13 @@ use crate::color::Rgba;
 use crate::scene::{MapPoint, MapRegion, RegionKind};
 
 const MAGIC: &[u8; 4] = b"LSMP";
-const KINDS: [RegionKind; 5] = [RegionKind::City, RegionKind::Island, RegionKind::Nature, RegionKind::District, RegionKind::Neighborhood];
+const KINDS: [RegionKind; 5] = [
+    RegionKind::City,
+    RegionKind::Island,
+    RegionKind::Nature,
+    RegionKind::District,
+    RegionKind::Neighborhood,
+];
 
 /// Places and area names.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -62,17 +68,38 @@ impl Sample {
         for id in 0..n {
             let (x, y) = (f64::from(r.f32()?), f64::from(r.f32()?));
             let c = r.take(4)?;
-            let color = Rgba { r: f32::from(c[0]) / 255.0, g: f32::from(c[1]) / 255.0, b: f32::from(c[2]) / 255.0, a: f32::from(c[3]) / 255.0 };
+            let color = Rgba {
+                r: f32::from(c[0]) / 255.0,
+                g: f32::from(c[1]) / 255.0,
+                b: f32::from(c[2]) / 255.0,
+                a: f32::from(c[3]) / 255.0,
+            };
             let (layer, priority) = (r.u8()?, r.u8()?);
-            points.push(MapPoint { id, x, y, color, layer, priority, label: r.name()? });
+            points.push(MapPoint {
+                id,
+                x,
+                y,
+                color,
+                layer,
+                priority,
+                label: r.name()?,
+            });
         }
         let n = r.u32()?;
         let mut regions = Vec::with_capacity(n as usize);
         for _ in 0..n {
             let (x, y) = (f64::from(r.f32()?), f64::from(r.f32()?));
-            let kind = *KINDS.get(usize::from(r.u8()?)).ok_or("sample: bad region kind")?;
+            let kind = *KINDS
+                .get(usize::from(r.u8()?))
+                .ok_or("sample: bad region kind")?;
             let importance = f64::from(r.f32()?);
-            regions.push(MapRegion { name: r.name()?, kind, x, y, importance });
+            regions.push(MapRegion {
+                name: r.name()?,
+                kind,
+                x,
+                y,
+                importance,
+            });
         }
         Ok(Sample { points, regions })
     }
@@ -118,7 +145,10 @@ pub fn from_atlas_json(text: &str) -> Result<Vec<u8>, String> {
         .iter()
         .filter_map(|c| {
             let layer = c["layer"].as_str()?;
-            Some((c["id"].as_str()?.to_string(), (layer_of(layer)?, layer.to_string())))
+            Some((
+                c["id"].as_str()?.to_string(),
+                (layer_of(layer)?, layer.to_string()),
+            ))
         })
         .collect();
     let points = list("places")
@@ -170,15 +200,59 @@ fn night_tone(tone: &str) -> Rgba {
 #[cfg(feature = "build")]
 fn tier(category: &str, layer: &str) -> u8 {
     const TIER_0: &[&str] = &[
-        "big-banks", "banks", "high-end-jewelry-stores", "contacts", "gun-stores", "mod-shops", "pay-n-spray", "purchasable-garages", "standout-vehicles",
-        "spawn-hyper", "wildlife-legendary", "kentons-treasures", "landmark-safehouses", "landmark-airports", "landmark-racetracks", "presidential-bunkers",
+        "big-banks",
+        "banks",
+        "high-end-jewelry-stores",
+        "contacts",
+        "gun-stores",
+        "mod-shops",
+        "pay-n-spray",
+        "purchasable-garages",
+        "standout-vehicles",
+        "spawn-hyper",
+        "wildlife-legendary",
+        "kentons-treasures",
+        "landmark-safehouses",
+        "landmark-airports",
+        "landmark-racetracks",
+        "presidential-bunkers",
         "ufo-abduction",
     ];
-    const TIER_2_LAYERS: &[&str] = &["food", "transit", "encounters", "amenities", "landmarks", "wildlife", "vehicles"];
+    const TIER_2_LAYERS: &[&str] = &[
+        "food",
+        "transit",
+        "encounters",
+        "amenities",
+        "landmarks",
+        "wildlife",
+        "vehicles",
+    ];
     const TIER_3: &[&str] = &[
-        "bus-stops", "fuel-pumps", "electric-chargers", "atms", "landmark-landmarks-other", "wildlife-land-air", "wildlife-aquatic", "wildlife-pets",
-        "spawn-boat", "spawn-trailer", "spawn-industrial", "spawn-pickup", "spawn-van", "spawn-quad-bike", "spawn-bicycle", "spawn-sedan", "spawn-suv",
-        "spawn-utility", "spawn-bus", "spawn-law-enforcement", "spawn-truck", "spawn-other", "spawn-drone", "spawn-compact", "spawn-motorcycle",
+        "bus-stops",
+        "fuel-pumps",
+        "electric-chargers",
+        "atms",
+        "landmark-landmarks-other",
+        "wildlife-land-air",
+        "wildlife-aquatic",
+        "wildlife-pets",
+        "spawn-boat",
+        "spawn-trailer",
+        "spawn-industrial",
+        "spawn-pickup",
+        "spawn-van",
+        "spawn-quad-bike",
+        "spawn-bicycle",
+        "spawn-sedan",
+        "spawn-suv",
+        "spawn-utility",
+        "spawn-bus",
+        "spawn-law-enforcement",
+        "spawn-truck",
+        "spawn-other",
+        "spawn-drone",
+        "spawn-compact",
+        "spawn-motorcycle",
         "spawn-off-road",
     ];
     if TIER_0.contains(&category) {
@@ -199,8 +273,22 @@ mod tests {
     #[test]
     fn a_sample_survives_the_round_trip() {
         let s = Sample {
-            points: vec![MapPoint { id: 0, x: 1.5, y: -2.0, color: Rgba::hex(0xc4ab7c), layer: 3, priority: 1, label: "Bank".into() }],
-            regions: vec![MapRegion { name: "Vice City".into(), kind: RegionKind::City, x: 10.0, y: 20.0, importance: 0.5 }],
+            points: vec![MapPoint {
+                id: 0,
+                x: 1.5,
+                y: -2.0,
+                color: Rgba::hex(0xc4ab7c),
+                layer: 3,
+                priority: 1,
+                label: "Bank".into(),
+            }],
+            regions: vec![MapRegion {
+                name: "Vice City".into(),
+                kind: RegionKind::City,
+                x: 10.0,
+                y: 20.0,
+                importance: 0.5,
+            }],
         };
         let back = Sample::from_bytes(&s.to_bytes()).unwrap();
         assert_eq!(back.points[0].label, s.points[0].label);

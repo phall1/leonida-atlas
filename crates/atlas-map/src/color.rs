@@ -17,12 +17,22 @@ impl Rgba {
 
     /// A colour from `0xRRGGBB` and an alpha.
     pub const fn hexa(rgb: u32, a: f32) -> Rgba {
-        Rgba { r: channel(rgb, 16), g: channel(rgb, 8), b: channel(rgb, 0), a }
+        Rgba {
+            r: channel(rgb, 16),
+            g: channel(rgb, 8),
+            b: channel(rgb, 0),
+            a,
+        }
     }
 
     /// A colour from 0-255 channels (the theme's `rgb(…)` notation) and an alpha.
     pub const fn rgb(r: f32, g: f32, b: f32, a: f32) -> Rgba {
-        Rgba { r: r / 255.0, g: g / 255.0, b: b / 255.0, a }
+        Rgba {
+            r: r / 255.0,
+            g: g / 255.0,
+            b: b / 255.0,
+            a,
+        }
     }
 
     pub const fn with_alpha(self, a: f32) -> Rgba {
@@ -33,12 +43,22 @@ impl Rgba {
     /// opaque so a stroke never beads where segments join.
     pub fn over(self, opacity: f32, under: Rgba) -> Rgba {
         let mix = |top: f32, bottom: f32| top * opacity + bottom * (1.0 - opacity);
-        Rgba { r: mix(self.r, under.r), g: mix(self.g, under.g), b: mix(self.b, under.b), a: 1.0 }
+        Rgba {
+            r: mix(self.r, under.r),
+            g: mix(self.g, under.g),
+            b: mix(self.b, under.b),
+            a: 1.0,
+        }
     }
 
     /// Linear-light channels with straight alpha, for the GPU.
     pub fn linear(self) -> [f32; 4] {
-        [to_linear(self.r), to_linear(self.g), to_linear(self.b), self.a]
+        [
+            to_linear(self.r),
+            to_linear(self.g),
+            to_linear(self.b),
+            self.a,
+        ]
     }
 
     /// Linear-light channels, premultiplied by alpha.
@@ -65,7 +85,11 @@ const fn channel(rgb: u32, shift: u32) -> f32 {
 }
 
 fn to_linear(c: f32) -> f32 {
-    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
 }
 
 #[cfg(test)]

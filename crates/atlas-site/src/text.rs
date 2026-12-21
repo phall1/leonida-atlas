@@ -3,7 +3,7 @@
 
 use atlas_core::catalogue::SITE;
 use atlas_core::model::Fact;
-use atlas_core::wire::{js_number_string, FactValue};
+use atlas_core::wire::{FactValue, js_number_string};
 
 /// `encodeURIComponent`.
 pub fn encode_uri_component(text: &str) -> String {
@@ -65,7 +65,11 @@ pub fn locale_number(n: f64) -> String {
     }
     let (int, frac) = plain.split_once('.').unwrap_or((&plain, ""));
     let (int, frac) = round_fraction(int, frac);
-    let sign = if n < 0.0 && (!int.trim_matches('0').is_empty() || !frac.is_empty()) { "-" } else { "" };
+    let sign = if n < 0.0 && (!int.trim_matches('0').is_empty() || !frac.is_empty()) {
+        "-"
+    } else {
+        ""
+    };
     let int = if int.is_empty() { "0".to_owned() } else { int };
     if frac.is_empty() {
         format!("{sign}{}", group(&int))
@@ -91,7 +95,11 @@ pub fn format_value(fact: &Fact) -> String {
 
 /// `[name](path)`, with brackets dropped from the name and the site origin dropped from the URL.
 pub fn link(name: &str, url: &str) -> String {
-    format!("[{}]({})", name.replace(['[', ']'], ""), url.replacen(SITE, "", 1))
+    format!(
+        "[{}]({})",
+        name.replace(['[', ']'], ""),
+        url.replacen(SITE, "", 1)
+    )
 }
 
 #[cfg(test)]
@@ -116,6 +124,9 @@ mod tests {
 
     #[test]
     fn links_are_site_relative() {
-        assert_eq!(link("[A] B", "https://gta.phall.io/vehicles/b"), "[A B](/vehicles/b)");
+        assert_eq!(
+            link("[A] B", "https://gta.phall.io/vehicles/b"),
+            "[A B](/vehicles/b)"
+        );
     }
 }

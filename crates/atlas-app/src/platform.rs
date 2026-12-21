@@ -32,7 +32,9 @@ mod web {
     }
 
     pub fn now_ms() -> f64 {
-        web_sys::window().and_then(|w| w.performance()).map_or(0.0, |p| p.now())
+        web_sys::window()
+            .and_then(|w| w.performance())
+            .map_or(0.0, |p| p.now())
     }
 
     pub fn log(line: &str) {
@@ -40,11 +42,19 @@ mod web {
     }
 
     pub fn prefers_light() -> bool {
-        web_sys::window().and_then(|w| w.match_media("(prefers-color-scheme: light)").ok().flatten()).is_some_and(|m| m.matches())
+        web_sys::window()
+            .and_then(|w| {
+                w.match_media("(prefers-color-scheme: light)")
+                    .ok()
+                    .flatten()
+            })
+            .is_some_and(|m| m.matches())
     }
 
     pub fn href() -> String {
-        web_sys::window().and_then(|w| w.location().href().ok()).unwrap_or_default()
+        web_sys::window()
+            .and_then(|w| w.location().href().ok())
+            .unwrap_or_default()
     }
 
     /// The route a prerendered page hands the app (`<div id="atlas" data-route="/vehicles/thrax">`).
@@ -54,19 +64,25 @@ mod web {
     }
 
     pub fn origin() -> String {
-        web_sys::window().and_then(|w| w.location().origin().ok()).unwrap_or_default()
+        web_sys::window()
+            .and_then(|w| w.location().origin().ok())
+            .unwrap_or_default()
     }
 
     /// Marks a moment on the page's timeline (`performance.mark`), read by the screenshot tool.
     pub fn mark(name: &str) {
-        let Some(perf) = web_sys::window().and_then(|w| w.performance()) else { return };
+        let Some(perf) = web_sys::window().and_then(|w| w.performance()) else {
+            return;
+        };
         let _ = perf.mark(name);
         log(&format!("atlas: {name} at {:.0} ms", perf.now()));
     }
 
     async fn response(url: &str) -> Result<web_sys::Response, String> {
         let window = web_sys::window().ok_or("no window")?;
-        let value = JsFuture::from(window.fetch_with_str(url)).await.map_err(|e| format!("{url}: {e:?}"))?;
+        let value = JsFuture::from(window.fetch_with_str(url))
+            .await
+            .map_err(|e| format!("{url}: {e:?}"))?;
         let r: web_sys::Response = value.dyn_into().map_err(|_| "not a response".to_owned())?;
         if !r.ok() {
             return Err(format!("{url}: HTTP {}", r.status()));
@@ -75,13 +91,17 @@ mod web {
     }
 
     async fn bytes_of(r: web_sys::Response) -> Result<Vec<u8>, String> {
-        let buffer = JsFuture::from(r.array_buffer().map_err(|e| format!("{e:?}"))?).await.map_err(|e| format!("{e:?}"))?;
+        let buffer = JsFuture::from(r.array_buffer().map_err(|e| format!("{e:?}"))?)
+            .await
+            .map_err(|e| format!("{e:?}"))?;
         Ok(js_sys::Uint8Array::new(&buffer).to_vec())
     }
 
     pub async fn fetch_text(url: &str) -> Result<String, String> {
         let r = response(url).await?;
-        let text = JsFuture::from(r.text().map_err(|e| format!("{e:?}"))?).await.map_err(|e| format!("{e:?}"))?;
+        let text = JsFuture::from(r.text().map_err(|e| format!("{e:?}"))?)
+            .await
+            .map_err(|e| format!("{e:?}"))?;
         text.as_string().ok_or_else(|| "not text".to_owned())
     }
 
@@ -92,7 +112,9 @@ mod web {
     /// The Cache API's store for the app's data (absent on insecure origins and old browsers).
     async fn cache() -> Option<web_sys::Cache> {
         let caches = web_sys::window()?.caches().ok()?;
-        let open = JsFuture::from(caches.open("leonida-atlas-data")).await.ok()?;
+        let open = JsFuture::from(caches.open("leonida-atlas-data"))
+            .await
+            .ok()?;
         open.dyn_into().ok()
     }
 
@@ -100,7 +122,9 @@ mod web {
     /// and stored there, with older versions dropped. Repeat visits read no network at all.
     pub async fn cached_bytes(url: &str, key: &str) -> Result<(Vec<u8>, bool), String> {
         let cached_url = format!("{url}?v={key}");
-        let Some(cache) = cache().await else { return Ok((fetch_bytes(&cached_url).await?, false)) };
+        let Some(cache) = cache().await else {
+            return Ok((fetch_bytes(&cached_url).await?, false));
+        };
         if let Ok(hit) = JsFuture::from(cache.match_with_str(&cached_url)).await
             && let Ok(r) = hit.dyn_into::<web_sys::Response>()
         {
@@ -115,11 +139,20 @@ mod web {
     }
 
     async fn drop_stale(cache: &web_sys::Cache, url: &str) {
-        let Ok(list) = JsFuture::from(cache.keys()).await else { return };
+        let Ok(list) = JsFuture::from(cache.keys()).await else {
+            return;
+        };
         let list: js_sys::Array = list.unchecked_into();
         for request in list.iter() {
-            let Ok(request) = request.dyn_into::<web_sys::Request>() else { continue };
-            if request.url().split('?').next().is_some_and(|u| u.ends_with(url.trim_start_matches('.'))) {
+            let Ok(request) = request.dyn_into::<web_sys::Request>() else {
+                continue;
+            };
+            if request
+                .url()
+                .split('?')
+                .next()
+                .is_some_and(|u| u.ends_with(url.trim_start_matches('.')))
+            {
                 let _ = JsFuture::from(cache.delete_with_request(&request)).await;
             }
         }
@@ -127,20 +160,31 @@ mod web {
 
     /// The share sheet where there is one, else the clipboard. Returns what happened.
     pub fn share(title: &str, url: &str, done: impl FnOnce(&'static str) + 'static) {
-        let Some(window) = web_sys::window() else { return };
+        let Some(window) = web_sys::window() else {
+            return;
+        };
         let navigator = window.navigator();
         let data = web_sys::ShareData::new();
         data.set_title(&format!("{title}, Leonida Atlas"));
         data.set_url(url);
-        let can_share = js_sys::Reflect::has(&navigator, &JsValue::from_str("share")).unwrap_or(false);
+        let can_share =
+            js_sys::Reflect::has(&navigator, &JsValue::from_str("share")).unwrap_or(false);
         let clipboard = navigator.clipboard();
         let url = url.to_owned();
         js_sys::futures::spawn_local(async move {
-            if can_share && JsFuture::from(navigator.share_with_data(&data)).await.is_ok() {
+            if can_share
+                && JsFuture::from(navigator.share_with_data(&data))
+                    .await
+                    .is_ok()
+            {
                 return done("Shared");
             }
             let copied = JsFuture::from(clipboard.write_text(&url)).await.is_ok();
-            done(if copied { "Link copied" } else { "Couldn't share" });
+            done(if copied {
+                "Link copied"
+            } else {
+                "Couldn't share"
+            });
         });
     }
 }
@@ -183,7 +227,9 @@ pub use native::*;
 
 /// A stored JSON value, or `fallback` when missing or unreadable.
 pub fn load_json<T: serde::de::DeserializeOwned>(key: &str, fallback: T) -> T {
-    load(key).and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or(fallback)
+    load(key)
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or(fallback)
 }
 
 pub fn save_json<T: serde::Serialize>(key: &str, value: &T) {

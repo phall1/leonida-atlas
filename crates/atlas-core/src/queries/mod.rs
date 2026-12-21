@@ -129,7 +129,10 @@ impl Atlas {
     /// as sorting everything by index then stably by distance, without sorting
     /// (or measuring) the whole list. A 20 km radius holds most of the map.
     pub(crate) fn nearest_first(&self, places: Vec<u32>, from: Point, limit: usize) -> Vec<u32> {
-        let mut keyed: Vec<(f64, u32)> = places.into_iter().map(|i| (distance_sq(self.place_at(i).position.xy(), from), i)).collect();
+        let mut keyed: Vec<(f64, u32)> = places
+            .into_iter()
+            .map(|i| (distance_sq(self.place_at(i).position.xy(), from), i))
+            .collect();
         let order = |a: &(f64, u32), b: &(f64, u32)| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1));
         if limit < keyed.len() {
             keyed.select_nth_unstable_by(limit, order);
@@ -156,19 +159,38 @@ pub fn parse<T: for<'de> Deserialize<'de>>(value: serde_json::Value) -> Result<T
 }
 
 /// Checks an optional integer is within bounds.
-pub(crate) fn check_range(name: &str, value: Option<f64>, min: f64, max: f64, integer: bool) -> Result<(), String> {
+pub(crate) fn check_range(
+    name: &str,
+    value: Option<f64>,
+    min: f64,
+    max: f64,
+    integer: bool,
+) -> Result<(), String> {
     let Some(v) = value else { return Ok(()) };
     if !v.is_finite() || (integer && v.fract() != 0.0) {
-        return Err(format!("{name}: expected {}, got {v}", if integer { "an integer" } else { "a finite number" }));
+        return Err(format!(
+            "{name}: expected {}, got {v}",
+            if integer {
+                "an integer"
+            } else {
+                "a finite number"
+            }
+        ));
     }
     if v < min || v > max {
-        return Err(format!("{name}: expected a value between {min} and {max}, got {v}"));
+        return Err(format!(
+            "{name}: expected a value between {min} and {max}, got {v}"
+        ));
     }
     Ok(())
 }
 
 pub(crate) fn check_finite(name: &str, value: f64) -> Result<(), String> {
-    if value.is_finite() { Ok(()) } else { Err(format!("{name}: expected a finite number")) }
+    if value.is_finite() {
+        Ok(())
+    } else {
+        Err(format!("{name}: expected a finite number"))
+    }
 }
 
 /// The longest text input. Real queries are under 40 characters; text
@@ -184,7 +206,9 @@ pub const MAX_OFFSET: f64 = 1_000_000.0;
 /// An optional text input of at most [`MAX_TEXT`] characters.
 pub(crate) fn check_text(name: &str, value: Option<&str>) -> Result<(), String> {
     match value {
-        Some(text) if text.chars().count() > MAX_TEXT => Err(format!("{name}: expected at most {MAX_TEXT} characters")),
+        Some(text) if text.chars().count() > MAX_TEXT => {
+            Err(format!("{name}: expected at most {MAX_TEXT} characters"))
+        }
         _ => Ok(()),
     }
 }
@@ -193,7 +217,9 @@ pub(crate) fn check_text(name: &str, value: Option<&str>) -> Result<(), String> 
 pub(crate) fn check_words(name: &str, value: Option<&str>) -> Result<(), String> {
     check_text(name, value)?;
     match value {
-        Some(text) if crate::text::query_tokens(text).len() > MAX_WORDS => Err(format!("{name}: expected at most {MAX_WORDS} words")),
+        Some(text) if crate::text::query_tokens(text).len() > MAX_WORDS => {
+            Err(format!("{name}: expected at most {MAX_WORDS} words"))
+        }
         _ => Ok(()),
     }
 }

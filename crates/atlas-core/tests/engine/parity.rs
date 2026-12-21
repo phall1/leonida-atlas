@@ -6,11 +6,14 @@
 use crate::{atlas, read};
 use atlas_core::{Atlas, QueryError};
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 fn sha(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 fn ok<T: Serialize>(value: T) -> Value {
@@ -55,9 +58,18 @@ fn run(a: &Atlas, op: &str, p: &Value) -> Value {
 
 #[test]
 fn every_answer_matches_the_typescript_engine_byte_for_byte() {
-    let fixture: Value = serde_json::from_str(include_str!("../fixtures/parity.json")).expect("parity.json");
-    let pinned = (fixture["data"]["atlas"].as_str(), fixture["data"]["roads"].as_str());
-    if pinned != (Some(sha(&read("atlas.json")).as_str()), Some(sha(&read("roads.json")).as_str())) {
+    let fixture: Value =
+        serde_json::from_str(include_str!("../fixtures/parity.json")).expect("parity.json");
+    let pinned = (
+        fixture["data"]["atlas"].as_str(),
+        fixture["data"]["roads"].as_str(),
+    );
+    if pinned
+        != (
+            Some(sha(&read("atlas.json")).as_str()),
+            Some(sha(&read("roads.json")).as_str()),
+        )
+    {
         eprintln!("parity.json was made from other data; regenerate it to compare (skipped)");
         return;
     }
@@ -71,5 +83,11 @@ fn every_answer_matches_the_typescript_engine_byte_for_byte() {
             failures.push(format!("#{i} {op} {params}"));
         }
     }
-    assert!(failures.is_empty(), "{} of {} differ:\n{}", failures.len(), cases.len(), failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "{} of {} differ:\n{}",
+        failures.len(),
+        cases.len(),
+        failures.join("\n")
+    );
 }

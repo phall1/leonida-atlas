@@ -1,7 +1,7 @@
 //! The compiled dataset (`data/atlas.json`) and the road graph
 //! (`data/roads.json`), field for field. Field order is the API's JSON order.
 
-use crate::wire::{skip_none, FactValue, Num, OrderedMap, Scalar};
+use crate::wire::{FactValue, Num, OrderedMap, Scalar, skip_none};
 use serde::{Deserialize, Serialize};
 
 /// Game world metres: x east, y north, z up.
@@ -15,7 +15,10 @@ pub struct Position {
 
 impl Position {
     pub fn xy(&self) -> Point {
-        Point { x: self.x.0, y: self.y.0 }
+        Point {
+            x: self.x.0,
+            y: self.y.0,
+        }
     }
 }
 

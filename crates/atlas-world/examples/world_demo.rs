@@ -24,13 +24,19 @@ impl WorldHost for State {
 
 fn view(s: &State, _: &mut Cx<State>) -> El {
     let t = tok::theme(true);
-    let mode = if s.world.drone() { "Drone: WASD fly, Space/C up/down, drag to look, V for orbit" } else { "Drag to move, right-drag to turn, wheel to zoom, V for drone" };
+    let mode = if s.world.drone() {
+        "Drone: WASD fly, Space/C up/down, drag to look, V for orbit"
+    } else {
+        "Drag to move, right-drag to turn, wheel to zoom, V for drone"
+    };
     let world = rune::effect(MARK)
         .key("world")
         .w_full()
         .h_full()
         .pointer_buttons([PointerButton::Secondary])
-        .on_drag(|s: &mut State, d: &mut Drag, tx| s.world.on_drag(d, tx.button() == PointerButton::Secondary))
+        .on_drag(|s: &mut State, d: &mut Drag, tx| {
+            s.world.on_drag(d, tx.button() == PointerButton::Secondary)
+        })
         .on_wheel(|s: &mut State, e, _| s.world.on_wheel(&e))
         .on_magnify(|s: &mut State, e, _| s.world.on_magnify(&e))
         .on_rotate(|s: &mut State, e, _| s.world.on_rotate(&e));
@@ -40,7 +46,12 @@ fn view(s: &State, _: &mut Cx<State>) -> El {
         .fill(t.bg)
         .on_key(|s: &mut State, e, _| s.world.on_key(e))
         .on_key_up(|s: &mut State, e, _| s.world.on_key_up(e))
-        .child(text(mode).font(type_::LABEL).color(t.text_secondary).padding(8.0))
+        .child(
+            text(mode)
+                .font(type_::LABEL)
+                .color(t.text_secondary)
+                .padding(8.0),
+        )
         .child(world)
 }
 
@@ -57,7 +68,12 @@ impl Compositor<State> for Demo {
         if self.frames.is_multiple_of(180) {
             log(&format!("{:?}", self.world.renderer.stats()));
         }
-        if let Some(e) = self.world.renderer.error().filter(|_| self.frames % 180 == 1) {
+        if let Some(e) = self
+            .world
+            .renderer
+            .error()
+            .filter(|_| self.frames % 180 == 1)
+        {
             log(e);
         }
     }
@@ -82,7 +98,9 @@ fn log(line: &str) {
 fn hash() -> String {
     #[cfg(target_arch = "wasm32")]
     {
-        web_sys::window().and_then(|w| w.location().hash().ok()).unwrap_or_default()
+        web_sys::window()
+            .and_then(|w| w.location().hash().ok())
+            .unwrap_or_default()
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -99,11 +117,19 @@ fn base() -> String {
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen(start))]
 pub fn start() {
-    let config = WorldConfig { base: base(), mark: MARK, ..WorldConfig::default() };
+    let config = WorldConfig {
+        base: base(),
+        mark: MARK,
+        ..WorldConfig::default()
+    };
     let world = WorldCompositor::new(config, Default::default());
     let ground = world.renderer.ground();
     let controls = WorldControls::from_hash(&hash(), DOWNTOWN, 18.7, ground);
-    let fallback = || State { world: WorldControls::new(DOWNTOWN, 18.7, Default::default()) };
+    let fallback = || State {
+        world: WorldControls::new(DOWNTOWN, 18.7, Default::default()),
+    };
     let spec = AppSpec::new("Leonida world", (1280.0, 800.0), fallback, view);
-    App::new_with(spec, move || State { world: controls }).compositor(Demo { world, frames: 0 }).run();
+    App::new_with(spec, move || State { world: controls })
+        .compositor(Demo { world, frames: 0 })
+        .run();
 }
