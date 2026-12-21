@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   check:
-    name: Typecheck, lint, test (incl. curated data)
+    name: Data pipeline typecheck, lint, test (incl. curated data)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -24,7 +24,7 @@ jobs:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
       - run: bun run prepare
-      - run: bun run check
+      - run: bun run pipeline:check
 
   deploy:
     name: Deploy to gta.phall.io
