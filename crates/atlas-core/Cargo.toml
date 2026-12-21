@@ -1,0 +1,31 @@
+[package]
+name = "atlas-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Leonida Atlas query engine: data model, compact bundle and every query, pure Rust and wasm-safe."
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "bundle"
+path = "src/bin/bundle.rs"
+required-features = ["bundle"]
+
+[features]
+default = ["bundle"]
+# The `bundle` binary: reads `data/`, writes `atlas.bin`. Not needed by the app or the Worker.
+bundle = ["dep:sha2", "dep:flate2"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+regex-lite = "0.1"
+sha2 = { version = "0.10", optional = true }
+flate2 = { version = "1", optional = true }
+
+[dev-dependencies]
+sha2 = "0.10"
