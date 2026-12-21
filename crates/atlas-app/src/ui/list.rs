@@ -71,7 +71,7 @@ pub fn list_body(s: &State, k: K, v: &ListView, desktop: bool, inline_filters: b
             |s: &State, i| {
                 let k = K::of(s);
                 match view_of(s) {
-                    Some(v) => list_row(s, k, v, i),
+                    Some(v) => kept_row(s, k, v, i),
                     None => el(),
                 }
             },
@@ -459,6 +459,26 @@ fn sub_line(v: &ListView, e: &Entity) -> String {
         .filter(|t| !t.is_empty() && t.len() < 60)
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// A row built again only when it would show something else: the rows, the pointer or focus
+/// on it, its pick, the found count a set's row shows, the theme. A frame that only moves the
+/// map, or another row, reuses it as it is.
+fn kept_row(s: &State, k: K, v: &ListView, i: usize) -> El {
+    let Some(e) = v.item(i) else {
+        return el();
+    };
+    let version = (
+        rows_version(v),
+        i,
+        s.hover.as_deref() == Some(e.id.as_str()),
+        s.is_picked(&e.id),
+        s.picked.is_empty(),
+        s.is_desktop(),
+        &s.found,
+        (k.t.id(), k.still, k.blur),
+    );
+    rune::memo(format!("row/{}", e.id), version, || list_row(s, k, v, i))
 }
 
 fn list_row(s: &State, k: K, v: &ListView, i: usize) -> El {

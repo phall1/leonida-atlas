@@ -50,14 +50,14 @@ const CENTRE: Point = Point {
     y: 768.0,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mode {
     Map,
     World,
 }
 
 /// What the data is doing.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Hash)]
 pub enum Load {
     Loading(&'static str),
     Failed(String),
