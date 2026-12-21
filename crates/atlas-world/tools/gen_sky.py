@@ -1,4 +1,8 @@
-"""Writes sky.holo, the time-of-day program (a port of src/world/sun.ts): python3 tools/gen_sky.py sky.holo"""
+"""Writes sky.holo, the time-of-day program (a port of src/world/sun.ts): python3 tools/gen_sky.py sky.holo
+
+The sky's own colours by day come from the physically based atmosphere (shaders/atmosphere.wgsl);
+this program drives it: the sun and moon, night and golden hour, the exposure, the air's aerosol
+density, and the share of windows lit at the hour. Its night colours light the moonlit scene."""
 import json, math, sys
 nodes = {}
 def node(nid, op, *args, **kw):
@@ -75,13 +79,13 @@ def smooth(name, a, b, x):
     return node(name, "mul", name+"T2", name+"Shape")
 
 KEYS = [
-  (-18, (0.09,0.13,0.26), (0.003,0.006,0.02), (0.016,0.026,0.06), (0.03,0.045,0.09), 1.55),
-  (-8, (0.12,0.15,0.3), (0.01,0.016,0.05), (0.08,0.05,0.11), (0.045,0.055,0.11), 1.4),
-  (-2, (0.7,0.24,0.1), (0.035,0.05,0.16), (0.75,0.28,0.17), (0.09,0.08,0.14), 1.3),
+  (-18, (0.09,0.13,0.26), (0.003,0.006,0.02), (0.016,0.026,0.06), (0.03,0.045,0.09), 2.4),
+  (-8, (0.12,0.15,0.3), (0.01,0.016,0.05), (0.08,0.05,0.11), (0.045,0.055,0.11), 2.2),
+  (-2, (0.7,0.24,0.1), (0.035,0.05,0.16), (0.75,0.28,0.17), (0.09,0.08,0.14), 1.7),
   (3, (2.6,1.05,0.38), (0.08,0.14,0.36), (1.15,0.52,0.27), (0.12,0.13,0.22), 1.05),
-  (10, (3.1,1.85,0.95), (0.1,0.22,0.55), (0.95,0.72,0.55), (0.17,0.2,0.32), 0.95),
-  (25, (3.4,3.0,2.5), (0.08,0.22,0.65), (0.55,0.68,0.85), (0.22,0.28,0.42), 0.85),
-  (90, (3.6,3.45,3.2), (0.06,0.2,0.7), (0.48,0.64,0.86), (0.24,0.31,0.46), 0.82),
+  (10, (3.1,1.85,0.95), (0.1,0.22,0.55), (0.95,0.72,0.55), (0.17,0.2,0.32), 0.9),
+  (25, (3.4,3.0,2.5), (0.08,0.22,0.65), (0.55,0.68,0.85), (0.22,0.28,0.42), 0.82),
+  (90, (3.6,3.45,3.2), (0.06,0.2,0.7), (0.48,0.64,0.86), (0.24,0.31,0.46), 0.8),
 ]
 steps = [smooth("key%d" % i, KEYS[i][0], KEYS[i+1][0], "elevationDeg") for i in range(len(KEYS)-1)]
 outs = {}
@@ -107,6 +111,22 @@ node("hazeNight", "mul", night, k(0.4))
 node("hazeNightFactor", "sub", k(1.0), "hazeNight")
 node("hazeBoth", "mul", "hazeGoldenFactor", "hazeNightFactor")
 haze = node("haze", "mul", "hazeBoth", k(1/30000))
+# The air's aerosol (Mie) density relative to a clear day: Florida's humid haze, thicker when the
+# sun is low.
+node("aerosolLow", "sub", k(1.0), steps[4])
+node("aerosolLowScaled", "mul", "aerosolLow", k(0.6))
+node("aerosolBase", "add", "aerosolLowScaled", k(1.1))
+node("aerosolGolden", "mul", golden, k(0.3))
+aerosol = node("aerosol", "add", "aerosolBase", "aerosolGolden")
+# The share of windows lit: most in the evening, few in the small hours, some again at dawn.
+node("fromNoonRaw", "add", "hoursWrapped", k(12.0))
+node("fromNoon", "mod", "fromNoonRaw", k(24.0))
+lateNight = smooth("lateNight", 10.5, 15.0, "fromNoon")
+dawn = smooth("dawn", 16.0, 18.5, "fromNoon")
+node("occupancyLate", "mul", lateNight, k(0.65))
+node("occupancyDawn", "mul", dawn, k(0.35))
+node("occupancyFalling", "sub", k(0.9), "occupancyLate")
+occupancy = node("occupancy", "add", "occupancyFalling", "occupancyDawn")
 # Windows light up as the sun goes: about a third lit, bright enough to read at dusk.
 windows = node("windows", "mul", night, k(1.5))
 outputs = {
@@ -115,6 +135,7 @@ outputs = {
   "elevation": "elevationDeg", "hours": "hoursWrapped",
   "light": outs["light"], "zenith": outs["zenith"], "horizon": outs["horizon"], "ambient": outs["ambient"],
   "night": night, "golden": golden, "exposure": outs["exposure"], "haze": haze, "windows": windows,
+  "aerosol": aerosol, "occupancy": occupancy,
 }
 prog = {"version": 1, "size": 3, "nodes": nodes, "outputs": outputs}
 print(len(nodes), file=sys.stderr)

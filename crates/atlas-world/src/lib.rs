@@ -23,6 +23,7 @@ pub mod palette;
 pub mod pick;
 pub mod renderer;
 pub mod scene;
+pub mod shadow;
 pub mod sky;
 pub mod stream;
 

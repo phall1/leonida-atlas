@@ -36,6 +36,10 @@ pub struct SkyState {
     pub haze: f32,
     /// How bright lit windows glow.
     pub windows: f32,
+    /// The air's aerosol density relative to a clear day (haze).
+    pub aerosol: f32,
+    /// The share of windows lit at this hour.
+    pub occupancy: f32,
 }
 
 /// Runs `sky.holo` and remembers the last hour it ran for.
@@ -112,6 +116,8 @@ fn read(out: &Outputs) -> Result<SkyState, String> {
         exposure: scalar("exposure")?,
         haze: scalar("haze")?,
         windows: scalar("windows")?,
+        aerosol: scalar("aerosol")?,
+        occupancy: scalar("occupancy")?,
     })
 }
 
@@ -153,7 +159,7 @@ mod tests {
                 [0.003, 0.006, 0.02],
                 [0.016, 0.026, 0.06],
                 [0.03, 0.045, 0.09],
-                1.55,
+                2.4,
             ),
             (
                 -8.0,
@@ -161,7 +167,7 @@ mod tests {
                 [0.01, 0.016, 0.05],
                 [0.08, 0.05, 0.11],
                 [0.045, 0.055, 0.11],
-                1.4,
+                2.2,
             ),
             (
                 -2.0,
@@ -169,7 +175,7 @@ mod tests {
                 [0.035, 0.05, 0.16],
                 [0.75, 0.28, 0.17],
                 [0.09, 0.08, 0.14],
-                1.3,
+                1.7,
             ),
             (
                 3.0,
@@ -185,7 +191,7 @@ mod tests {
                 [0.1, 0.22, 0.55],
                 [0.95, 0.72, 0.55],
                 [0.17, 0.2, 0.32],
-                0.95,
+                0.9,
             ),
             (
                 25.0,
@@ -193,7 +199,7 @@ mod tests {
                 [0.08, 0.22, 0.65],
                 [0.55, 0.68, 0.85],
                 [0.22, 0.28, 0.42],
-                0.85,
+                0.82,
             ),
             (
                 90.0,
@@ -201,7 +207,7 @@ mod tests {
                 [0.06, 0.2, 0.7],
                 [0.48, 0.64, 0.86],
                 [0.24, 0.31, 0.46],
-                0.82,
+                0.8,
             ),
         ];
 
@@ -321,5 +327,9 @@ mod tests {
         assert!(sky.at(12.0).unwrap().elevation > 70.0);
         assert!((sky.at(24.5).unwrap().hours - 0.5).abs() < 1e-6);
         assert!(sky.at(23.0).unwrap().windows > 1.0);
+        // More windows lit in the evening than in the small hours.
+        assert!(sky.at(21.0).unwrap().occupancy > sky.at(3.5).unwrap().occupancy + 0.4);
+        // Hazier with the sun low than at noon.
+        assert!(sky.at(golden_hour()).unwrap().aerosol > sky.at(12.0).unwrap().aerosol);
     }
 }

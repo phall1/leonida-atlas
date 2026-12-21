@@ -1,6 +1,10 @@
-//! The world's GPU resources on one device: pipelines, the frame's uniforms, the offscreen
-//! colour and depth target, tile buffers, and the paint pipelines that copy the frame into the
-//! effect slot.
+//! The world's GPU resources on one device: the atmosphere's lookup tables, the sun's shadow
+//! cascades, the scene pipelines, the frame's uniforms, the offscreen HDR target with its
+//! ambient-occlusion and bloom chains, tile buffers, and the paint pipelines that put the frame
+//! into the effect slot.
+//!
+//! A frame: atmosphere tables → shadow cascades → the scene (multisampled HDR, reversed-Z) →
+//! ambient occlusion (half resolution) → bloom → paint (tone mapping) in Rune's own pass.
 
 use std::collections::HashMap;
 
@@ -11,17 +15,25 @@ use rune_gpu as g;
 use crate::mesh::{self, BuildingVertex, RoadVertex, TerrainVertex};
 use crate::palette::PALETTE_SLOTS;
 
-/// The offscreen frame's colour format: HDR, tone mapped when painted.
+/// The offscreen frame's colour format: HDR, tone mapped when painted. Alpha carries the share
+/// of each pixel's light that ambient occlusion may darken.
 pub const COLOR_FORMAT: g::TextureFormat = g::TextureFormat::Rgba16Float;
 pub const DEPTH_FORMAT: g::TextureFormat = g::TextureFormat::Depth32Float;
+const LUT_FORMAT: g::TextureFormat = g::TextureFormat::Rgba16Float;
+const AO_FORMAT: g::TextureFormat = g::TextureFormat::Rg16Float;
+/// Texels on a side of each shadow cascade.
+pub const SHADOW_SIZE: u32 = 2048;
+pub const CASCADES: usize = 3;
+/// Bloom's downsample chain: half resolution and four more halvings.
+const BLOOM_LEVELS: usize = 5;
 
-fn shader(parts: &[&str]) -> String {
-    parts.concat()
-}
+const LUT_SIZES: [[u32; 2]; 4] = [[256, 64], [32, 32], [192, 108], [6, 1]];
 
-const COMMON: &str = include_str!("shaders/common.wgsl");
+const GLOBALS: &str = include_str!("shaders/globals.wgsl");
+const ATMOSPHERE: &str = include_str!("shaders/atmosphere.wgsl");
+const LIGHTING: &str = include_str!("shaders/lighting.wgsl");
 
-/// The frame's uniforms (`Globals` in `common.wgsl`).
+/// The frame's uniforms (`Globals` in `globals.wgsl`).
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct Globals {
@@ -34,6 +46,11 @@ pub struct Globals {
     pub zenith: [f32; 4],
     pub horizon: [f32; 4],
     pub ambient: [f32; 4],
+    pub cascades: [[[f32; 4]; 4]; CASCADES],
+    pub splits: [f32; 4],
+    pub texel: [f32; 4],
+    pub forward: [f32; 4],
+    pub screen: [f32; 4],
     pub palette: [[f32; 4]; PALETTE_SLOTS],
 }
 
@@ -43,6 +60,8 @@ pub struct Globals {
 pub struct Place {
     pub rect: [f32; 4],
     pub viewport: [f32; 4],
+    /// Bloom strength, ambient occlusion strength.
+    pub grade: [f32; 4],
 }
 
 /// The paint pass's placements live at this stride in one buffer, one per paint in a frame.
@@ -58,14 +77,41 @@ pub struct TileBuffers {
     pub bytes: u64,
 }
 
-/// The offscreen frame at one size.
+/// The offscreen frame at one size, and the passes that read it.
 pub struct Target {
     pub size: [u32; 2],
     pub color: g::TextureView,
-    /// The single-sample colour the paint pass reads (the multisampled colour resolves into it).
+    /// The single-sample colour the post passes read (the multisampled colour resolves into it).
     pub resolve: Option<g::TextureView>,
     pub depth: g::TextureView,
+    /// Ambient occlusion, raw and blurred (half resolution).
+    ao: [g::TextureView; 2],
+    ao_groups: [g::BindGroup; 2],
+    /// The bloom chain, half resolution down, with the bind groups reading each level.
+    bloom: Vec<g::TextureView>,
+    bloom_read: Vec<g::BindGroup>,
+    /// The bind group reading the frame for bloom's first downsample.
+    frame_read: g::BindGroup,
     pub paint_group: g::BindGroup,
+}
+
+/// The atmosphere's lookup tables: transmittance, multiple scattering, the sky from the eye, and
+/// the light at the ground.
+struct Luts {
+    views: [g::TextureView; 4],
+    groups: [g::BindGroup; 4],
+    pipelines: [g::RenderPipeline; 4],
+    /// The hour the first two (which depend only on the air) were made for.
+    made_for: Option<[f32; 2]>,
+}
+
+struct Shadows {
+    /// One view per cascade, to render into.
+    layers: Vec<g::TextureView>,
+    buffers: Vec<g::Buffer>,
+    groups: Vec<g::BindGroup>,
+    road: g::RenderPipeline,
+    building: g::RenderPipeline,
 }
 
 pub struct Gpu {
@@ -73,6 +119,8 @@ pub struct Gpu {
     pub samples: u32,
     pub globals: g::Buffer,
     pub globals_group: g::BindGroup,
+    luts: Luts,
+    shadows: Shadows,
     pub sky: g::RenderPipeline,
     pub ocean: g::RenderPipeline,
     pub terrain: g::RenderPipeline,
@@ -81,6 +129,13 @@ pub struct Gpu {
     pub terrain_index: g::Buffer,
     pub terrain_index_count: u32,
     pub place: g::Buffer,
+    ao: g::RenderPipeline,
+    ao_blur: g::RenderPipeline,
+    ao_layouts: [g::BindGroupLayout; 2],
+    bloom_down_first: g::RenderPipeline,
+    bloom_down: g::RenderPipeline,
+    bloom_up: g::RenderPipeline,
+    bloom_layout: g::BindGroupLayout,
     paint_layout: g::BindGroupLayout,
     paint_module: g::ShaderModule,
     sampler: g::Sampler,
@@ -108,51 +163,211 @@ fn buffer(device: &g::Device, queue: &g::Queue, usage: g::BufferUsages, data: &[
     buf
 }
 
-struct Layouts<'a> {
-    device: &'a g::Device,
-    layout: g::PipelineLayout,
-    samples: u32,
+/// What a bind group layout entry holds.
+#[derive(Clone, Copy)]
+enum Slot {
+    Uniform,
+    UniformDynamic(u64),
+    Texture,
+    Unfilterable,
+    DepthArray,
+    Depth { multisampled: bool },
+    Sampler,
+    Comparison,
 }
 
-impl Layouts<'_> {
-    fn pipeline(
-        &self,
-        label: &str,
-        module: &g::ShaderModule,
-        entry: (&str, &str),
-        buffers: &[Option<g::VertexBufferLayout<'_>>],
-        depth: g::DepthStencilState,
-        topology: g::PrimitiveTopology,
-    ) -> g::RenderPipeline {
+fn layout(device: &g::Device, label: &str, slots: &[(u32, Slot)]) -> g::BindGroupLayout {
+    let entries: Vec<g::BindGroupLayoutEntry> = slots
+        .iter()
+        .map(|&(binding, slot)| g::BindGroupLayoutEntry {
+            binding,
+            visibility: g::ShaderStages::VERTEX | g::ShaderStages::FRAGMENT,
+            ty: match slot {
+                Slot::Uniform => g::BindingType::Buffer {
+                    ty: g::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                Slot::UniformDynamic(size) => g::BindingType::Buffer {
+                    ty: g::BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: g::BufferSize::new(size),
+                },
+                Slot::Texture => g::BindingType::Texture {
+                    sample_type: g::TextureSampleType::Float { filterable: true },
+                    view_dimension: g::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                Slot::Unfilterable => g::BindingType::Texture {
+                    sample_type: g::TextureSampleType::Float { filterable: false },
+                    view_dimension: g::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                Slot::DepthArray => g::BindingType::Texture {
+                    sample_type: g::TextureSampleType::Depth,
+                    view_dimension: g::TextureViewDimension::D2Array,
+                    multisampled: false,
+                },
+                Slot::Depth { multisampled } => g::BindingType::Texture {
+                    sample_type: g::TextureSampleType::Depth,
+                    view_dimension: g::TextureViewDimension::D2,
+                    multisampled,
+                },
+                Slot::Sampler => g::BindingType::Sampler(g::SamplerBindingType::Filtering),
+                Slot::Comparison => g::BindingType::Sampler(g::SamplerBindingType::Comparison),
+            },
+            count: None,
+        })
+        .collect();
+    device.create_bind_group_layout(&g::BindGroupLayoutDescriptor {
+        label: Some(label),
+        entries: &entries,
+    })
+}
+
+fn group(
+    device: &g::Device,
+    label: &str,
+    layout: &g::BindGroupLayout,
+    entries: &[(u32, g::BindingResource<'_>)],
+) -> g::BindGroup {
+    let entries: Vec<g::BindGroupEntry> = entries
+        .iter()
+        .map(|(binding, resource)| g::BindGroupEntry {
+            binding: *binding,
+            resource: resource.clone(),
+        })
+        .collect();
+    device.create_bind_group(&g::BindGroupDescriptor {
+        label: Some(label),
+        layout,
+        entries: &entries,
+    })
+}
+
+/// A 2D texture (or array of `layers`) and its default view.
+fn texture(
+    device: &g::Device,
+    label: &str,
+    size: [u32; 2],
+    layers: u32,
+    format: g::TextureFormat,
+    samples: u32,
+    usage: g::TextureUsages,
+) -> (g::Texture, g::TextureView) {
+    let texture = device.create_texture(&g::TextureDescriptor {
+        label: Some(label),
+        size: g::Extent3d {
+            width: size[0].max(1),
+            height: size[1].max(1),
+            depth_or_array_layers: layers,
+        },
+        mip_level_count: 1,
+        sample_count: samples,
+        dimension: g::TextureDimension::D2,
+        format,
+        usage,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&g::TextureViewDescriptor {
+        dimension: Some(if layers > 1 {
+            g::TextureViewDimension::D2Array
+        } else {
+            g::TextureViewDimension::D2
+        }),
+        ..Default::default()
+    });
+    (texture, view)
+}
+
+/// A pipeline builder over one layout.
+struct Pipes<'a> {
+    device: &'a g::Device,
+    layout: g::PipelineLayout,
+}
+
+struct Pipe<'a> {
+    label: &'a str,
+    module: &'a g::ShaderModule,
+    entry: (&'a str, Option<&'a str>),
+    buffers: &'a [Option<g::VertexBufferLayout<'a>>],
+    depth: Option<g::DepthStencilState>,
+    topology: g::PrimitiveTopology,
+    samples: u32,
+    target: Option<g::ColorTargetState>,
+}
+
+impl Pipes<'_> {
+    fn new<'a>(device: &'a g::Device, label: &str, groups: &[&g::BindGroupLayout]) -> Pipes<'a> {
+        let groups: Vec<Option<&g::BindGroupLayout>> = groups.iter().map(|l| Some(*l)).collect();
+        Pipes {
+            device,
+            layout: device.create_pipeline_layout(&g::PipelineLayoutDescriptor {
+                label: Some(label),
+                bind_group_layouts: &groups,
+                immediate_size: 0,
+            }),
+        }
+    }
+
+    fn make(&self, p: Pipe<'_>) -> g::RenderPipeline {
+        let targets = [p.target];
         self.device
             .create_render_pipeline(&g::RenderPipelineDescriptor {
-                label: Some(label),
+                label: Some(p.label),
                 layout: Some(&self.layout),
                 vertex: g::VertexState {
-                    module,
-                    entry_point: Some(entry.0),
+                    module: p.module,
+                    entry_point: Some(p.entry.0),
                     compilation_options: Default::default(),
-                    buffers,
+                    buffers: p.buffers,
                 },
                 primitive: g::PrimitiveState {
-                    topology,
+                    topology: p.topology,
                     cull_mode: None,
                     ..Default::default()
                 },
-                depth_stencil: Some(depth),
+                depth_stencil: p.depth,
                 multisample: g::MultisampleState {
-                    count: self.samples,
+                    count: p.samples,
                     ..Default::default()
                 },
-                fragment: Some(g::FragmentState {
-                    module,
-                    entry_point: Some(entry.1),
+                fragment: p.entry.1.map(|entry| g::FragmentState {
+                    module: p.module,
+                    entry_point: Some(entry),
                     compilation_options: Default::default(),
-                    targets: &[Some(COLOR_FORMAT.into())],
+                    targets: &targets,
                 }),
                 multiview_mask: None,
                 cache: None,
             })
+    }
+
+    /// A full-screen pass writing `format`.
+    fn post(
+        &self,
+        label: &str,
+        module: &g::ShaderModule,
+        entry: &str,
+        target: g::ColorTargetState,
+    ) -> g::RenderPipeline {
+        self.make(Pipe {
+            label,
+            module,
+            entry: (
+                if label.starts_with("world lut") {
+                    "vs_lut"
+                } else {
+                    "vs_post"
+                },
+                Some(entry),
+            ),
+            buffers: &[],
+            depth: None,
+            topology: g::PrimitiveTopology::TriangleList,
+            samples: 1,
+            target: Some(target),
+        })
     }
 }
 
@@ -167,63 +382,211 @@ fn depth(write: bool, compare: g::CompareFunction) -> g::DepthStencilState {
     }
 }
 
+fn module(device: &g::Device, label: &str, parts: &[&str]) -> g::ShaderModule {
+    device.create_shader_module(g::ShaderModuleDescriptor {
+        label: Some(label),
+        source: g::ShaderSource::Wgsl(parts.concat().into()),
+    })
+}
+
+fn sampler(device: &g::Device, compare: Option<g::CompareFunction>) -> g::Sampler {
+    device.create_sampler(&g::SamplerDescriptor {
+        mag_filter: g::FilterMode::Linear,
+        min_filter: g::FilterMode::Linear,
+        address_mode_u: g::AddressMode::ClampToEdge,
+        address_mode_v: g::AddressMode::ClampToEdge,
+        compare,
+        ..Default::default()
+    })
+}
+
 impl Gpu {
     pub fn new(device: &g::Device, queue: &g::Queue, key: DeviceKey, samples: u32) -> Gpu {
         rune::gpu::register_wgsl_compiler();
+        use g::TextureUsages as U;
         let globals = buffer(
             device,
             queue,
             g::BufferUsages::UNIFORM,
             bytemuck::bytes_of(&Globals::zeroed()),
         );
-        let globals_layout = device.create_bind_group_layout(&g::BindGroupLayoutDescriptor {
-            label: Some("world globals"),
-            entries: &[g::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: g::ShaderStages::VERTEX | g::ShaderStages::FRAGMENT,
-                ty: g::BindingType::Buffer {
-                    ty: g::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
+        let linear = sampler(device, None);
+        let comparison = sampler(device, Some(g::CompareFunction::LessEqual));
+
+        // The atmosphere's tables.
+        let lut_textures: Vec<(g::Texture, g::TextureView)> = LUT_SIZES
+            .iter()
+            .map(|&size| {
+                texture(
+                    device,
+                    "world lut",
+                    size,
+                    1,
+                    LUT_FORMAT,
+                    1,
+                    U::RENDER_ATTACHMENT | U::TEXTURE_BINDING,
+                )
+            })
+            .collect();
+        let lut_view = |i: usize| lut_textures[i].1.clone();
+        let lut_module = module(device, "world lut", &[GLOBALS, ATMOSPHERE, include_str!("shaders/lut.wgsl")]);
+        let lut_slots: [&[(u32, Slot)]; 4] = [
+            &[(0, Slot::Uniform)],
+            &[(0, Slot::Uniform), (1, Slot::Texture), (6, Slot::Sampler)],
+            &[
+                (0, Slot::Uniform),
+                (1, Slot::Texture),
+                (2, Slot::Texture),
+                (6, Slot::Sampler),
+            ],
+            &[
+                (0, Slot::Uniform),
+                (1, Slot::Texture),
+                (3, Slot::Texture),
+                (6, Slot::Sampler),
+            ],
+        ];
+        let lut_entries = ["fs_transmittance", "fs_multiscatter", "fs_sky_view", "fs_light"];
+        let lut_reads: [&[u32]; 4] = [&[], &[1], &[1, 2], &[1, 3]];
+        let mut lut_groups = Vec::new();
+        let mut lut_pipelines = Vec::new();
+        for i in 0..4 {
+            let bgl = layout(device, "world lut", lut_slots[i]);
+            let mut entries = vec![(0, globals.as_entire_binding())];
+            for &b in lut_reads[i] {
+                // Binding 1 transmittance, 2 multiple scattering, 3 the sky view.
+                entries.push((b, g::BindingResource::TextureView(&lut_textures[b as usize - 1].1)));
+            }
+            if !lut_reads[i].is_empty() {
+                entries.push((6, g::BindingResource::Sampler(&linear)));
+            }
+            lut_groups.push(group(device, "world lut", &bgl, &entries));
+            let pipes = Pipes::new(device, "world lut", &[&bgl]);
+            lut_pipelines.push(pipes.post(
+                "world lut",
+                &lut_module,
+                lut_entries[i],
+                LUT_FORMAT.into(),
+            ));
+        }
+        let luts = Luts {
+            views: std::array::from_fn(lut_view),
+            groups: lut_groups.try_into().ok().expect("four"),
+            pipelines: lut_pipelines.try_into().ok().expect("four"),
+            made_for: None,
+        };
+
+        // The shadow cascades.
+        let (shadow_texture, shadow_view) = texture(
+            device,
+            "world shadow",
+            [SHADOW_SIZE, SHADOW_SIZE],
+            CASCADES as u32,
+            DEPTH_FORMAT,
+            1,
+            U::RENDER_ATTACHMENT | U::TEXTURE_BINDING,
+        );
+        let layers = (0..CASCADES as u32)
+            .map(|layer| {
+                shadow_texture.create_view(&g::TextureViewDescriptor {
+                    dimension: Some(g::TextureViewDimension::D2),
+                    base_array_layer: layer,
+                    array_layer_count: Some(1),
+                    ..Default::default()
+                })
+            })
+            .collect();
+        let cascade_layout = layout(device, "world shadow", &[(0, Slot::Uniform)]);
+        let buffers: Vec<g::Buffer> = (0..CASCADES)
+            .map(|_| buffer(device, queue, g::BufferUsages::UNIFORM, &[0; 64]))
+            .collect();
+        let groups = buffers
+            .iter()
+            .map(|b| group(device, "world shadow", &cascade_layout, &[(0, b.as_entire_binding())]))
+            .collect();
+        let shadow_module = module(device, "world shadow", &[include_str!("shaders/shadow.wgsl")]);
+        let shadow_pipes = Pipes::new(device, "world shadow", &[&cascade_layout]);
+        let position_only = |stride: usize| g::VertexBufferLayout {
+            array_stride: stride as u64,
+            step_mode: g::VertexStepMode::Vertex,
+            attributes: &[g::VertexAttribute {
+                format: g::VertexFormat::Float32x3,
+                offset: 0,
+                shader_location: 0,
             }],
-        });
-        let globals_group = device.create_bind_group(&g::BindGroupDescriptor {
-            label: Some("world globals"),
-            layout: &globals_layout,
-            entries: &[g::BindGroupEntry {
-                binding: 0,
-                resource: globals.as_entire_binding(),
-            }],
-        });
-        let layout = device.create_pipeline_layout(&g::PipelineLayoutDescriptor {
-            label: Some("world"),
-            bind_group_layouts: &[Some(&globals_layout)],
-            immediate_size: 0,
-        });
-        let module = |label: &str, body: &str| {
-            device.create_shader_module(g::ShaderModuleDescriptor {
-                label: Some(label),
-                source: g::ShaderSource::Wgsl(shader(&[COMMON, body]).into()),
+        };
+        let shadow_depth = g::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(g::CompareFunction::LessEqual),
+            stencil: Default::default(),
+            bias: g::DepthBiasState {
+                constant: 2,
+                slope_scale: 2.0,
+                clamp: 0.0,
+            },
+        };
+        let shadow_pipe = |label, stride| {
+            shadow_pipes.make(Pipe {
+                label,
+                module: &shadow_module,
+                entry: ("vs_shadow", None),
+                buffers: &[Some(position_only(stride))],
+                depth: Some(shadow_depth.clone()),
+                topology: g::PrimitiveTopology::TriangleList,
+                samples: 1,
+                target: None,
             })
         };
-        let sky_module = module("world sky", include_str!("shaders/sky.wgsl"));
-        let terrain_module = module("world terrain", include_str!("shaders/terrain.wgsl"));
-        let road_module = module("world road", include_str!("shaders/road.wgsl"));
-        let building_module = module("world building", include_str!("shaders/building.wgsl"));
-        let l = Layouts {
-            device,
-            layout,
-            samples,
+        let shadows = Shadows {
+            layers,
+            buffers,
+            groups,
+            road: shadow_pipe("world shadow road", size_of::<RoadVertex>()),
+            building: shadow_pipe("world shadow building", size_of::<BuildingVertex>()),
         };
+
+        // The scene.
+        let world_layout = layout(
+            device,
+            "world",
+            &[
+                (0, Slot::Uniform),
+                (1, Slot::Texture),
+                (3, Slot::Texture),
+                (4, Slot::Unfilterable),
+                (5, Slot::DepthArray),
+                (6, Slot::Sampler),
+                (7, Slot::Comparison),
+            ],
+        );
+        let globals_group = group(
+            device,
+            "world",
+            &world_layout,
+            &[
+                (0, globals.as_entire_binding()),
+                (1, g::BindingResource::TextureView(&luts.views[0])),
+                (3, g::BindingResource::TextureView(&luts.views[2])),
+                (4, g::BindingResource::TextureView(&luts.views[3])),
+                (5, g::BindingResource::TextureView(&shadow_view)),
+                (6, g::BindingResource::Sampler(&linear)),
+                (7, g::BindingResource::Sampler(&comparison)),
+            ],
+        );
+        let scene = |label: &str, body: &str| module(device, label, &[GLOBALS, ATMOSPHERE, LIGHTING, body]);
+        let sky_module = scene("world sky", include_str!("shaders/sky.wgsl"));
+        let terrain_module = scene("world terrain", include_str!("shaders/terrain.wgsl"));
+        let road_module = scene("world road", include_str!("shaders/road.wgsl"));
+        let building_module = scene("world building", include_str!("shaders/building.wgsl"));
+        let pipes = Pipes::new(device, "world", &[&world_layout]);
         use g::CompareFunction::{Always, GreaterEqual};
         let list = g::PrimitiveTopology::TriangleList;
         let terrain_attrs =
             g::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32x2];
         let road_attrs = g::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4];
         let building_attrs =
-            g::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32];
+            g::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32x4];
         let vb = |stride: usize, attributes| {
             Some(g::VertexBufferLayout {
                 array_stride: stride as u64,
@@ -231,15 +594,20 @@ impl Gpu {
                 attributes,
             })
         };
-        let sky = l.pipeline(
-            "world sky",
-            &sky_module,
-            ("vs_sky", "fs_sky"),
-            &[],
-            depth(false, Always),
-            list,
-        );
-        let ocean = l.pipeline(
+        let scene_pipe = |label, module, entry: (&'static str, &'static str), buffers, depth, topology| {
+            pipes.make(Pipe {
+                label,
+                module,
+                entry: (entry.0, Some(entry.1)),
+                buffers,
+                depth: Some(depth),
+                topology,
+                samples,
+                target: Some(COLOR_FORMAT.into()),
+            })
+        };
+        let sky = scene_pipe("world sky", &sky_module, ("vs_sky", "fs_sky"), &[], depth(false, Always), list);
+        let ocean = scene_pipe(
             "world ocean",
             &sky_module,
             ("vs_ocean", "fs_ocean"),
@@ -247,31 +615,71 @@ impl Gpu {
             depth(false, GreaterEqual),
             g::PrimitiveTopology::TriangleStrip,
         );
-        let terrain = l.pipeline(
+        let terrain_buffers = [vb(size_of::<TerrainVertex>(), &terrain_attrs[..])];
+        let terrain = scene_pipe(
             "world terrain",
             &terrain_module,
             ("vs_terrain", "fs_terrain"),
-            &[vb(size_of::<TerrainVertex>(), &terrain_attrs)],
+            &terrain_buffers,
             depth(true, GreaterEqual),
             list,
         );
-        let road = l.pipeline(
-            "world road",
-            &road_module,
-            ("vs_road", "fs_road"),
-            &[vb(size_of::<RoadVertex>(), &road_attrs)],
-            depth(true, GreaterEqual),
-            list,
-        );
-        // `which` (the last float) is for picking on the CPU; the shader reads up to `tint`.
-        let building = l.pipeline(
+        let road_buffers = [vb(size_of::<RoadVertex>(), &road_attrs[..])];
+        let road = scene_pipe("world road", &road_module, ("vs_road", "fs_road"), &road_buffers, depth(true, GreaterEqual), list);
+        let building_buffers = [vb(size_of::<BuildingVertex>(), &building_attrs[..])];
+        let building = scene_pipe(
             "world building",
             &building_module,
             ("vs_building", "fs_building"),
-            &[vb(size_of::<BuildingVertex>(), &building_attrs)],
+            &building_buffers,
             depth(true, GreaterEqual),
             list,
         );
+
+        // Ambient occlusion and bloom.
+        let depth_type = if samples > 1 {
+            "texture_depth_multisampled_2d"
+        } else {
+            "texture_depth_2d"
+        };
+        let ao_source = include_str!("shaders/ao.wgsl").replace("DEPTH_TEXTURE", depth_type);
+        let ao_module = module(device, "world ao", &[&ao_source]);
+        let ao_layouts = [
+            layout(
+                device,
+                "world ao",
+                &[(1, Slot::Depth { multisampled: samples > 1 })],
+            ),
+            layout(device, "world ao blur", &[(2, Slot::Unfilterable)]),
+        ];
+        let ao = Pipes::new(device, "world ao", &[&ao_layouts[0]]).post(
+            "world ao",
+            &ao_module,
+            "fs_ao",
+            AO_FORMAT.into(),
+        );
+        let ao_blur = Pipes::new(device, "world ao blur", &[&ao_layouts[1]]).post(
+            "world ao blur",
+            &ao_module,
+            "fs_ao_blur",
+            AO_FORMAT.into(),
+        );
+        let bloom_layout = layout(device, "world bloom", &[(0, Slot::Texture), (1, Slot::Sampler)]);
+        let bloom_module = module(device, "world bloom", &[include_str!("shaders/bloom.wgsl")]);
+        let bloom_pipes = Pipes::new(device, "world bloom", &[&bloom_layout]);
+        let bloom_down_first = bloom_pipes.post("world bloom", &bloom_module, "fs_down_first", COLOR_FORMAT.into());
+        let bloom_down = bloom_pipes.post("world bloom", &bloom_module, "fs_down", COLOR_FORMAT.into());
+        let bloom_up = bloom_pipes.post(
+            "world bloom",
+            &bloom_module,
+            "fs_up",
+            g::ColorTargetState {
+                format: COLOR_FORMAT,
+                blend: Some(g::BlendState::ADDITIVE),
+                write_mask: g::ColorWrites::ALL,
+            },
+        );
+
         let indices = mesh::terrain_indices();
         let terrain_index = buffer(
             device,
@@ -285,21 +693,25 @@ impl Gpu {
             g::BufferUsages::UNIFORM,
             &[0; (PLACE_STRIDE * PLACES) as usize],
         );
-        let paint_layout = paint_layout(device);
-        let paint_module = device.create_shader_module(g::ShaderModuleDescriptor {
-            label: Some("world paint"),
-            source: g::ShaderSource::Wgsl(include_str!("shaders/paint.wgsl").into()),
-        });
-        let sampler = device.create_sampler(&g::SamplerDescriptor {
-            mag_filter: g::FilterMode::Linear,
-            min_filter: g::FilterMode::Linear,
-            ..Default::default()
-        });
+        let paint_layout = layout(
+            device,
+            "world paint",
+            &[
+                (0, Slot::UniformDynamic(size_of::<Place>() as u64)),
+                (1, Slot::Texture),
+                (2, Slot::Sampler),
+                (3, Slot::Texture),
+                (4, Slot::Texture),
+            ],
+        );
+        let paint_module = module(device, "world paint", &[include_str!("shaders/paint.wgsl")]);
         Gpu {
             key,
             samples,
             globals,
             globals_group,
+            luts,
+            shadows,
             sky,
             ocean,
             terrain,
@@ -308,9 +720,16 @@ impl Gpu {
             terrain_index,
             terrain_index_count: indices.len() as u32,
             place,
+            ao,
+            ao_blur,
+            ao_layouts,
+            bloom_down_first,
+            bloom_down,
+            bloom_up,
+            bloom_layout,
             paint_layout,
             paint_module,
-            sampler,
+            sampler: linear,
             paint: HashMap::new(),
             target: None,
         }
@@ -326,27 +745,12 @@ impl Gpu {
     }
 
     fn make_target(&self, device: &g::Device, size: [u32; 2]) -> Target {
-        let texture = |label, format, samples, usage| {
-            device
-                .create_texture(&g::TextureDescriptor {
-                    label: Some(label),
-                    size: g::Extent3d {
-                        width: size[0],
-                        height: size[1],
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: samples,
-                    dimension: g::TextureDimension::D2,
-                    format,
-                    usage,
-                    view_formats: &[],
-                })
-                .create_view(&Default::default())
-        };
         use g::TextureUsages as U;
-        let color = texture(
+        let (_, color) = texture(
+            device,
             "world colour",
+            size,
+            1,
             COLOR_FORMAT,
             self.samples,
             if self.samples > 1 {
@@ -357,47 +761,213 @@ impl Gpu {
         );
         let resolve = (self.samples > 1).then(|| {
             texture(
+                device,
                 "world resolve",
+                size,
+                1,
                 COLOR_FORMAT,
                 1,
                 U::RENDER_ATTACHMENT | U::TEXTURE_BINDING,
             )
+            .1
         });
-        let depth = texture(
+        let (_, depth) = texture(
+            device,
             "world depth",
+            size,
+            1,
             DEPTH_FORMAT,
             self.samples,
-            U::RENDER_ATTACHMENT,
+            U::RENDER_ATTACHMENT | U::TEXTURE_BINDING,
         );
+        let half = [size[0].div_ceil(2), size[1].div_ceil(2)];
+        let ao = [0, 1].map(|_| {
+            texture(
+                device,
+                "world ao",
+                half,
+                1,
+                AO_FORMAT,
+                1,
+                U::RENDER_ATTACHMENT | U::TEXTURE_BINDING,
+            )
+            .1
+        });
+        let ao_groups = [
+            group(device, "world ao", &self.ao_layouts[0], &[(1, g::BindingResource::TextureView(&depth))]),
+            group(device, "world ao blur", &self.ao_layouts[1], &[(2, g::BindingResource::TextureView(&ao[0]))]),
+        ];
+        let bloom: Vec<g::TextureView> = (0..BLOOM_LEVELS)
+            .map(|k| {
+                texture(
+                    device,
+                    "world bloom",
+                    [(size[0] >> (k + 1)).max(1), (size[1] >> (k + 1)).max(1)],
+                    1,
+                    COLOR_FORMAT,
+                    1,
+                    U::RENDER_ATTACHMENT | U::TEXTURE_BINDING,
+                )
+                .1
+            })
+            .collect();
+        let read = |view: &g::TextureView| {
+            group(
+                device,
+                "world bloom",
+                &self.bloom_layout,
+                &[
+                    (0, g::BindingResource::TextureView(view)),
+                    (1, g::BindingResource::Sampler(&self.sampler)),
+                ],
+            )
+        };
         let shown = resolve.as_ref().unwrap_or(&color);
-        let paint_group = device.create_bind_group(&g::BindGroupDescriptor {
-            label: Some("world paint"),
-            layout: &self.paint_layout,
-            entries: &[
-                g::BindGroupEntry {
-                    binding: 0,
-                    resource: g::BindingResource::Buffer(g::BufferBinding {
+        let bloom_read = bloom.iter().map(read).collect();
+        let frame_read = read(shown);
+        let paint_group = group(
+            device,
+            "world paint",
+            &self.paint_layout,
+            &[
+                (
+                    0,
+                    g::BindingResource::Buffer(g::BufferBinding {
                         buffer: &self.place,
                         offset: 0,
                         size: g::BufferSize::new(size_of::<Place>() as u64),
                     }),
-                },
-                g::BindGroupEntry {
-                    binding: 1,
-                    resource: g::BindingResource::TextureView(shown),
-                },
-                g::BindGroupEntry {
-                    binding: 2,
-                    resource: g::BindingResource::Sampler(&self.sampler),
-                },
+                ),
+                (1, g::BindingResource::TextureView(shown)),
+                (2, g::BindingResource::Sampler(&self.sampler)),
+                (3, g::BindingResource::TextureView(&ao[1])),
+                (4, g::BindingResource::TextureView(&bloom[0])),
             ],
-        });
+        );
         Target {
             size,
             color,
             resolve,
             depth,
+            ao,
+            ao_groups,
+            bloom,
+            bloom_read,
+            frame_read,
             paint_group,
+        }
+    }
+
+    /// Draws the atmosphere's tables: the air's own (transmittance, multiple scattering) when the
+    /// hour changes, and the sky from the eye and the ground's light every frame.
+    pub fn record_luts(&mut self, encoder: &mut g::CommandEncoder, hours: f32, aerosol: f32) {
+        let fresh = self.luts.made_for != Some([hours, aerosol]);
+        self.luts.made_for = Some([hours, aerosol]);
+        let first = if fresh { 0 } else { 2 };
+        for i in first..4 {
+            let mut pass = encoder.begin_render_pass(&g::RenderPassDescriptor {
+                label: Some("world lut"),
+                color_attachments: &[Some(g::RenderPassColorAttachment {
+                    view: &self.luts.views[i],
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: g::Operations {
+                        load: g::LoadOp::Clear(g::Color::BLACK),
+                        store: g::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.luts.pipelines[i]);
+            pass.set_bind_group(0, &self.luts.groups[i], &[]);
+            pass.draw(0..3, 0..1);
+        }
+    }
+
+    /// Writes the cascades' matrices.
+    pub fn write_cascades(&self, queue: &g::Queue, cascades: &[[[f32; 4]; 4]; CASCADES]) {
+        for (b, m) in self.shadows.buffers.iter().zip(cascades) {
+            queue.write_buffer(b, 0, bytemuck::cast_slice(m));
+        }
+    }
+
+    /// Draws each cascade's casters: `draws(cascade)` lists the tiles' (roads, buildings).
+    pub fn record_shadows<'a>(
+        &self,
+        encoder: &mut g::CommandEncoder,
+        draws: &dyn Fn(usize) -> Vec<&'a TileBuffers>,
+    ) {
+        for c in 0..CASCADES {
+            let mut pass = encoder.begin_render_pass(&g::RenderPassDescriptor {
+                label: Some("world shadow"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(g::RenderPassDepthStencilAttachment {
+                    view: &self.shadows.layers[c],
+                    depth_ops: Some(g::Operations {
+                        load: g::LoadOp::Clear(1.0),
+                        store: g::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            pass.set_bind_group(0, &self.shadows.groups[c], &[]);
+            let tiles = draws(c);
+            for (pipeline, buildings) in [(&self.shadows.building, true), (&self.shadows.road, false)] {
+                pass.set_pipeline(pipeline);
+                for b in &tiles {
+                    let Some((vertices, indices, count)) = (if buildings {
+                        b.buildings.as_ref()
+                    } else {
+                        b.roads.as_ref()
+                    }) else {
+                        continue;
+                    };
+                    pass.set_vertex_buffer(0, vertices.slice(..));
+                    pass.set_index_buffer(indices.slice(..), g::IndexFormat::Uint32);
+                    pass.draw_indexed(0..*count, 0, 0..1);
+                }
+            }
+        }
+    }
+
+    /// Ambient occlusion and bloom from the frame just drawn.
+    pub fn record_post(&self, encoder: &mut g::CommandEncoder) {
+        let target = self.target.as_ref().expect("sized before recording");
+        let full = |encoder: &mut g::CommandEncoder,
+                    view: &g::TextureView,
+                    load: bool,
+                    pipeline: &g::RenderPipeline,
+                    group: &g::BindGroup| {
+            let mut pass = encoder.begin_render_pass(&g::RenderPassDescriptor {
+                label: Some("world post"),
+                color_attachments: &[Some(g::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: g::Operations {
+                        load: if load {
+                            g::LoadOp::Load
+                        } else {
+                            g::LoadOp::Clear(g::Color::BLACK)
+                        },
+                        store: g::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, group, &[]);
+            pass.draw(0..3, 0..1);
+        };
+        full(encoder, &target.ao[0], false, &self.ao, &target.ao_groups[0]);
+        full(encoder, &target.ao[1], false, &self.ao_blur, &target.ao_groups[1]);
+        full(encoder, &target.bloom[0], false, &self.bloom_down_first, &target.frame_read);
+        for k in 1..BLOOM_LEVELS {
+            full(encoder, &target.bloom[k], false, &self.bloom_down, &target.bloom_read[k - 1]);
+        }
+        for k in (0..BLOOM_LEVELS - 1).rev() {
+            full(encoder, &target.bloom[k], true, &self.bloom_up, &target.bloom_read[k + 1]);
         }
     }
 
@@ -475,42 +1045,4 @@ impl Gpu {
             bytes: bytes as u64,
         }
     }
-}
-
-fn paint_layout(device: &g::Device) -> g::BindGroupLayout {
-    let entry = |binding, visibility, ty| g::BindGroupLayoutEntry {
-        binding,
-        visibility,
-        ty,
-        count: None,
-    };
-    let both = g::ShaderStages::VERTEX | g::ShaderStages::FRAGMENT;
-    device.create_bind_group_layout(&g::BindGroupLayoutDescriptor {
-        label: Some("world paint"),
-        entries: &[
-            entry(
-                0,
-                both,
-                g::BindingType::Buffer {
-                    ty: g::BufferBindingType::Uniform,
-                    has_dynamic_offset: true,
-                    min_binding_size: g::BufferSize::new(size_of::<Place>() as u64),
-                },
-            ),
-            entry(
-                1,
-                g::ShaderStages::FRAGMENT,
-                g::BindingType::Texture {
-                    sample_type: g::TextureSampleType::Float { filterable: true },
-                    view_dimension: g::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-            ),
-            entry(
-                2,
-                g::ShaderStages::FRAGMENT,
-                g::BindingType::Sampler(g::SamplerBindingType::Filtering),
-            ),
-        ],
-    })
 }

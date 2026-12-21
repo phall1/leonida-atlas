@@ -20,6 +20,7 @@ use crate::inflate::gunzip;
 use crate::math::{self, Frustum};
 use crate::mesh;
 use crate::palette::WorldPalette;
+use crate::shadow::Cascades;
 use crate::sky::{Sky, SkyState};
 use crate::stream::{Quadtree, Selection, TileState};
 
@@ -359,12 +360,29 @@ impl WorldRenderer {
         let Some(sky) = self.sky_at(hours) else {
             return;
         };
-        let globals = self.globals(view, aspect, &sky);
+        let strength = shadow_strength(view, &sky);
+        let cascades = Cascades::new(view, aspect, sky.light_dir, strength);
+        let globals = self.globals(view, aspect, &sky, &cascades, size);
         let gpu = self.gpu.as_mut().expect("made above");
         queue.write_buffer(&gpu.globals, 0, bytemuck::bytes_of(&globals));
+        gpu.write_cascades(queue, &cascades.matrices);
         gpu.target(device, size);
+        gpu.record_luts(encoder, sky.hours, sky.aerosol);
         let gpu = self.gpu.as_ref().expect("made above");
+        if strength > 0.0 {
+            let tree = self.tree.as_ref();
+            let tiles = &self.tiles;
+            let features = &self.selection.features;
+            gpu.record_shadows(encoder, &|c| {
+                features
+                    .iter()
+                    .filter(|k| tree.is_none_or(|t| cascades.reaches(c, &t.bounds(**k))))
+                    .filter_map(|k| tiles.get(k)?.buffers.as_ref())
+                    .collect()
+            });
+        }
         let (drawn, triangles) = record(gpu, encoder, &self.tiles, &self.selection);
+        gpu.record_post(encoder);
         self.stats.drawn = drawn;
         self.stats.triangles = triangles;
         self.stats.resident = self.tiles.values().filter(|r| r.buffers.is_some()).count();
@@ -398,10 +416,18 @@ impl WorldRenderer {
         self.stats.queued = self.queue.len();
     }
 
-    fn globals(&self, view: &MapView, aspect: f64, sky: &SkyState) -> Globals {
+    fn globals(
+        &self,
+        view: &MapView,
+        aspect: f64,
+        sky: &SkyState,
+        cascades: &Cascades,
+        size: [u32; 2],
+    ) -> Globals {
         let vp = view_projection(view, aspect);
-        let eye = camera::eye(view);
+        let (eye, forward, _, _) = camera::basis(view);
         let w = |v: [f32; 3], w: f32| [v[0], v[1], v[2], w];
+        let [width, height] = size.map(|v| v.max(1) as f32);
         Globals {
             view_proj: vp,
             inv_view_proj: math::inverse(&math::mul(
@@ -416,10 +442,15 @@ impl WorldRenderer {
             ],
             light_dir: w(sky.light_dir, sky.night),
             sun_dir: w(sky.sun_dir, sky.golden),
-            light: w(sky.light, sky.haze),
+            light: w(sky.light, sky.aerosol),
             zenith: w(sky.zenith, sky.exposure),
             horizon: w(sky.horizon, sky.windows),
-            ambient: w(sky.ambient, 0.0),
+            ambient: w(sky.ambient, sky.occupancy),
+            cascades: cascades.matrices,
+            splits: cascades.splits,
+            texel: cascades.texel,
+            forward: [forward[0] as f32, forward[1] as f32, forward[2] as f32, 0.0],
+            screen: [width, height, 1.0 / width, 1.0 / height],
             palette: self.config.palette.slots(),
         }
     }
@@ -470,6 +501,7 @@ impl WorldRenderer {
                 if site.srgb_blend { 1.0 } else { 0.0 },
                 exposure,
             ],
+            grade: [BLOOM, AMBIENT_OCCLUSION, 0.0, 0.0],
         };
         let offset = (self.paints % PLACES) * PLACE_STRIDE;
         self.paints += 1;
@@ -513,6 +545,18 @@ impl WorldRenderer {
     }
 }
 
+/// How much of the frame is bloom, and how strongly ambient occlusion darkens the ambient light.
+const BLOOM: f32 = 0.045;
+const AMBIENT_OCCLUSION: f32 = 1.0;
+
+/// Shadows by day and under the moon, off when the camera is so far out that buildings are a few
+/// pixels.
+fn shadow_strength(view: &MapView, sky: &SkyState) -> f32 {
+    let far = 1.0 - ((view.distance as f32 - 9000.0) / 5000.0).clamp(0.0, 1.0);
+    let moon = 1.0 - sky.night * 0.4;
+    if far <= 0.0 { 0.0 } else { far * moon }
+}
+
 /// The camera's view-projection for `aspect` (scene space, reversed-Z, infinite far plane).
 pub fn view_projection(view: &MapView, aspect: f64) -> math::Mat4 {
     math::mul(
@@ -548,7 +592,8 @@ fn record(
             view: &target.depth,
             depth_ops: Some(g::Operations {
                 load: g::LoadOp::Clear(0.0),
-                store: g::StoreOp::Discard,
+                // Ambient occlusion reads it next.
+                store: g::StoreOp::Store,
             }),
             stencil_ops: None,
         }),

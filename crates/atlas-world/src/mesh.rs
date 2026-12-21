@@ -39,11 +39,18 @@ pub struct BuildingVertex {
     pub normal: [f32; 3],
     /// Metres along the wall, metres above the base, height, 1 when a source records the height.
     pub building: [f32; 4],
-    /// A stable number in [0, 1) per building, for its facade.
-    pub tint: f32,
-    /// The building's index in its tile, to tell which one a ray hit.
-    pub which: f32,
+    /// A stable number in [0, 1) per building (for its facade), its footprint's area in m², the
+    /// part ([`PART_WALL`] …), and the building's index in its tile (to tell which one a ray hit).
+    pub style: [f32; 4],
 }
+
+/// Which part of a building a vertex belongs to (`style[2]`).
+pub const PART_WALL: f32 = 0.0;
+pub const PART_ROOF: f32 = 1.0;
+/// The inside face of the parapet round a flat roof.
+pub const PART_PARAPET: f32 = 2.0;
+/// The parapet's coping, on top.
+pub const PART_CAP: f32 = 3.0;
 
 /// A mesh: vertices and triangle indices.
 #[derive(Clone, Debug, Default)]
@@ -344,51 +351,118 @@ pub fn buildings(list: &[Building]) -> Mesh<BuildingVertex> {
     mesh
 }
 
+/// The parapet round a flat roof, metres: the roof sits this far below the recorded height, so
+/// the building's top stays where the sources put it.
+pub fn parapet(b: &Building) -> f32 {
+    match (b.known(), b.height) {
+        (true, h) if h >= 8.0 => 1.1,
+        (_, h) if h >= 3.0 => 0.5,
+        _ => 0.0,
+    }
+}
+
+const PARAPET_THICKNESS: f32 = 0.35;
+
 fn building(mesh: &mut Mesh<BuildingVertex>, b: &Building, which: f32) {
     let ring = ccw(&b.footprint);
-    let tint = building_seed(b);
+    let seed = building_seed(b);
+    let area = signed_area(&ring) / 2.0;
     let known = if b.known() { 1.0 } else { 0.0 };
     let (bottom, top) = (b.z - SINK, b.z + b.height);
     let push = |mesh: &mut Mesh<BuildingVertex>,
-                x: f32,
-                y: f32,
+                [x, y]: [f32; 2],
                 z: f32,
                 normal: [f32; 3],
                 along: f32,
-                up: f32| {
+                part: f32| {
         mesh.vertices.push(BuildingVertex {
             position: to_scene_f32(x, y, z),
             normal,
-            building: [along, up, b.height, known],
-            tint,
-            which,
+            building: [along, z - b.z, b.height, known],
+            style: [seed, area, part, which],
         });
         (mesh.vertices.len() - 1) as u32
     };
     // Walls: one quad per edge, normals outward (the ring is counter-clockwise).
     let mut u = 0.0;
     for i in 0..ring.len() {
-        let ([ax, ay], [bx, by]) = (ring[i], ring[(i + 1) % ring.len()]);
-        let len = (bx - ax).hypot(by - ay).max(1e-6);
+        let (a, c) = (ring[i], ring[(i + 1) % ring.len()]);
+        let len = (c[0] - a[0]).hypot(c[1] - a[1]).max(1e-6);
         // Game (dy, −dx) outward; scene z is −north.
-        let n = [(by - ay) / len, 0.0, (bx - ax) / len];
-        let a0 = push(mesh, ax, ay, bottom, n, u, -SINK);
-        let b0 = push(mesh, bx, by, bottom, n, u + len, -SINK);
-        let a1 = push(mesh, ax, ay, top, n, u, b.height);
-        let b1 = push(mesh, bx, by, top, n, u + len, b.height);
+        let n = [(c[1] - a[1]) / len, 0.0, (c[0] - a[0]) / len];
+        let a0 = push(mesh, a, bottom, n, u, PART_WALL);
+        let b0 = push(mesh, c, bottom, n, u + len, PART_WALL);
+        let a1 = push(mesh, a, top, n, u, PART_WALL);
+        let b1 = push(mesh, c, top, n, u + len, PART_WALL);
         mesh.indices.extend([a0, a1, b0, a1, b1, b0]);
         u += len;
     }
-    // Roof: the footprint triangulated.
-    let first = mesh.vertices.len() as u32;
-    for &[x, y] in &ring {
-        push(mesh, x, y, top, [0.0, 1.0, 0.0], 0.0, b.height);
+    let lip = parapet(b);
+    let inner = (lip > 0.0).then(|| inset(&ring, PARAPET_THICKNESS)).flatten();
+    let (roof_ring, roof_z) = match &inner {
+        Some(inner) => (inner.clone(), top - lip),
+        None => (ring.clone(), top),
+    };
+    if let Some(inner) = &inner {
+        // The parapet's inside faces (pointing inward) and its coping.
+        let mut u = 0.0;
+        for i in 0..inner.len() {
+            let j = (i + 1) % inner.len();
+            let (a, c) = (inner[i], inner[j]);
+            let len = (c[0] - a[0]).hypot(c[1] - a[1]).max(1e-6);
+            let n = [-(c[1] - a[1]) / len, 0.0, -(c[0] - a[0]) / len];
+            let a0 = push(mesh, a, roof_z, n, u, PART_PARAPET);
+            let b0 = push(mesh, c, roof_z, n, u + len, PART_PARAPET);
+            let a1 = push(mesh, a, top, n, u, PART_PARAPET);
+            let b1 = push(mesh, c, top, n, u + len, PART_PARAPET);
+            mesh.indices.extend([a0, b0, a1, a1, b0, b1]);
+            u += len;
+            let up = [0.0, 1.0, 0.0];
+            let o0 = push(mesh, ring[i], top, up, 0.0, PART_CAP);
+            let o1 = push(mesh, ring[j], top, up, 0.0, PART_CAP);
+            let i0 = push(mesh, a, top, up, 0.0, PART_CAP);
+            let i1 = push(mesh, c, top, up, 0.0, PART_CAP);
+            mesh.indices.extend([o0, o1, i0, i0, o1, i1]);
+        }
     }
-    for [i, j, k] in triangulate(&ring) {
+    // Roof: the footprint (inside the parapet) triangulated.
+    let first = mesh.vertices.len() as u32;
+    for &p in &roof_ring {
+        push(mesh, p, roof_z, [0.0, 1.0, 0.0], 0.0, PART_ROOF);
+    }
+    for [i, j, k] in triangulate(&roof_ring) {
         // Counter-clockwise in game x/y: the cross product of its edges points up (+y) in scene
         // space. Pipelines draw both faces anyway.
         mesh.indices.extend([first + i, first + j, first + k]);
     }
+}
+
+/// A counter-clockwise ring moved `d` metres inward, mitred at the corners; None when it would
+/// fold over itself (a footprint too narrow for a parapet).
+pub fn inset(ring: &[[f32; 2]], d: f32) -> Option<Vec<[f32; 2]>> {
+    let n = ring.len();
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let (p, a, c) = (ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]);
+        let (e1, e2) = ([a[0] - p[0], a[1] - p[1]], [c[0] - a[0], c[1] - a[1]]);
+        let (l1, l2) = (e1[0].hypot(e1[1]), e2[0].hypot(e2[1]));
+        if l1 < d * 2.0 || l2 < d * 2.0 {
+            return None;
+        }
+        // Left of each edge is inside a counter-clockwise ring.
+        let n1 = [-e1[1] / l1, e1[0] / l1];
+        let n2 = [-e2[1] / l2, e2[0] / l2];
+        let (mx, my) = (n1[0] + n2[0], n1[1] + n2[1]);
+        let ml = mx.hypot(my);
+        if ml < 0.2 {
+            return None;
+        }
+        let cos_half = (n1[0] * mx + n1[1] * my) / ml;
+        let reach = d / cos_half.max(0.3);
+        out.push([a[0] + mx / ml * reach, a[1] + my / ml * reach]);
+    }
+    // A footprint thinner than the parapet turns inside out: its area changes sign.
+    (signed_area(&out) > signed_area(ring) * 0.2).then_some(out)
 }
 
 /// Twice the signed area of a ring (positive counter-clockwise).
@@ -527,9 +601,18 @@ mod tests {
             .map(|v| v.position[1])
             .fold(f32::MIN, f32::max);
         assert_eq!(top, 89.0);
-        assert_eq!(mesh.indices.len(), 4 * 6 + 2 * 3);
+        // Walls, the parapet's inside and coping, and the roof 1.1 m down inside it.
+        assert_eq!(mesh.indices.len(), 4 * 6 + 4 * 12 + 2 * 3);
+        let roof = mesh
+            .vertices
+            .iter()
+            .filter(|v| v.style[2] == PART_ROOF)
+            .map(|v| v.position[1])
+            .fold(f32::MIN, f32::max);
+        assert!((roof - (89.0 - 1.1)).abs() < 1e-4);
         // The roof faces up in scene space.
-        let p: Vec<[f32; 3]> = mesh.indices[24..27]
+        let n = mesh.indices.len();
+        let p: Vec<[f32; 3]> = mesh.indices[n - 3..n]
             .iter()
             .map(|&i| mesh.vertices[i as usize].position)
             .collect();
