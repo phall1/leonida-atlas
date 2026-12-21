@@ -155,7 +155,7 @@ fn normalize(v: [f32; 3]) -> [f32; 3] {
     [v[0] / len, v[1] / len, v[2] / len]
 }
 
-const HALF_WIDTH: [f32; 3] = [8.0, 4.6, 2.2];
+pub(crate) const HALF_WIDTH: [f32; 3] = [8.0, 4.6, 2.2];
 
 /// Road kinds the road shader knows, past the classes.
 const DECK_SIDE: f32 = 3.0;
