@@ -14,6 +14,7 @@ let theme = Theme::pick(query_theme, saved_theme, prefers_light); // or Theme::b
 let ui = theme.ui();                // rune::Color tokens: ui.page, ui.sheet, ui.text, ui.muted, ui.signal, ...
 let chip = theme.tone(Tone::Sage);  // a category's colour
 let title = theme.typography().display_style(4);
+let face = theme.typography().display_face(); // "Atlas Display": the family inside the font file
 let map = theme.map();              // MapPalette for atlas-map
 let world = theme.world();          // WorldPalette for atlas-world
 ```

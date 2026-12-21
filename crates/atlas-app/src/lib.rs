@@ -29,8 +29,10 @@ pub const VERSION_URL: &str = "/data/atlas-version.json";
 pub const BUNDLE_URL: &str = "/data/atlas.bin";
 pub const BASEMAP_URL: &str = "/data/basemap.bin";
 pub const WORLD_BASE: &str = "/3d";
-/// The theme's faces, shared with the shell page's `@font-face`.
-pub const FONTS: [&str; 2] = ["/fonts/atlas-text-1.woff2", "/fonts/atlas-display-1.woff2"];
+/// The theme's faces, text then display. The family inside each file is the theme's own
+/// (`Typography::text_face`, `display_face`), so Rune and the shell page's `@font-face` register
+/// them under the names the theme asks for (`pipeline/fonts/name.py`).
+pub const FONTS: [&str; 2] = ["/fonts/atlas-text-2.woff2", "/fonts/atlas-display-2.woff2"];
 
 /// The theme the page asked for (`?theme=`), else the saved one, else the system's preference.
 fn pick_theme(url: &str) -> &'static Theme {

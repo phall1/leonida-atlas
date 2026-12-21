@@ -10,7 +10,7 @@ use crate::basemap::{Basemap, LineClass, Mesh};
 use crate::camera::Camera;
 use crate::layout::{FrameLayout, Hit};
 use crate::model::MapModel;
-use crate::scene::MapPoint;
+use crate::scene::{MapLine, MapPoint};
 use crate::shore::{SIZE, ShoreField};
 
 pub struct MeshGpu {
@@ -44,6 +44,13 @@ pub struct PointsGpu {
     state_cpu: Vec<u32>,
 }
 
+/// The scene's routes as line segments, `[ax, ay, bx, by]` from the origin, route after route.
+pub struct RoutesGpu {
+    pub segments: rune_gpu::Buffer,
+    /// First segment and count per route, in the scene's order.
+    pub ranges: Vec<(u32, u32)>,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 struct PointInstance {
@@ -69,6 +76,7 @@ pub struct SceneGpu {
     pub generation: u64,
     origin: (f64, f64),
     points: Option<(Arc<[MapPoint]>, PointsGpu)>,
+    routes: Option<(Arc<[MapLine]>, RoutesGpu)>,
     marks: Option<rune_gpu::Buffer>,
     mark_capacity: usize,
     mark_count: u32,
@@ -135,6 +143,27 @@ fn basemap(device: &rune_gpu::Device, queue: &rune_gpu::Queue, map: &Basemap) ->
     }
 }
 
+/// Every route's segments, in metres from `origin`; a route of one point draws nothing.
+pub fn route_segments(routes: &[MapLine], origin: (f64, f64)) -> (Vec<[f32; 4]>, Vec<(u32, u32)>) {
+    let local = |p: [f64; 2]| [(p[0] - origin.0) as f32, (p[1] - origin.1) as f32];
+    let mut segments = Vec::new();
+    let mut ranges = Vec::with_capacity(routes.len());
+    for line in routes {
+        let first = segments.len() as u32;
+        segments.extend(line.points.windows(2).map(|w| {
+            let (a, b) = (local(w[0]), local(w[1]));
+            [a[0], a[1], b[0], b[1]]
+        }));
+        ranges.push((first, segments.len() as u32 - first));
+    }
+    (segments, ranges)
+}
+
+fn routes(device: &rune_gpu::Device, queue: &rune_gpu::Queue, lines: &[MapLine], origin: (f64, f64)) -> RoutesGpu {
+    let (segments, ranges) = route_segments(lines, origin);
+    RoutesGpu { segments: upload(device, queue, "atlas-map routes", B::VERTEX, bytemuck::cast_slice(&segments)), ranges }
+}
+
 fn points(device: &rune_gpu::Device, queue: &rune_gpu::Queue, model: &MapModel, origin: (f64, f64)) -> PointsGpu {
     let pts = &model.scene.points;
     // Dense tiers first, highlights on top: one draw paints them in order.
@@ -170,6 +199,11 @@ impl SceneGpu {
         self.points.as_ref().map(|(_, p)| p).filter(|p| p.count > 0)
     }
 
+    /// The routes' segments, when the scene has a route with at least one segment.
+    pub fn route_buffers(&self) -> Option<&RoutesGpu> {
+        self.routes.as_ref().map(|(_, r)| r).filter(|r| r.ranges.iter().any(|&(_, n)| n > 0))
+    }
+
     pub fn mark_buffer(&self) -> Option<&rune_gpu::Buffer> {
         self.marks.as_ref()
     }
@@ -199,9 +233,13 @@ impl SceneGpu {
             self.generation += 1;
             self.origin = scene.basemap.as_ref().map_or((0.0, 0.0), |m| m.origin);
             self.points = None;
+            self.routes = None;
         }
         if !self.points.as_ref().is_some_and(|(held, _)| Arc::ptr_eq(held, &scene.points)) {
             self.points = Some((Arc::clone(&scene.points), points(device, queue, model, self.origin)));
+        }
+        if !self.routes.as_ref().is_some_and(|(held, _)| Arc::ptr_eq(held, &scene.routes)) {
+            self.routes = Some((Arc::clone(&scene.routes), routes(device, queue, &scene.routes, self.origin)));
         }
     }
 
@@ -280,5 +318,19 @@ mod tests {
     fn instances_match_the_shader_strides() {
         assert_eq!(std::mem::size_of::<PointInstance>(), 16);
         assert_eq!(std::mem::size_of::<MarkInstance>(), 32);
+    }
+
+    #[test]
+    fn routes_become_segments_from_the_origin_route_after_route() {
+        let lines = [
+            MapLine::route(vec![[10.0, 20.0], [30.0, 20.0], [30.0, 50.0]]),
+            MapLine::route(vec![[0.0, 0.0]]),
+            MapLine::route(vec![[5.0, 5.0], [6.0, 7.0]]),
+        ];
+        let (segments, ranges) = route_segments(&lines, (10.0, 0.0));
+        assert_eq!(ranges, vec![(0, 2), (2, 0), (2, 1)]);
+        assert_eq!(segments[0], [0.0, 20.0, 20.0, 20.0]);
+        assert_eq!(segments[1], [20.0, 20.0, 20.0, 50.0]);
+        assert_eq!(segments[2], [-5.0, 5.0, -4.0, 7.0]);
     }
 }

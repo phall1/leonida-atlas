@@ -15,6 +15,7 @@ state.map.set_basemap(Arc::new(Basemap::from_bytes(&bytes)?)); // fits the islan
 state.map.scene.points = points.into();       // Arc<[MapPoint]>: id, x, y, color, layer, priority, label
 state.map.scene.regions = regions.into();     // area names
 state.map.scene.markers = results.into();     // search results (discs, clusters)
+state.map.scene.routes = vec![MapLine::route(path)].into(); // Arc<[MapLine]>: [x, y] points, own paint or the palette's route
 state.map.scene.selected = Some(id);
 state.map.scene.palette = MapPalette::night(); // or ::day()
 
@@ -54,17 +55,21 @@ using a viewport and a uv uniform (browsers have no push constants). Every GPU r
 rebuilt when `f.device_key()` changes.
 
 Geometry is uploaded once per `Arc`, and each frame writes only uniforms and a few small
-buffers. A frame is about 14 draws:
+buffers. A frame is about 14 draws (two more per route):
 
 - water;
 - land, then four landcover classes;
 - the coast;
 - road casings, then paths, tracks, minor roads, the major-road glow and major roads;
+- each route's casing, then each route's fill (above the roads, below the places);
 - every place in one instanced draw;
 - result, disc and ring marks.
 
 Lines are instanced segments, widened in screen space with round caps, AA and dashes. Their
-width comes from the zoom (`style.rs`, with the stops from `mapStyle.ts`). Places fade in by
+width comes from the zoom (`style.rs`, with the stops from `mapStyle.ts`). A route uses the same
+line pipeline with its own segment buffer (uploaded once per `Arc`): `style::ROUTE` keeps it wider
+than a major road at every zoom, and its casing is 3 px wider. `MapScene::route_bounds` gives the
+box to frame with `MapModel::fit`. Places fade in by
 tier in the shader. The water uses a blurred land-mask "shore field" (`shore.rs`), as `gl.ts`
 does, but it is baked on the CPU once per basemap rather than on the GPU.
 
@@ -111,5 +116,6 @@ cargo gc clippy -p atlas-map --all-targets --features build -- -D warnings
 ```
 
 The headless test renders the real basemap and every place through `MapCompositor`, and
-asserts that land and open water differ. It writes `$TMPDIR/atlas-map-headless.png` and
-`atlas-map-headless-street.png`.
+asserts that land and open water differ, then draws a route along the longest major road and
+checks that its path is in the route colour. It writes `$TMPDIR/atlas-map-headless.png`,
+`atlas-map-headless-route.png` and `atlas-map-headless-street.png`.

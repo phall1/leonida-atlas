@@ -183,14 +183,15 @@ category points at island zoom (11.3 on a phone, 11.9 on a desktop).
 
 ## Type
 
-One family, two widths: Archivo (SIL OFL 1.1, self-hosted, subset to Latin).
+One family, two widths: Archivo (SIL OFL 1.1, self-hosted, subset to Latin, renamed inside
+each file to the theme's face names by `pipeline/fonts/name.py`).
 The width contrast is the hierarchy.
 
 - **Display:** Archivo Condensed ExtraBold (`wdth 62`, `wght 800`),
-  `public/fonts/atlas-display-1.woff2`. Headlines, numerals, button labels.
+  `static/fonts/atlas-display-2.woff2`, family "Atlas Display". Headlines, numerals, button labels.
   Tabular lining figures for numbers. Never all caps.
 - **Text:** Archivo (`wdth 100`, `wght 400–700`),
-  `public/fonts/atlas-text-1.woff2`. Everything else.
+  `static/fonts/atlas-text-2.woff2`, family "Atlas Text". Everything else.
 - **Wordmark:** "Leonida Atlas" in Text 700 14 beside a 7 px salt diamond.
   Small, and only where a header has room for it.
 

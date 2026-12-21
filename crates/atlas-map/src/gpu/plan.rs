@@ -54,6 +54,8 @@ pub enum Cmd {
     Cover { first: u32, count: u32 },
     /// Segment instances of one line class.
     Lines { first: u32, count: u32 },
+    /// Segment instances of one route (`SceneGpu::route_buffers`).
+    Route { first: u32, count: u32 },
     Points,
     Marks { count: u32 },
 }
@@ -101,6 +103,9 @@ impl Plan {
         if let Some(map) = scene.basemap() {
             plan.island(model, camera, dpr, map);
         }
+        if let Some(routes) = scene.route_buffers() {
+            plan.routes(model, camera.zoom, dpr, &routes.ranges);
+        }
         if scene.points() > 0 {
             plan.push(Cmd::Points, DrawUniform::default());
         }
@@ -124,6 +129,21 @@ impl Plan {
         }
         let color = color.with_alpha(color.a * alpha as f32).premultiplied();
         self.push(Cmd::Lines { first, count }, DrawUniform { color, width: width_px as f32, dash: dash_px as f32, ..Default::default() });
+    }
+
+    /// Every route's casing, then every route's fill, so crossing routes join cleanly.
+    fn routes(&mut self, model: &MapModel, zoom: f64, dpr: f64, ranges: &[(u32, u32)]) {
+        let st = style::ROUTE;
+        let width = st.width(zoom) * dpr;
+        let casing = st.casing.map_or(0.0, |(extra, _)| extra) * dpr;
+        let paints: Vec<_> = model.scene.routes.iter().map(|l| l.paint.unwrap_or(model.scene.palette.route)).collect();
+        let drawn = || ranges.iter().zip(&paints).filter(|((_, count), _)| *count > 0);
+        for (&(first, count), paint) in drawn() {
+            self.push(Cmd::Route { first, count }, DrawUniform { color: paint.casing.premultiplied(), width: (width + casing) as f32, ..Default::default() });
+        }
+        for (&(first, count), paint) in drawn() {
+            self.push(Cmd::Route { first, count }, DrawUniform { color: paint.color.premultiplied(), width: width as f32, ..Default::default() });
+        }
     }
 
     /// Land, cover, coast, then every casing under every fill so crossings join cleanly.
@@ -168,5 +188,26 @@ mod tests {
     fn uniforms_match_the_shader_layout() {
         assert_eq!(std::mem::size_of::<FrameUniform>(), 192);
         assert_eq!(std::mem::size_of::<DrawUniform>(), 64);
+    }
+
+    #[test]
+    fn routes_draw_every_casing_under_every_fill_and_skip_empty_ones() {
+        use crate::palette::RoadPaint;
+        use crate::scene::MapLine;
+        let mut model = MapModel::default();
+        let own = RoadPaint { color: Rgba::hex(0x00ff00), casing: Rgba::hex(0x000000) };
+        model.scene.routes = vec![MapLine::route(vec![[0.0, 0.0], [1.0, 1.0]]), MapLine::route(vec![[0.0, 0.0]]), MapLine { paint: Some(own), ..MapLine::route(vec![[0.0, 0.0], [1.0, 1.0], [2.0, 0.0]]) }].into();
+        let mut plan = Plan { frame: FrameUniform::default(), clear: [0.0; 4], draws: Vec::new() };
+        plan.routes(&model, 14.0, 2.0, &[(0, 1), (1, 0), (1, 2)]);
+        let cmds: Vec<Cmd> = plan.draws.iter().map(|d| d.cmd).collect();
+        let (a, b) = (Cmd::Route { first: 0, count: 1 }, Cmd::Route { first: 1, count: 2 });
+        assert_eq!(cmds, vec![a, b, a, b]);
+        let pal = model.scene.palette;
+        assert_eq!(plan.draws[0].uniform.color, pal.route.casing.premultiplied());
+        assert_eq!(plan.draws[2].uniform.color, pal.route.color.premultiplied());
+        assert_eq!(plan.draws[3].uniform.color, own.color.premultiplied());
+        let (casing, fill) = (plan.draws[0].uniform.width, plan.draws[2].uniform.width);
+        assert!((fill - (style::ROUTE.width(14.0) * 2.0) as f32).abs() < 1e-4, "device px at the zoom");
+        assert!(casing > fill);
     }
 }

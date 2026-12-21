@@ -1,6 +1,6 @@
 //! The Leonida Atlas 2D map: a GPU renderer for Rune that draws the island (water, land,
 //! landcover, coast, roads, paths), places coloured by their layer's tone, results gathered into
-//! discs, the selection and labels, with a pan/zoom/rotate/pitch camera and picking.
+//! discs, routes, the selection and labels, with a pan/zoom/rotate/pitch camera and picking.
 //!
 //! The app owns a [`MapModel`] (scene + camera + gestures) in its state, puts [`map_view`] where
 //! the map goes, and paints it with a [`MapRenderer`] from its compositor (or uses
@@ -32,5 +32,5 @@ pub use gpu::{FrameStats, MapRenderer, Slot};
 pub use layout::{FrameLayout, Hit};
 pub use model::{MapEvent, MapModel};
 pub use palette::MapPalette;
-pub use scene::{MapPoint, MapRegion, MapScene, Marker, RegionKind};
+pub use scene::{MapLine, MapPoint, MapRegion, MapScene, Marker, RegionKind};
 pub use view::{SLOT_KEY, map_view};
