@@ -59,6 +59,17 @@ pub struct Compare {
     pub items: Vec<EntityDetail>,
 }
 
+/// The tones a comparison's columns wear, in order, on their heads, bars and pins: four category
+/// tones far enough apart to tell at a glance.
+const COLUMN_TONES: [&str; 4] = ["sea", "clay", "brass", "dusk"];
+
+impl Compare {
+    /// The tone of the `i`th column (and its pins on the map).
+    pub fn tone(i: usize) -> &'static str {
+        COLUMN_TONES[i % COLUMN_TONES.len()]
+    }
+}
+
 /// The command palette: its field, its lines and the one the arrows are on.
 #[derive(Clone, Debug)]
 pub struct Palette {
