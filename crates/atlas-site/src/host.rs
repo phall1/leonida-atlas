@@ -80,6 +80,9 @@ fn discovery_rules() -> Vec<Rule> {
         typed("/sitemaps/*", "application/xml; charset=utf-8"),
         typed("/openapi.json", "application/json"),
         typed("/api/openapi.json", "application/json"),
+        // Prerendered layer features (atlas-site `add_layer_features`), as the Worker answered them.
+        typed("/api/layers/*", "application/json"),
+        typed("/api/v1/layers/*", "application/json"),
         rule("/.well-known/*", &open),
         rule("/.well-known/api-catalog", &["Content-Type: application/linkset+json"]),
         rule("/.well-known/agent-skills/*.md", &[&format!("Content-Type: {MARKDOWN}")]),

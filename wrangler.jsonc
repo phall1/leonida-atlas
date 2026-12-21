@@ -13,7 +13,20 @@
   "assets": {
     "directory": "dist",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*", "!/api/docs", "!/api/openapi.json", "/mcp", "/mcp/*", "/places/*", "/a2a", "/.well-known/search"]
+    // Static under /api: the docs, the OpenAPI document and the prerendered layer features.
+    "run_worker_first": [
+      "/api/*",
+      "!/api/docs",
+      "!/api/docs.md",
+      "!/api/openapi.json",
+      "!/api/layers/*",
+      "!/api/v1/layers/*",
+      "/mcp",
+      "/mcp/*",
+      "/places/*",
+      "/a2a",
+      "/.well-known/search"
+    ]
   },
   "workers_dev": false,
   "preview_urls": false,

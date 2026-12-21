@@ -258,6 +258,26 @@ fn fits_the_free_plan_and_cloudflare_limits() {
 }
 
 #[test]
+fn layer_features_are_static_files_the_worker_never_runs_for() {
+    for layer in &atlas().data().layers {
+        let path = format!("api/layers/{}/features", layer.id);
+        let body = read(&path);
+        assert_eq!(body, read(&format!("api/v1/layers/{}/features", layer.id)), "{path}");
+        let want = atlas_core::api::handle(atlas(), "GET", &format!("/layers/{}/features", layer.id), &[], None).body_text();
+        assert!(body == want, "{path} differs from the API answer");
+    }
+    let (headers, _) = host::headers(false);
+    for pattern in ["/api/layers/*", "/api/v1/layers/*"] {
+        assert!(headers.contains(&format!("{pattern}\n  Cache-Control: public, max-age=300\n  Access-Control-Allow-Origin: *\n  Content-Type: application/json\n")), "{pattern}");
+    }
+    // Static files under /api are only served if the Worker does not run first for them.
+    let wrangler = std::fs::read_to_string(root().join("wrangler.jsonc")).expect("wrangler.jsonc");
+    for excluded in ["!/api/docs", "!/api/docs.md", "!/api/openapi.json", "!/api/layers/*", "!/api/v1/layers/*"] {
+        assert!(wrangler.contains(&format!("\"{excluded}\"")), "run_worker_first lacks {excluded}");
+    }
+}
+
+#[test]
 fn downloads_have_checksums() {
     let manifest = json("downloads/manifest.json");
     for file in manifest["files"].as_array().expect("files") {

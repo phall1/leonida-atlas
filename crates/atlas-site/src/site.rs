@@ -145,12 +145,25 @@ fn add_api_docs(files: &mut Files) {
     put_page(files, "api/docs", Page::of(&openapi::docs_page(&doc)));
 }
 
+/// `/api/layers/<id>/features` and its `/api/v1` alias, byte for byte what the
+/// Worker answers. They are static per data version, and the large ones (3 MB
+/// of vehicles) would cost the Worker tens of milliseconds and megabytes of memory.
+fn add_layer_features(files: &mut Files, atlas: &Atlas) {
+    for layer in &atlas.data().layers {
+        let path = format!("/layers/{}/features", layer.id);
+        let body = atlas_core::api::handle(atlas, "GET", &path, &[], None).body_text();
+        put(files, format!("api/v1{path}"), body.clone());
+        put(files, format!("api{path}"), body);
+    }
+}
+
 /// Every file atlas-site writes. Deterministic: the same inputs give the same bytes.
 pub fn build(inputs: &Inputs, places: Places) -> Files {
     let mut files = Files::new();
     add_pages(&mut files, inputs.atlas, places);
     add_discovery(&mut files, inputs.atlas);
     add_api_docs(&mut files);
+    add_layer_features(&mut files, inputs.atlas);
     for (name, body) in downloads(inputs.atlas.data(), inputs.atlas_json) {
         put(&mut files, format!("downloads/{name}"), body);
     }
