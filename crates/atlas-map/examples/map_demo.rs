@@ -1,7 +1,7 @@
 //! The map on its own: fetches `basemap.bin` and `sample.bin` (every place and area name in
 //! `data/atlas.json`) from beside the page and draws Leonida at night.
 //!
-//! Build: `bash <rune>/scripts/web-build.sh atlas-map --example map-demo --out <dir>`, then put
+//! Build: `bash <rune>/scripts/web-build.sh atlas-map --example map_demo --out <dir>`, then put
 //! `basemap.bin` and `sample.bin` (`atlas-map-basemap --sample …`) in `<dir>`.
 //!
 //! Query parameters: `at=x,y,zoom,bearing,pitch` (game metres, radians) opens on that camera;
@@ -94,11 +94,12 @@ fn bench(s: &mut State, now: f64) {
 }
 
 fn poll(s: &mut State, now: f64, _: &mut Tx) -> bool {
+    let moving = s.map.step(now);
+    // The bench starts its next flight in the frame the last one ends, so frames keep coming.
     if s.bench.on {
         bench(s, now);
     }
-    let moving = s.map.step(now);
-    let mut changed = moving;
+    let mut changed = moving || s.map.is_moving();
     for event in s.map.take_events() {
         changed = true;
         if let MapEvent::Tap { hit, .. } = event {

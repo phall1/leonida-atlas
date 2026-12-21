@@ -41,8 +41,8 @@ path = "src/bin/basemap.rs"
 required-features = ["build"]
 
 [[example]]
-name = "map-demo"
-path = "examples/map-demo.rs"
+name = "map_demo"
+path = "examples/map_demo.rs"
 crate-type = ["cdylib"]
 
 [[test]]
