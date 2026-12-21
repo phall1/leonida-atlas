@@ -50,6 +50,17 @@ impl Typography {
         Family::intern(&self.text)
     }
 
+    /// The display face's own family, the first in its stack ("Atlas Display"): the family
+    /// inside the theme's display font file, as Rune and the page's `@font-face` register it.
+    pub fn display_face(&self) -> &str {
+        first_family(&self.display)
+    }
+
+    /// The text face's own family ("Atlas Text"), as [`Typography::display_face`].
+    pub fn text_face(&self) -> &str {
+        first_family(&self.text)
+    }
+
     /// The size at `step` on the scale (0 is smallest), clamped to the largest.
     pub fn size(&self, step: usize) -> f32 {
         self.scale[step.min(self.scale.len() - 1)]
@@ -73,6 +84,12 @@ impl Typography {
     pub fn display_style(&self, step: usize) -> TextStyle {
         TextStyle::new(self.size(step), self.weight(Weight::Display)).family(self.display_family())
     }
+}
+
+/// The first family of a CSS font stack, unquoted.
+fn first_family(stack: &str) -> &str {
+    let first = stack.split(',').next().unwrap_or("").trim();
+    first.trim_matches(|c| c == '"' || c == '\'')
 }
 
 /// Easing and durations.

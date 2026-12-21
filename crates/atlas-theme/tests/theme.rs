@@ -313,6 +313,15 @@ mod night_is_the_look_before_themes {
         assert_eq!(night.motion().ease, [0.2, 0.8, 0.2, 1.0]);
         assert_eq!(night.radii().plate, 6.0);
     }
+
+    #[test]
+    fn every_theme_names_the_faces_in_the_font_files() {
+        // The families inside static/fonts/atlas-*-2.woff2 (pipeline/fonts/name.py).
+        for t in Theme::all() {
+            assert_eq!(t.typography().text_face(), "Atlas Text", "{}", t.id());
+            assert_eq!(t.typography().display_face(), "Atlas Display", "{}", t.id());
+        }
+    }
 }
 
 mod applying_a_theme {
