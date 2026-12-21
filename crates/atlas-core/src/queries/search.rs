@@ -144,9 +144,9 @@ impl Atlas {
             layer: params.layer.as_deref(),
             category: params.category.as_deref(),
         };
-        let ranked = self.candidates(&groups, &ranking);
         let limit = params.limit.map_or(25, |l| l as usize);
-        let total = ranked.len() as u64;
+        let (ranked, total) = self.candidates(&groups, &ranking, limit);
+        let total = total as u64;
         let hits = ranked
             .into_iter()
             .take(limit)
@@ -180,32 +180,39 @@ impl Atlas {
             .collect()
     }
 
-    /// Exact matches first; then the hinted categories; then any word.
-    fn candidates(&self, groups: &[Vec<String>], ranking: &Ranking) -> Vec<(u32, f64)> {
+    /// Exact matches first; then the hinted categories; then any word. The best `limit`, in
+    /// order, and how many matched.
+    fn candidates(
+        &self,
+        groups: &[Vec<String>],
+        ranking: &Ranking,
+        limit: usize,
+    ) -> (Vec<(u32, f64)>, usize) {
         if groups.is_empty() {
             if ranking.locations.is_empty() {
-                return Vec::new();
+                return (Vec::new(), 0);
             }
-            return self.rank(Base::InRegions, ranking);
+            return self.rank(Base::InRegions, ranking, limit);
         }
-        let exact = self.rank(Base::Fts(and_query(groups)), ranking);
-        if !exact.is_empty() {
+        let exact = self.rank(Base::Fts(and_query(groups)), ranking, limit);
+        if exact.1 > 0 {
             return exact;
         }
         if !ranking.boosted.is_empty() {
-            let by_category = self.rank(Base::InCategories, ranking);
-            if !by_category.is_empty() {
+            let by_category = self.rank(Base::InCategories, ranking, limit);
+            if by_category.1 > 0 {
                 return by_category;
             }
         }
         if groups.len() > 1 {
-            return self.rank(Base::Fts(or_query(groups)), ranking);
+            return self.rank(Base::Fts(or_query(groups)), ranking, limit);
         }
-        Vec::new()
+        (Vec::new(), 0)
     }
 
-    /// Scores every candidate, best first, ties by place id.
-    fn rank(&self, base: Base, ranking: &Ranking) -> Vec<(u32, f64)> {
+    /// Scores every candidate and keeps the best `limit`, best first, ties by place id; with
+    /// how many there were. Only the kept ones are sorted: a one-letter query matches thousands.
+    fn rank(&self, base: Base, ranking: &Ranking, limit: usize) -> (Vec<(u32, f64)>, usize) {
         let scored: Vec<(u32, f64)> = match base {
             Base::Fts(query) => self.search.query(&query),
             Base::InRegions => self.every_place(|i| {
@@ -223,11 +230,18 @@ impl Atlas {
             .filter(|&(i, _)| self.passes_filters(i, ranking))
             .map(|(i, score)| (i, self.boost(i, score, ranking)))
             .collect();
-        ranked.sort_by(|a, b| {
+        let total = ranked.len();
+        let order = |a: &(u32, f64), b: &(u32, f64)| {
             b.1.total_cmp(&a.1)
                 .then_with(|| self.place_at(a.0).id.cmp(&self.place_at(b.0).id))
-        });
-        ranked
+        };
+        // Ids are unique, so the order is total and the best `limit` are the same either way.
+        if limit < ranked.len() {
+            ranked.select_nth_unstable_by(limit, order);
+            ranked.truncate(limit);
+        }
+        ranked.sort_by(order);
+        (ranked, total)
     }
 
     fn every_place(&self, keep: impl Fn(u32) -> bool) -> Vec<(u32, f64)> {

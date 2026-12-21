@@ -3,6 +3,7 @@
 //! editors. Rows pick out their places on the map while hovered or focused.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 use atlas_core::model::Entity;
 use atlas_core::queries::facets::{Facet, FacetKind};
@@ -22,7 +23,7 @@ use crate::model::{Panel, State};
 /// A row's height: two lines and room to breathe.
 pub const ROW_H: f32 = 60.0;
 /// Bins in a range facet's histogram.
-const BINS: usize = 24;
+const BINS: usize = browse::HIST_BINS;
 
 fn view_of(s: &State) -> Option<&ListView> {
     match &s.panel {
@@ -858,6 +859,14 @@ fn check_row(k: K, key: String, label: String, count: usize, on: bool) -> El {
         .child(trailing(k, format::thousands(count as f64)))
 }
 
+/// A facet's counts by lowercased value, from the list's stats (worked out once per query).
+fn facet_counts<'a>(v: &'a ListView, key: &str) -> Cow<'a, HashMap<String, usize>> {
+    match v.stats().counts(key) {
+        Some(counts) => Cow::Borrowed(counts),
+        None => Cow::Owned(browse::choice_counts(&v.records.items, &v.query, key)),
+    }
+}
+
 /// Values shown before "All".
 const CHOICES_SHOWN: usize = 6;
 
@@ -868,7 +877,7 @@ fn choice(
     f: &Facet,
     values: &[atlas_core::queries::facets::FacetValue],
 ) -> El {
-    let counts = browse::choice_counts(&v.records.items, &v.query, &f.key);
+    let counts = facet_counts(v, &f.key);
     let chosen: Vec<String> = match v.query.filter(&f.key) {
         Some(Cond::AnyOf(vals)) => vals.iter().map(|v| v.to_lowercase()).collect(),
         _ => Vec::new(),
@@ -977,7 +986,7 @@ fn toggle(k: K, v: &ListView, f: &Facet) -> El {
         Some(Cond::Is(b)) => Some(*b),
         _ => None,
     };
-    let counts = browse::choice_counts(&v.records.items, &v.query, &f.key);
+    let counts = facet_counts(v, &f.key);
     let n = |b: bool| {
         counts
             .get(if b { "true" } else { "false" })
@@ -1008,7 +1017,7 @@ fn steps(k: K, v: &ListView, f: &Facet) -> El {
         Some(Cond::AnyOf(vals)) => vals.clone(),
         _ => Vec::new(),
     };
-    let counts = browse::choice_counts(&v.records.items, &v.query, &f.key);
+    let counts = facet_counts(v, &f.key);
     let mut seg = segmented(k, &f.label);
     let mut n = min;
     while n <= max + 1e-9 {
@@ -1044,7 +1053,16 @@ fn range(k: K, v: &ListView, f: &Facet, (lo, hi): (f64, f64), whole: bool) -> El
     let a = min.unwrap_or(lo).clamp(lo, hi);
     let b = max.unwrap_or(hi).clamp(lo, hi);
     let span = (hi - lo).max(1e-9);
-    let bins = browse::histogram(&v.records.items, &v.query, &f.key, (lo, hi), BINS);
+    let bins: Cow<'_, [usize]> = match v.stats().bins(&f.key) {
+        Some(bins) => Cow::Borrowed(bins),
+        None => Cow::Owned(browse::histogram(
+            &v.records.items,
+            &v.query,
+            &f.key,
+            (lo, hi),
+            BINS,
+        )),
+    };
     let tallest = bins.iter().copied().max().unwrap_or(0).max(1) as f32;
     let tone = k.tone(v.kind().tone);
     let mut hist = row().w_full().h(34.0).gap(2.0).items_end().a11y_hidden();

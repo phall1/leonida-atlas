@@ -391,30 +391,80 @@ fn passes(e: &Entity, q: &ListQuery, skip: Option<&str>) -> (bool, bool) {
     (true, unknown)
 }
 
-/// The text's match on a record: its name, else (for words) its other names.
-fn text_match(e: &Entity, q: &str) -> Option<fuzzy::Match> {
-    if q.trim().is_empty() {
-        return Some(fuzzy::Match {
-            score: 0,
-            ranges: Vec::new(),
-        });
+/// Each record's name and other name (`displayName`), folded once, so a list answers every
+/// keystroke without folding its names again. Built with a list's records.
+#[derive(Clone, Debug, Default)]
+pub struct Names {
+    name: Vec<fuzzy::Name>,
+    alias: Vec<Option<fuzzy::Name>>,
+}
+
+impl Names {
+    pub fn of(items: &[Entity]) -> Names {
+        Names {
+            name: items.iter().map(|e| fuzzy::Name::new(&e.name)).collect(),
+            alias: items
+                .iter()
+                .map(|e| fact_of(e, "displayName").map(|v| fuzzy::Name::new(&v.js_string())))
+                .collect(),
+        }
     }
-    fuzzy::find(q, &e.name).or_else(|| {
-        let alias = fact_of(e, "displayName").map(|v| v.js_string());
-        alias
-            .and_then(|a| fuzzy::find(q, &a))
-            .map(|m| fuzzy::Match {
+}
+
+/// The list's text, ready to match each record: its words folded once, and the records' names
+/// (folded here when the caller has none).
+struct Text<'a> {
+    typed: Option<fuzzy::Typed>,
+    names: std::borrow::Cow<'a, Names>,
+}
+
+impl<'a> Text<'a> {
+    fn new(items: &[Entity], names: Option<&'a Names>, q: &str) -> Text<'a> {
+        if q.trim().is_empty() {
+            return Text {
+                typed: None,
+                names: std::borrow::Cow::Owned(Names::default()),
+            };
+        }
+        let names = match names {
+            Some(n) if n.name.len() == items.len() => std::borrow::Cow::Borrowed(n),
+            _ => std::borrow::Cow::Owned(Names::of(items)),
+        };
+        Text {
+            typed: Some(fuzzy::Typed::new(q)),
+            names,
+        }
+    }
+
+    /// The text's match on record `i`: its name, else (for words) its other names.
+    fn matches(&self, i: usize) -> Option<fuzzy::Match> {
+        let Some(typed) = &self.typed else {
+            return Some(fuzzy::Match {
+                score: 0,
+                ranges: Vec::new(),
+            });
+        };
+        fuzzy::find_in(typed, &self.names.name[i]).or_else(|| {
+            let alias = self.names.alias[i].as_ref()?;
+            fuzzy::find_in(typed, alias).map(|m| fuzzy::Match {
                 score: m.score - 30,
                 ranges: Vec::new(),
             })
-    })
+        })
+    }
 }
 
 /// Runs a list's text, filters and sort over its records (in name order).
 pub fn run(items: &[Entity], q: &ListQuery) -> Outcome {
+    run_in(items, None, q)
+}
+
+/// [`run`] with the records' names folded beforehand ([`Names::of`] the same records).
+pub fn run_in(items: &[Entity], names: Option<&Names>, q: &ListQuery) -> Outcome {
+    let text = Text::new(items, names, &q.q);
     let mut out = Outcome::default();
     for (i, e) in items.iter().enumerate() {
-        let Some(m) = text_match(e, &q.q) else {
+        let Some(m) = text.matches(i) else {
             continue;
         };
         let (pass, unknown) = passes(e, q, None);
@@ -437,10 +487,16 @@ pub fn run(items: &[Entity], q: &ListQuery) -> Outcome {
     out
 }
 
-fn compare_values(a: &FactValue, b: &FactValue) -> Ordering {
-    match (number_of(a), number_of(b)) {
+/// A sort key's value read once per row: its number, else its text.
+struct SortValue {
+    num: Option<f64>,
+    text: String,
+}
+
+fn compare_values(a: &SortValue, b: &SortValue) -> Ordering {
+    match (a.num, b.num) {
         (Some(x), Some(y)) => x.total_cmp(&y),
-        _ => locale_compare(&a.js_string(), &b.js_string()),
+        _ => locale_compare(&a.text, &b.text),
     }
 }
 
@@ -452,35 +508,36 @@ fn sort(items: &[Entity], q: &ListQuery, out: &mut Outcome) {
         }
         return;
     };
-    let values: HashMap<u32, Option<FactValue>> = out
-        .rows
-        .iter()
+    let mut keyed: Vec<(Option<SortValue>, Row)> = std::mem::take(&mut out.rows)
+        .into_iter()
         .map(|r| {
-            (
-                r.i,
-                fact_of(&items[r.i as usize], key).map(|v| v.into_owned()),
-            )
+            let v = fact_of(&items[r.i as usize], key).map(|v| SortValue {
+                num: number_of(&v),
+                text: v.js_string(),
+            });
+            (v, r)
         })
         .collect();
-    out.unsorted = values.values().filter(|v| v.is_none()).count();
-    out.rows
-        .sort_by(|a, b| match (&values[&a.i], &values[&b.i]) {
-            (Some(x), Some(y)) => {
-                let o = compare_values(x, y);
-                if q.sort.desc { o.reverse() } else { o }
-            }
-            (Some(_), None) => Ordering::Less,
-            (None, Some(_)) => Ordering::Greater,
-            (None, None) => Ordering::Equal,
-        });
+    out.unsorted = keyed.iter().filter(|(v, _)| v.is_none()).count();
+    keyed.sort_by(|(a, _), (b, _)| match (a, b) {
+        (Some(x), Some(y)) => {
+            let o = compare_values(x, y);
+            if q.sort.desc { o.reverse() } else { o }
+        }
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    });
+    out.rows = keyed.into_iter().map(|(_, r)| r).collect();
 }
 
 /// How many records each value of a choice key would keep, with every other filter applied
 /// (and the text): the counts beside a facet's values.
 pub fn choice_counts(items: &[Entity], q: &ListQuery, key: &str) -> HashMap<String, usize> {
     let mut counts: HashMap<String, usize> = HashMap::new();
-    for e in items {
-        if text_match(e, &q.q).is_none() {
+    let text = Text::new(items, None, &q.q);
+    for (i, e) in items.iter().enumerate() {
+        if text.matches(i).is_none() {
             continue;
         }
         let (pass, unknown) = passes(e, q, Some(key));
@@ -508,9 +565,9 @@ pub fn histogram(
     bins: usize,
 ) -> Vec<usize> {
     let mut out = vec![0; bins.max(1)];
-    let span = (max - min).max(1e-9);
-    for e in items {
-        if text_match(e, &q.q).is_none() {
+    let text = Text::new(items, None, &q.q);
+    for (i, e) in items.iter().enumerate() {
+        if text.matches(i).is_none() {
             continue;
         }
         let (pass, unknown) = passes(e, q, Some(key));
@@ -520,11 +577,101 @@ pub fn histogram(
         let Some(n) = fact_of(e, key).and_then(|v| number_of(&v)) else {
             continue;
         };
-        let bin = (((n - min) / span) * out.len() as f64).floor() as usize;
-        let last = out.len() - 1;
-        out[bin.min(last)] += 1;
+        let bins = out.len();
+        out[bin_of(n, (min, max), bins)] += 1;
     }
     out
+}
+
+/// Bins in a range facet's histogram.
+pub const HIST_BINS: usize = 24;
+
+/// What the filters panel shows beside every facet, for one query: each choice's count and each
+/// range's histogram, with every other filter (and the text) applied. Worked out in one pass
+/// over the records when the query changes, not per facet on every frame the panel draws.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FacetStats {
+    counts: HashMap<String, HashMap<String, usize>>,
+    bins: HashMap<String, Vec<usize>>,
+}
+
+impl FacetStats {
+    /// The stats of `records`' facets under `q`: the same numbers [`choice_counts`] and
+    /// [`histogram`] give for each facet.
+    pub fn of(records: &crate::lists::Records, q: &ListQuery) -> FacetStats {
+        let facets = &records.facets;
+        let mut out = FacetStats::default();
+        // Which filter (if any) each facet skips, and where its numbers go.
+        let skip: Vec<Option<usize>> = facets
+            .iter()
+            .map(|f| q.filters.iter().position(|x| x.key == f.key))
+            .collect();
+        let range_of = |kind: &FacetKind| match kind {
+            FacetKind::Range { min, max, .. } if !is_steps(kind) => Some((*min, *max)),
+            _ => None,
+        };
+        for f in facets.iter() {
+            if range_of(&f.kind).is_some() {
+                out.bins.insert(f.key.clone(), vec![0; HIST_BINS]);
+            } else {
+                out.counts.insert(f.key.clone(), HashMap::new());
+            }
+        }
+        let mut verdicts = Vec::with_capacity(q.filters.len());
+        let text = Text::new(&records.items, Some(&records.names), &q.q);
+        for (i, e) in records.items.iter().enumerate() {
+            if text.matches(i).is_none() {
+                continue;
+            }
+            verdicts.clear();
+            verdicts.extend(q.filters.iter().map(|f| verdict(e, f)));
+            let fails = verdicts.iter().filter(|v| **v == Verdict::Fail).count();
+            let unknowns = verdicts.iter().filter(|v| **v == Verdict::Unknown).count();
+            for (f, skip) in facets.iter().zip(&skip) {
+                let own = skip.map(|j| verdicts[j]);
+                let fails = fails - usize::from(own == Some(Verdict::Fail));
+                let unknown = unknowns - usize::from(own == Some(Verdict::Unknown)) > 0;
+                if fails > 0 || (unknown && !q.unknown) {
+                    continue;
+                }
+                let Some(v) = fact_of(e, &f.key) else {
+                    continue;
+                };
+                if let Some((min, max)) = range_of(&f.kind) {
+                    let Some(n) = number_of(&v) else { continue };
+                    let bins = out.bins.get_mut(&f.key).expect("made above");
+                    let bin = bin_of(n, (min, max), bins.len());
+                    bins[bin] += 1;
+                    continue;
+                }
+                let counts = out.counts.get_mut(&f.key).expect("made above");
+                let mut add = |s: &str| *counts.entry(s.to_lowercase()).or_default() += 1;
+                match &*v {
+                    FactValue::List(items) => items.iter().for_each(|i| add(i)),
+                    FactValue::Str(s) => add(s),
+                    other => add(&other.js_string()),
+                }
+            }
+        }
+        out
+    }
+
+    /// A choice, toggle or steps facet's counts by lowercased value.
+    pub fn counts(&self, key: &str) -> Option<&HashMap<String, usize>> {
+        self.counts.get(key)
+    }
+
+    /// A range facet's histogram ([`HIST_BINS`] bins over the facet's range).
+    pub fn bins(&self, key: &str) -> Option<&[usize]> {
+        self.bins.get(key).map(Vec::as_slice)
+    }
+}
+
+/// The bin `n` falls in, of `bins` equal bins from `min` to `max`.
+fn bin_of(n: f64, (min, max): (f64, f64), bins: usize) -> usize {
+    let span = (max - min).max(1e-9);
+    let bin = (((n - min) / span) * bins as f64).floor() as usize;
+    bin.min(bins - 1)
 }
 
 /// A record's value for a key as a row shows it.

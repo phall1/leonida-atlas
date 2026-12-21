@@ -23,6 +23,8 @@ use crate::route::COMPARE_MAX;
 pub struct Records {
     pub items: Arc<Vec<Entity>>,
     pub facets: Arc<Vec<Facet>>,
+    /// The records' names, folded once for matching what is typed.
+    pub names: Arc<browse::Names>,
 }
 
 /// A list on screen: its query, its records and the answer.
@@ -33,6 +35,9 @@ pub struct ListView {
     pub out: Outcome,
     /// The facet whose editor is open.
     pub editing: Option<String>,
+    /// The filters panel's counts and histograms for `query`, worked out the first time the
+    /// panel draws after the query changes.
+    pub stats: std::cell::OnceCell<browse::FacetStats>,
 }
 
 impl ListView {
@@ -43,6 +48,12 @@ impl ListView {
     pub fn item(&self, row: usize) -> Option<&Entity> {
         let r = self.out.rows.get(row)?;
         self.records.items.get(r.i as usize)
+    }
+
+    /// The filters panel's counts and histograms for the query as it stands.
+    pub fn stats(&self) -> &browse::FacetStats {
+        self.stats
+            .get_or_init(|| browse::FacetStats::of(&self.records, &self.query))
     }
 
     pub fn facet(&self, key: &str) -> Option<&Facet> {
@@ -96,6 +107,7 @@ impl State {
             });
             let facets = browse::category_facets(&items);
             Records {
+                names: Arc::new(browse::Names::of(&items)),
                 items: Arc::new(items),
                 facets: Arc::new(facets),
             }
@@ -103,6 +115,7 @@ impl State {
             let items: Vec<Entity> = atlas.entities_of(Some(kind)).into_iter().cloned().collect();
             let list = browse::list_kind(kind)?;
             Records {
+                names: Arc::new(browse::Names::of(&items)),
                 items: Arc::new(items),
                 facets: Arc::new(browse::order_facets(list, atlas.facets(kind))),
             }
@@ -117,12 +130,13 @@ impl State {
             return;
         };
         self.list_search = TextEdit::new(&query.q);
-        let out = browse::run(&records.items, &query);
+        let out = browse::run_in(&records.items, Some(&records.names), &query);
         let view = ListView {
             query,
             records,
             out,
             editing: None,
+            stats: std::cell::OnceCell::new(),
         };
         self.live = None;
         self.search = TextEdit::new("");
@@ -148,7 +162,8 @@ impl State {
             return;
         };
         change(&mut view.query);
-        view.out = browse::run(&view.records.items, &view.query);
+        view.out = browse::run_in(&view.records.items, Some(&view.records.names), &view.query);
+        view.stats = std::cell::OnceCell::new();
         self.sync_map();
         self.mark_url(false);
     }
@@ -358,6 +373,7 @@ impl State {
             &command::Sources {
                 offers: &offers,
                 records: &atlas.data().entities,
+                names: Some(self.entity_names()),
                 hidden: &hidden,
                 places: &places,
                 recent: &self.palette_recent,
@@ -681,5 +697,171 @@ mod tests {
         assert!(s.route.is_some());
         let (found, total) = s.completion();
         assert!(found >= 1 && total > found);
+    }
+}
+
+/// Timings of what a keystroke, a filter or a sort runs, over the real bundle. Run with
+/// `cargo test --release -p atlas-app hot_paths -- --nocapture` for the numbers; release builds
+/// hold them to a budget.
+#[cfg(test)]
+mod hot_paths {
+    use std::time::Instant;
+
+    use super::*;
+    use crate::browse::Cond;
+    use crate::route::Route;
+
+    fn state() -> Option<State> {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist/data/atlas.bin");
+        let atlas = atlas_core::Atlas::from_bytes(&std::fs::read(path).ok()?).ok()?;
+        let mut s = State::new(atlas_theme::Theme::fallback(), Route::Map { at: None });
+        s.land(atlas);
+        Some(s)
+    }
+
+    /// The median of `f` over a few runs, in ms (a busy machine skews the worst run).
+    fn median(mut f: impl FnMut()) -> f64 {
+        let mut t: Vec<f64> = (0..7)
+            .map(|_| {
+                let t = Instant::now();
+                f();
+                t.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        t.sort_by(f64::total_cmp);
+        t[t.len() / 2]
+    }
+
+    fn budget(what: &str, ms: f64, max: f64) {
+        println!("{what}: {ms:.3} ms");
+        if !cfg!(debug_assertions) {
+            assert!(ms < max, "{what} took {ms:.3} ms (budget {max} ms)");
+        }
+    }
+
+    #[test]
+    fn hot_paths_answer_within_a_frame() {
+        let Some(mut s) = state() else { return };
+        let atlas = s.atlas().expect("landed");
+        let names = Arc::clone(s.entity_names());
+        let mut typed = String::new();
+        let mut keys = 0.0f64;
+        for c in "gun store vice beach".chars() {
+            typed.push(c);
+            keys = keys.max(median(|| {
+                std::hint::black_box(crate::model::live(&atlas, Some(&names), &typed, None));
+            }));
+        }
+        budget("search keystroke (slowest key)", keys, 6.0);
+        for kind in ["robbery", "vehicle", "weapon"] {
+            let records = s.records_for(kind).expect("records");
+            let mut q = ListQuery::new(kind);
+            budget(
+                &format!("{kind}: run"),
+                median(|| {
+                    std::hint::black_box(browse::run(&records.items, &q));
+                }),
+                2.0,
+            );
+            q.q = "a".into();
+            budget(
+                &format!("{kind}: run with text"),
+                median(|| {
+                    std::hint::black_box(browse::run(&records.items, &q));
+                }),
+                2.0,
+            );
+            let first = records.facets.first().map(|f| f.key.clone());
+            if let Some(key) = first {
+                q.set(
+                    &key,
+                    Some(Cond::Range {
+                        min: Some(1.0),
+                        max: None,
+                    }),
+                );
+            }
+            budget(
+                &format!("{kind}: facet stats"),
+                median(|| {
+                    std::hint::black_box(browse::FacetStats::of(&records, &q));
+                }),
+                2.0,
+            );
+        }
+        let _ = &mut s;
+    }
+}
+
+#[cfg(test)]
+mod facet_stats {
+    use super::*;
+    use crate::browse::{Cond, FacetStats, HIST_BINS, choice_counts, histogram, is_steps};
+    use crate::route::Route;
+    use atlas_core::queries::facets::FacetKind;
+
+    #[test]
+    fn one_pass_stats_match_each_facets_own_count() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../dist/data/atlas.bin");
+        let Some(atlas) = std::fs::read(path)
+            .ok()
+            .and_then(|b| atlas_core::Atlas::from_bytes(&b).ok())
+        else {
+            return;
+        };
+        let mut s = State::new(atlas_theme::Theme::fallback(), Route::Map { at: None });
+        s.land(atlas);
+        for kind in ["robbery", "vehicle", "weapon", "mission"] {
+            let Some(records) = s.records_for(kind) else {
+                continue;
+            };
+            let mut queries = vec![ListQuery::new(kind)];
+            let mut q = ListQuery::new(kind);
+            q.q = "an".into();
+            queries.push(q.clone());
+            for f in records.facets.iter().take(3) {
+                match &f.kind {
+                    FacetKind::Choice { values } if !values.is_empty() => {
+                        q.toggle_value(&f.key, &values[0].value)
+                    }
+                    FacetKind::Range { min, max, .. } => q.set(
+                        &f.key,
+                        Some(Cond::Range {
+                            min: Some((min + max) / 3.0),
+                            max: None,
+                        }),
+                    ),
+                    FacetKind::Toggle { .. } => q.set(&f.key, Some(Cond::Is(true))),
+                    _ => {}
+                }
+                queries.push(q.clone());
+            }
+            q.unknown = true;
+            queries.push(q);
+            for q in &queries {
+                let stats = FacetStats::of(&records, q);
+                for f in records.facets.iter() {
+                    match &f.kind {
+                        FacetKind::Range { min, max, .. } if !is_steps(&f.kind) => assert_eq!(
+                            stats.bins(&f.key),
+                            Some(
+                                histogram(&records.items, q, &f.key, (*min, *max), HIST_BINS)
+                                    .as_slice()
+                            ),
+                            "{kind} {} {q:?}",
+                            f.key
+                        ),
+                        _ => assert_eq!(
+                            stats.counts(&f.key),
+                            Some(&choice_counts(&records.items, q, &f.key)),
+                            "{kind} {} {q:?}",
+                            f.key
+                        ),
+                    }
+                }
+            }
+        }
     }
 }
