@@ -14,7 +14,10 @@ use rune_gpu as g;
 use crate::camera::{self, MapView, Vec3};
 use crate::fetch::{Fetcher, Job};
 use crate::format::{Building, Manifest, Tile, TileKey, decode_tile};
-use crate::gpu::{CASCADES, Globals, Gpu, PLACE_STRIDE, PLACES, Place, TileBuffers, draw_indexed};
+use crate::gpu::{
+    CASCADES, Globals, Gpu, PLACE_STRIDE, PLACES, Place, SHADOW_SIZE, Scaler, Setup, TileBuffers,
+    draw_indexed,
+};
 use crate::ground::Ground;
 use crate::inflate::gunzip;
 use crate::math::{self, Aabb, Frustum};
@@ -33,8 +36,15 @@ pub struct WorldConfig {
     /// The `El::effect` mark of the slot the world paints into.
     pub mark: u32,
     pub palette: WorldPalette,
-    /// Multisampling of the offscreen frame: 1 or 4.
+    /// Multisampling of the offscreen frame at [`Quality::High`]: 1 or 4.
     pub samples: u32,
+    /// How the frame trades looks for speed.
+    pub quality: Quality,
+    /// The frame interval (ms) dynamic resolution keeps to: it renders fewer pixels while frames
+    /// come slower than this, and more again once they keep up. 0 keeps the scale fixed.
+    pub frame_budget_ms: f64,
+    /// The least share of the slot's pixels (on each side) dynamic resolution goes down to.
+    pub min_scale: f32,
     /// How eagerly tiles refine (split below `detail` tile sizes of distance).
     pub detail: f64,
     /// Milliseconds a frame may spend building and uploading tile meshes.
@@ -53,12 +63,56 @@ impl Default for WorldConfig {
             mark: 0x3D,
             palette: WorldPalette::default(),
             samples: 4,
+            quality: Quality::Auto,
+            frame_budget_ms: 1000.0 / 60.0,
+            min_scale: 0.5,
             detail: 1.7,
             budget_ms: 5.0,
             max_tiles: 320,
             profile: false,
         }
     }
+}
+
+/// How the frame trades looks for speed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Quality {
+    /// [`Quality::Low`] on phones (a small screen at two or more device pixels to the CSS
+    /// pixel), [`Quality::High`] elsewhere.
+    #[default]
+    Auto,
+    /// [`WorldConfig::samples`] multisampling, 2048-texel shadow cascades, every device pixel.
+    High,
+    /// No multisampling, 1024-texel shadow cascades, and at most two device pixels to the CSS
+    /// pixel (a phone's three would cost more than twice the work for little to see).
+    Low,
+}
+
+/// The device pixels to the CSS pixel [`Quality::Low`] renders at most.
+const LOW_PIXEL_RATIO: f32 = 2.0;
+
+/// What a renderer sets up on a device at `config.quality`, for a slot of `size` device pixels
+/// at `pixel_ratio`: the quality it settled on, the GPU's setup, and the dynamic resolution.
+fn choose(config: &WorldConfig, pixel_ratio: f32, size: [u32; 2]) -> (Quality, Setup, Scaler) {
+    let ratio = if pixel_ratio > 0.0 { pixel_ratio } else { 1.0 };
+    let css = size.map(|v| v as f32 / ratio);
+    let phone = ratio >= 2.0 && css[0].min(css[1]) <= 600.0;
+    let quality = match config.quality {
+        Quality::Auto if phone => Quality::Low,
+        Quality::Auto => Quality::High,
+        q => q,
+    };
+    let (samples, shadow_size, max) = match quality {
+        Quality::Low => (1, 1024, (LOW_PIXEL_RATIO / ratio).min(1.0)),
+        _ => (config.samples, SHADOW_SIZE, 1.0),
+    };
+    let min = config.min_scale.min(max);
+    let setup = Setup {
+        samples,
+        shadow_size,
+        profile: config.profile,
+    };
+    (quality, setup, Scaler::new(max, min, max))
 }
 
 /// What the renderer did lately, for overlays and logs.
@@ -79,6 +133,15 @@ pub struct WorldStats {
     /// Smoothed frame interval and CPU time in `prepare`, milliseconds.
     pub frame_ms: f64,
     pub prepare_ms: f64,
+    /// The slot's device pixels to the CSS pixel (from `prepare`; 0 unknown, taken as 1).
+    pub pixel_ratio: f32,
+    /// The quality chosen, its multisampling and shadow cascades' size.
+    pub quality: Quality,
+    pub samples: u32,
+    pub shadow_size: u32,
+    /// The share of the slot's pixels (on each side) the frame renders, and its size.
+    pub render_scale: f32,
+    pub render_size: [u32; 2],
 }
 
 /// A building under the pointer.
@@ -358,28 +421,37 @@ impl WorldRenderer {
     ) {
         if self.gpu.as_ref().is_none_or(|gpu| gpu.key != key) {
             self.release_gpu();
-            self.gpu = Some(Gpu::new(
-                device,
-                queue,
-                key,
-                self.config.samples,
-                self.config.profile,
-            ));
+            let (quality, setup, scaler) = choose(&self.config, self.stats.pixel_ratio, size);
+            let mut gpu = Gpu::new(device, queue, key, setup);
+            gpu.scaler = scaler;
+            self.gpu = Some(gpu);
+            self.stats.quality = quality;
+            self.stats.samples = setup.samples;
+            self.stats.shadow_size = setup.shadow_size;
         }
         self.build_meshes(device, queue);
         let aspect = f64::from(size[0].max(1)) / f64::from(size[1].max(1));
+        // Dynamic resolution: the frame renders at a share of the slot's pixels, painted up.
+        let size = {
+            let gpu = self.gpu.as_mut().expect("made above");
+            gpu.scaler.frame(now_ms(), self.config.frame_budget_ms);
+            self.stats.render_scale = gpu.scaler.scale;
+            gpu.scaler.size(size)
+        };
+        self.stats.render_size = size;
         let Some(sky) = self.sky_at(hours) else {
             return;
         };
         let strength = shadow_strength(view, &sky);
-        let cascades = Cascades::new(view, aspect, sky.light_dir, strength);
+        let shadow_size = self.gpu.as_ref().map_or(SHADOW_SIZE, |g| g.shadow_size);
+        let cascades = Cascades::new(view, aspect, sky.light_dir, strength, shadow_size);
         let globals = self.globals(view, aspect, &sky, &cascades, size);
         let gpu = self.gpu.as_mut().expect("made above");
         queue.write_buffer(&gpu.globals, 0, bytemuck::bytes_of(&globals));
         gpu.write_cascades(queue, &cascades.matrices);
         gpu.target(device, size);
         gpu.begin_profile();
-        gpu.record_luts(encoder, sky.hours, sky.aerosol);
+        gpu.record_luts(encoder, sky.hours, sky.aerosol, globals.eye[1]);
         let eye = camera::eye(view);
         let tree = self.tree.as_ref();
         let reach = |b: &Aabb| {
@@ -497,6 +569,7 @@ impl WorldRenderer {
             slot.rect[3].round().max(1.0) as u32,
         ];
         let aspect = f64::from(size[0]) / f64::from(size[1]);
+        self.stats.pixel_ratio = slot.scale;
         self.update(view, aspect, f.dt);
         let key = f.device_key();
         self.encode(f.device, f.queue, key, f.encoder, view, hours, size);

@@ -28,7 +28,7 @@ const AO_FORMAT: g::TextureFormat = g::TextureFormat::Rg16Float;
 /// `lighting.wgsl`): resolvable where a depth buffer is not, so the multisampled depth need not
 /// be stored.
 const VIEW_DEPTH_FORMAT: g::TextureFormat = g::TextureFormat::Rg16Float;
-/// Texels on a side of each shadow cascade.
+/// Texels on a side of each shadow cascade, by default.
 pub const SHADOW_SIZE: u32 = 2048;
 pub const CASCADES: usize = 3;
 /// Bloom's downsample chain: half resolution and four more halvings.
@@ -228,8 +228,10 @@ struct Luts {
     views: [g::TextureView; 4],
     groups: [g::BindGroup; 4],
     pipelines: [g::RenderPipeline; 4],
-    /// The hour the first two (which depend only on the air) were made for.
+    /// The hour and aerosol the first two (which depend only on the air) were made for.
     made_for: Option<[f32; 2]>,
+    /// The hour, aerosol and eye height the other two were made for.
+    seen_for: Option<[f32; 3]>,
 }
 
 struct Shadows {
@@ -242,9 +244,21 @@ struct Shadows {
     tree: g::RenderPipeline,
 }
 
+/// What a [`Gpu`] is made with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Setup {
+    /// Multisampling of the frame: 1 or 4.
+    pub samples: u32,
+    /// Texels on a side of each shadow cascade.
+    pub shadow_size: u32,
+    /// Time each pass (see [`Profiler`]).
+    pub profile: bool,
+}
+
 pub struct Gpu {
     pub key: DeviceKey,
     pub samples: u32,
+    pub shadow_size: u32,
     pub globals: g::Buffer,
     pub globals_group: g::BindGroup,
     luts: Luts,
@@ -276,6 +290,8 @@ pub struct Gpu {
     profiler: Option<Profiler>,
     /// The frame's tiles, nearest first.
     pub lists: DrawLists,
+    /// Dynamic resolution.
+    pub scaler: Scaler,
 }
 
 fn buffer(device: &g::Device, queue: &g::Queue, usage: g::BufferUsages, data: &[u8]) -> g::Buffer {
@@ -529,13 +545,12 @@ fn sampler(device: &g::Device, compare: Option<g::CompareFunction>) -> g::Sample
 }
 
 impl Gpu {
-    pub fn new(
-        device: &g::Device,
-        queue: &g::Queue,
-        key: DeviceKey,
-        samples: u32,
-        profile: bool,
-    ) -> Gpu {
+    pub fn new(device: &g::Device, queue: &g::Queue, key: DeviceKey, setup: Setup) -> Gpu {
+        let Setup {
+            samples,
+            shadow_size,
+            profile,
+        } = setup;
         rune::gpu::register_wgsl_compiler();
         use g::TextureUsages as U;
         let globals = buffer(
@@ -624,13 +639,14 @@ impl Gpu {
                 .try_into()
                 .unwrap_or_else(|_| unreachable!("four")),
             made_for: None,
+            seen_for: None,
         };
 
         // The shadow cascades.
         let (shadow_texture, shadow_view) = texture(
             device,
             "world shadow",
-            [SHADOW_SIZE, SHADOW_SIZE],
+            [shadow_size, shadow_size],
             CASCADES as u32,
             DEPTH_FORMAT,
             1,
@@ -949,6 +965,7 @@ impl Gpu {
         Gpu {
             key,
             samples,
+            shadow_size,
             globals,
             globals_group,
             luts,
@@ -983,6 +1000,7 @@ impl Gpu {
                 None
             },
             lists: DrawLists::default(),
+            scaler: Scaler::new(1.0, 1.0, 1.0),
         }
     }
 
@@ -1201,12 +1219,25 @@ impl Gpu {
     }
 
     /// Draws the atmosphere's tables: the air's own (transmittance, multiple scattering) when the
-    /// hour changes, and the sky from the eye and the ground's light every frame.
-    pub fn record_luts(&mut self, encoder: &mut g::CommandEncoder, hours: f32, aerosol: f32) {
+    /// hour changes, and the sky from the eye and the ground's light when the hour or the eye's
+    /// height (`eye_y`, metres) does.
+    pub fn record_luts(
+        &mut self,
+        encoder: &mut g::CommandEncoder,
+        hours: f32,
+        aerosol: f32,
+        eye_y: f32,
+    ) {
         let fresh = self.luts.made_for != Some([hours, aerosol]);
+        let seen = !fresh && self.luts.seen_for == Some([hours, aerosol, eye_y]);
         self.luts.made_for = Some([hours, aerosol]);
-        let first = if fresh { 0 } else { 2 };
-        for i in first..4 {
+        self.luts.seen_for = Some([hours, aerosol, eye_y]);
+        let range = match (fresh, seen) {
+            (true, _) => 0..4,
+            (false, false) => 2..4,
+            (false, true) => 4..4,
+        };
+        for i in range {
             let mut pass = encoder.begin_render_pass(&g::RenderPassDescriptor {
                 label: Some("world lut"),
                 color_attachments: &[Some(g::RenderPassColorAttachment {
@@ -1506,4 +1537,173 @@ fn tree_layouts(attrs: &TreeAttributes) -> [Option<g::VertexBufferLayout<'_>>; 2
             attributes: &attrs.1,
         }),
     ]
+}
+
+/// Dynamic resolution: the share of the slot's pixels (on each side) the frame renders, lowered
+/// while frames come slower than the budget and raised again once they keep up for a while.
+///
+/// It watches the interval between frames, so it sees whatever holds a frame up. A step down
+/// that does not speed frames up (they are held by the CPU or a capped display rate, not by the
+/// GPU) is taken back and not tried again for a while.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Scaler {
+    pub scale: f32,
+    min: f32,
+    max: f32,
+    /// When the last frame came (ms), and the smoothed interval since (ms; 0 unmeasured).
+    last: Option<f64>,
+    interval: f64,
+    /// Milliseconds since the scale changed, and spent keeping up since.
+    settled: f64,
+    calm: f64,
+    /// How long frames must keep up before the scale rises (doubles after each fall).
+    patience: f64,
+    /// A step down being judged: the scale before it and the interval then.
+    trial: Option<(f32, f64)>,
+    /// Until when no step down is tried (ms).
+    cooldown: f64,
+}
+
+/// Scale steps: about 15% fewer pixels a side each.
+const SCALE_STEP: f32 = 0.85;
+/// After a change, frames are left to settle (and the new target to be made) before judging.
+const SETTLE_MS: f64 = 600.0;
+/// Frames further apart than this are pauses (nothing moved), not slow frames.
+const PAUSE_MS: f64 = 250.0;
+
+impl Scaler {
+    /// Starting at `scale`, within `min` … `max`.
+    pub fn new(scale: f32, min: f32, max: f32) -> Scaler {
+        Scaler {
+            scale: scale.clamp(min, max),
+            min,
+            max,
+            last: None,
+            interval: 0.0,
+            settled: 0.0,
+            calm: 0.0,
+            patience: 2000.0,
+            trial: None,
+            cooldown: 0.0,
+        }
+    }
+
+    /// A frame at `now` (ms) against `budget` (ms; 0 keeps the scale). Returns whether the scale
+    /// changed.
+    pub fn frame(&mut self, now: f64, budget: f64) -> bool {
+        let last = self.last.replace(now);
+        let Some(dt) = last.map(|l| now - l).filter(|dt| (0.0..PAUSE_MS).contains(dt)) else {
+            return false;
+        };
+        if budget <= 0.0 {
+            return false;
+        }
+        self.interval = if self.interval == 0.0 {
+            dt
+        } else {
+            self.interval * 0.9 + dt * 0.1
+        };
+        self.settled += dt;
+        if self.settled < SETTLE_MS {
+            return false;
+        }
+        if let Some((before, then)) = self.trial.take() {
+            // The step down did not pay: put it back and leave it be for a while.
+            if self.interval > then * 0.92 {
+                self.cooldown = now + 20_000.0;
+                return self.set(before);
+            }
+        }
+        if self.interval > budget * 1.2 {
+            self.calm = 0.0;
+            if self.scale <= self.min || now < self.cooldown {
+                return false;
+            }
+            self.trial = Some((self.scale, self.interval));
+            self.patience = (self.patience * 2.0).min(30_000.0);
+            return self.set(self.scale * SCALE_STEP);
+        }
+        if self.interval < budget * 1.08 && self.scale < self.max {
+            self.calm += dt;
+            if self.calm > self.patience {
+                return self.set(self.scale / SCALE_STEP);
+            }
+        } else {
+            self.calm = 0.0;
+        }
+        false
+    }
+
+    fn set(&mut self, scale: f32) -> bool {
+        // In twentieths, so sizes repeat and targets are not remade for nothing.
+        let scale = ((scale * 20.0).round() / 20.0).clamp(self.min, self.max);
+        self.settled = 0.0;
+        self.calm = 0.0;
+        self.interval = 0.0;
+        let changed = scale != self.scale;
+        self.scale = scale;
+        changed
+    }
+
+    /// The frame's size for a slot of `size` pixels.
+    pub fn size(&self, size: [u32; 2]) -> [u32; 2] {
+        size.map(|v| ((v as f32 * self.scale).round() as u32).max(1))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Runs `frames` frames `dt` ms apart through `s` from `t`; returns the time after.
+    fn run(s: &mut Scaler, t: f64, dt: f64, frames: usize) -> f64 {
+        let mut t = t;
+        for _ in 0..frames {
+            t += dt;
+            s.frame(t, 16.7);
+        }
+        t
+    }
+
+    #[test]
+    fn slow_frames_lower_the_scale_and_quick_ones_raise_it_again() {
+        let mut s = Scaler::new(1.0, 0.5, 1.0);
+        let mut t = 0.0;
+        while s.scale == 1.0 && t < 5000.0 {
+            t = run(&mut s, t, 30.0, 1);
+        }
+        assert!(s.scale < 1.0, "{}", s.scale);
+        // Faster at the lower scale: the step is kept, then a long run at the budget raises it.
+        let low = s.scale;
+        let t = run(&mut s, t, 16.7, 60);
+        assert_eq!(s.scale, low);
+        run(&mut s, t, 16.7, 2000);
+        assert_eq!(s.scale, 1.0);
+    }
+
+    #[test]
+    fn a_step_that_does_not_help_is_taken_back() {
+        let mut s = Scaler::new(1.0, 0.5, 1.0);
+        // Held at 33 ms whatever the scale (a capped display, or the CPU).
+        let t = run(&mut s, 0.0, 33.0, 40);
+        let t = run(&mut s, t, 33.0, 40);
+        assert_eq!(s.scale, 1.0);
+        run(&mut s, t, 33.0, 200);
+        assert_eq!(s.scale, 1.0, "not tried again so soon");
+    }
+
+    #[test]
+    fn pauses_and_a_zero_budget_change_nothing() {
+        let mut s = Scaler::new(1.0, 0.5, 1.0);
+        run(&mut s, 0.0, 400.0, 100);
+        assert_eq!(s.scale, 1.0);
+        let mut t = 0.0;
+        for _ in 0..200 {
+            t += 40.0;
+            s.frame(t, 0.0);
+        }
+        assert_eq!(s.scale, 1.0);
+        assert_eq!(s.size([1000, 500]), [1000, 500]);
+        assert_eq!(Scaler::new(0.5, 0.5, 1.0).size([1001, 3]), [501, 2]);
+    }
 }

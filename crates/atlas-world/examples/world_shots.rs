@@ -13,6 +13,7 @@ use std::io::Read;
 use std::path::Path;
 use std::time::Instant;
 
+use atlas_world::renderer::Quality;
 use atlas_world::{MapView, WorldCompositor, WorldConfig, WorldControls, WorldHost, camera};
 use rune::compose::{Compositor, Frame};
 use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
@@ -88,22 +89,33 @@ fn main() {
         profile: true,
         ..WorldConfig::default()
     };
-    // Overrides for trying settings: WORLD_SAMPLES.
-    let env = |name: &str| std::env::var(name).ok().and_then(|v| v.parse().ok());
+    // Overrides for trying settings: WORLD_SAMPLES, WORLD_QUALITY (high, low), WORLD_BUDGET (ms
+    // per frame for dynamic resolution; off by default, so timings are at a fixed scale) and
+    // WORLD_DPR (device pixels to the CSS pixel; 3 and a phone's size choose the phone setup).
+    fn env<T: std::str::FromStr>(name: &str) -> Option<T> {
+        std::env::var(name).ok().and_then(|v| v.parse().ok())
+    }
     let config = WorldConfig {
         samples: env("WORLD_SAMPLES").unwrap_or(config.samples),
+        quality: match std::env::var("WORLD_QUALITY").as_deref() {
+            Ok("high") => Quality::High,
+            Ok("low") => Quality::Low,
+            _ => Quality::Auto,
+        },
+        frame_budget_ms: env("WORLD_BUDGET").unwrap_or(0.0),
         ..config
     };
+    let dpr: f32 = env("WORLD_DPR").unwrap_or(1.0);
     let mut world = WorldCompositor::new(config, Default::default());
     let first = shots.first().expect("at least one view");
     let controls = WorldControls::new(first.view, first.hours, world.renderer.ground());
     let mut rt = Runtime::new(
         State { world: controls },
         view,
-        (width as f32, height as f32),
+        (width as f32 / dpr, height as f32 / dpr),
         Env {
             system_dark: true,
-            scale: 1.0,
+            scale: dpr,
         },
     );
     let mut ui = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
@@ -198,7 +210,7 @@ fn main() {
         }
         let s = world.renderer.stats();
         println!(
-            "{:<14} {}x{}  gpu {:6.2} ms  cpu {:5.2} ms  tiles {:3}  tris {:8}  [{}]",
+            "{:<14} {}x{}  gpu {:6.2} ms  cpu {:5.2} ms  tiles {:3}  tris {:8}  [{}]  {:?} {}x {}x{} s{}",
             shot.name,
             width,
             height,
@@ -206,7 +218,12 @@ fn main() {
             cpu,
             s.drawn,
             s.triangles,
-            breakdown.join(", ")
+            breakdown.join(", "),
+            s.quality,
+            s.render_scale,
+            s.render_size[0],
+            s.render_size[1],
+            s.samples,
         );
         write_png(&out.join(format!("{}.png", shot.name)), width, height, &px);
     }
