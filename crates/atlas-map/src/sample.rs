@@ -83,6 +83,8 @@ impl Sample {
                 layer,
                 priority,
                 label: r.name()?,
+                // The demo draws one glyph per layer.
+                glyph: u16::from(layer),
             });
         }
         let n = r.u32()?;
@@ -164,6 +166,7 @@ pub fn from_atlas_json(text: &str) -> Result<Vec<u8>, String> {
                 layer: *layer as u8,
                 priority: tier(p["category"].as_str()?, layer_id),
                 label: p["name"].as_str().unwrap_or("").into(),
+                glyph: *layer as u16,
             })
         })
         .collect();
@@ -281,6 +284,7 @@ mod tests {
                 layer: 3,
                 priority: 1,
                 label: "Bank".into(),
+                glyph: 3,
             }],
             regions: vec![MapRegion {
                 name: "Vice City".into(),

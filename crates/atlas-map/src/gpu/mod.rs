@@ -3,6 +3,7 @@
 //! GPU resources belong to one device and are rebuilt when `f.device_key()` changes.
 
 mod engine;
+pub mod motion;
 mod plan;
 mod upload;
 
@@ -11,7 +12,7 @@ use std::collections::HashMap;
 use rune::compose::DeviceKey;
 
 use crate::model::MapModel;
-use engine::{Engine, OFFSCREEN_FORMAT, SAMPLES};
+use engine::{DEPTH_FORMAT, Engine, OFFSCREEN_FORMAT, SAMPLES};
 use upload::SceneGpu;
 
 /// What the last frame drew, for tests and performance readouts.
@@ -38,6 +39,7 @@ pub struct Slot {
 struct Target {
     size: [u32; 2],
     msaa: rune_gpu::TextureView,
+    depth: rune_gpu::TextureView,
     resolved: rune_gpu::Texture,
     resolved_view: rune_gpu::TextureView,
     paint_group: rune_gpu::BindGroup,
@@ -106,25 +108,27 @@ impl MapRenderer {
         }
         let target = self.target.as_ref().expect("made above");
         self.scene.sync(device, queue, model);
-        engine.bind_shore(device, &self.scene);
+        engine.bind_textures(device, &self.scene);
         let camera = model.camera.sized(
             f64::from(slot.rect[2] / slot.scale),
             f64::from(slot.rect[3] / slot.scale),
         );
         let layout = model.layout();
+        let now = start / 1000.0;
         self.scene
-            .write_frame(device, queue, model, &camera, &layout);
+            .write_frame(device, queue, model, &camera, &layout, now);
         let plan = plan::Plan::new(model, &camera, f64::from(slot.scale), &self.scene);
         engine.encode(
             queue,
             encoder,
             &target.msaa,
+            &target.depth,
             &target.resolved_view,
             &plan,
             &self.scene,
         );
         self.visible = write_place(queue, engine, slot, target_size);
-        self.moving = model.is_moving();
+        self.moving = model.is_moving() || self.scene.marks_moving(now);
         self.stats = FrameStats {
             encode_ms: now_ms() - start,
             draws: plan.draws.len() as u32,
@@ -178,7 +182,7 @@ impl MapRenderer {
 
 fn make_target(device: &rune_gpu::Device, engine: &Engine, size: [u32; 2]) -> Target {
     use rune_gpu::TextureUsages as T;
-    let texture = |samples, usage| {
+    let texture = |samples, usage, format| {
         device.create_texture(&rune_gpu::TextureDescriptor {
             label: Some("atlas-map frame"),
             size: rune_gpu::Extent3d {
@@ -189,18 +193,25 @@ fn make_target(device: &rune_gpu::Device, engine: &Engine, size: [u32; 2]) -> Ta
             mip_level_count: 1,
             sample_count: samples,
             dimension: rune_gpu::TextureDimension::D2,
-            format: OFFSCREEN_FORMAT,
+            format,
             usage,
             view_formats: &[],
         })
     };
-    let msaa = texture(SAMPLES, T::RENDER_ATTACHMENT).create_view(&Default::default());
-    let resolved = texture(1, T::RENDER_ATTACHMENT | T::TEXTURE_BINDING | T::COPY_SRC);
+    let msaa =
+        texture(SAMPLES, T::RENDER_ATTACHMENT, OFFSCREEN_FORMAT).create_view(&Default::default());
+    let depth = texture(SAMPLES, T::RENDER_ATTACHMENT, DEPTH_FORMAT).create_view(&Default::default());
+    let resolved = texture(
+        1,
+        T::RENDER_ATTACHMENT | T::TEXTURE_BINDING | T::COPY_SRC,
+        OFFSCREEN_FORMAT,
+    );
     let resolved_view = resolved.create_view(&Default::default());
     let paint_group = engine.paint_group(device, &resolved_view);
     Target {
         size,
         msaa,
+        depth,
         resolved,
         resolved_view,
         paint_group,

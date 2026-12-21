@@ -2,18 +2,25 @@
 //! triangulated at build time (`atlas-map-basemap`, see `build.rs` here) and stored in a compact
 //! binary, `basemap.bin`. Positions are metres from `origin`, so `f32` stays exact on the GPU.
 //!
-//! Format (little endian), version 1:
+//! Format (little endian), version 2:
 //! `b"LMAP"`, `u32` version, `f64` origin x/y, `f32` quant (metres per unit), `f64` bounds
 //! (min x, min y, max x, max y, game metres); the land mesh and the cover mesh (`u32` vertex
 //! count, `i16` x/y pairs in quant units, `u32` index count, `u32` indices); the cover mesh's
 //! index range per [`Cover`] (`u32` start, count); then the line pool (`u32` vertex count, `i16`
 //! pairs) and, per [`LineClass`], `u32` polyline count and each polyline's `u32` length, the
 //! polylines following each other in the pool in class order.
+//!
+//! Version 2 adds the three bridge classes to the line pool and then, from the 3D world's
+//! tiles: the recorded buildings ([`Buildings`]: `u32` building count, each ring's `u32`
+//! length and `u16` height in decimetres, then the rings' points as a pool of `i16` pairs; the
+//! roofs are ear-cut when the file is read) and the relief ([`Relief`]: `f32`
+//! south-west corner x/y from the origin, `f32` metres per texel, `u32` width and height, then
+//! one shade byte per texel, 128 for flat ground). Version 1 files still decode, without them.
 
 use crate::camera::Bounds;
 
 const MAGIC: &[u8; 4] = b"LMAP";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// Landcover classes, in the order the cover mesh stores them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -51,16 +58,40 @@ pub enum LineClass {
     Minor,
     Track,
     Path,
+    /// The stretches of each road class that the world's road graph lifts off the ground
+    /// (bridges and overpasses), drawn again above everything at ground level.
+    MajorBridge,
+    MinorBridge,
+    TrackBridge,
 }
 
+/// How many line classes there are.
+pub const LINE_CLASSES: usize = 8;
+
 impl LineClass {
-    pub const ALL: [LineClass; 5] = [
+    pub const ALL: [LineClass; LINE_CLASSES] = [
         LineClass::Coast,
         LineClass::Major,
         LineClass::Minor,
         LineClass::Track,
         LineClass::Path,
+        LineClass::MajorBridge,
+        LineClass::MinorBridge,
+        LineClass::TrackBridge,
     ];
+
+    /// The classes version 1 files hold.
+    const V1: usize = 5;
+
+    /// The bridge class of a road class.
+    pub fn bridge(self) -> Option<LineClass> {
+        match self {
+            LineClass::Major => Some(LineClass::MajorBridge),
+            LineClass::Minor => Some(LineClass::MinorBridge),
+            LineClass::Track => Some(LineClass::TrackBridge),
+            _ => None,
+        }
+    }
 
     /// The class a road's GeoJSON `class` names (`major`, `minor`, `track`), or `path`.
     pub fn from_name(name: &str) -> Option<LineClass> {
@@ -74,6 +105,9 @@ impl LineClass {
             LineClass::Minor => "minor",
             LineClass::Track => "track",
             LineClass::Path => "path",
+            LineClass::MajorBridge => "major-bridge",
+            LineClass::MinorBridge => "minor-bridge",
+            LineClass::TrackBridge => "track-bridge",
         }
     }
 
@@ -87,6 +121,83 @@ impl LineClass {
 pub struct Mesh {
     pub positions: Vec<[f32; 2]>,
     pub indices: Vec<u32>,
+}
+
+/// Recorded building footprints, for the street view: each a ring (counter-clockwise, metres
+/// from the basemap's origin) and the height a source records, else one storey.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Buildings {
+    /// Every ring's points, building after building.
+    pub points: Vec<[f32; 2]>,
+    /// Points per ring.
+    pub lengths: Vec<u32>,
+    /// Metres from base to roof, per building.
+    pub heights: Vec<f32>,
+    /// The roofs' triangles, indices into `points` (made from the rings; not stored).
+    pub roofs: Vec<u32>,
+}
+
+impl Buildings {
+    /// Ear-cuts every ring into `roofs`.
+    pub fn cut_roofs(&mut self) {
+        let mut roofs = Vec::with_capacity(self.points.len() * 3);
+        let mut at = 0usize;
+        for &n in &self.lengths {
+            let ring = &self.points[at..at + n as usize];
+            let flat: Vec<f64> = ring
+                .iter()
+                .flat_map(|p| [f64::from(p[0]), f64::from(p[1])])
+                .collect();
+            if let Ok(tris) = earcutr::earcut(&flat, &[], 2) {
+                roofs.extend(tris.into_iter().map(|i| (at + i) as u32));
+            }
+            at += n as usize;
+        }
+        self.roofs = roofs;
+    }
+}
+
+impl Buildings {
+    pub fn len(&self) -> usize {
+        self.lengths.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.lengths.is_empty()
+    }
+
+    /// Each building's ring and height.
+    pub fn iter(&self) -> impl Iterator<Item = (&[[f32; 2]], f32)> {
+        let mut at = 0usize;
+        self.lengths
+            .iter()
+            .zip(&self.heights)
+            .map(move |(&n, &h)| {
+                let ring = &self.points[at..at + n as usize];
+                at += n as usize;
+                (ring, h)
+            })
+    }
+}
+
+/// The terrain's hillshade over the island: one byte per texel, 128 for flat ground, brighter
+/// where a slope faces the light (north-west), darker where it faces away.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Relief {
+    /// South-west corner, metres from the basemap's origin.
+    pub min: [f32; 2],
+    /// Metres per texel.
+    pub cell: f32,
+    pub width: u32,
+    pub height: u32,
+    /// Row 0 is the southern edge.
+    pub shade: Vec<u8>,
+}
+
+impl Relief {
+    pub fn is_empty(&self) -> bool {
+        self.shade.is_empty()
+    }
 }
 
 /// A decoded basemap.
@@ -105,7 +216,9 @@ pub struct Basemap {
     /// Every polyline's vertices, class after class.
     pub line_points: Vec<[f32; 2]>,
     /// Polyline lengths for each [`LineClass`], in `LineClass::ALL` order.
-    pub line_lengths: [Vec<u32>; 5],
+    pub line_lengths: [Vec<u32>; LINE_CLASSES],
+    pub buildings: Buildings,
+    pub relief: Relief,
 }
 
 /// Why bytes are not a basemap.
@@ -139,7 +252,7 @@ impl Basemap {
             return Err(BasemapError("not a basemap (bad magic)".into()));
         }
         let version = r.u32()?;
-        if version != VERSION {
+        if version != VERSION && version != 1 {
             return Err(BasemapError(format!(
                 "version {version}, expected {VERSION}"
             )));
@@ -154,11 +267,20 @@ impl Basemap {
             *range = (r.u32()?, r.u32()?);
         }
         let line_points = r.points(quant)?;
-        let mut line_lengths: [Vec<u32>; 5] = Default::default();
-        for lengths in &mut line_lengths {
-            let n = r.u32()? as usize;
-            *lengths = (0..n).map(|_| r.u32()).collect::<Result<_, _>>()?;
+        let mut line_lengths: [Vec<u32>; LINE_CLASSES] = Default::default();
+        let classes = if version == 1 {
+            LineClass::V1
+        } else {
+            LINE_CLASSES
+        };
+        for lengths in &mut line_lengths[..classes] {
+            *lengths = r.u32s()?;
         }
+        let (buildings, relief) = if version == 1 {
+            Default::default()
+        } else {
+            (r.buildings(quant)?, r.relief()?)
+        };
         let map = Basemap {
             origin,
             quant,
@@ -168,6 +290,8 @@ impl Basemap {
             cover_ranges,
             line_points,
             line_lengths,
+            buildings,
+            relief,
         };
         map.check()?;
         Ok(map)
@@ -198,9 +322,10 @@ impl Basemap {
         }
         w.points(&self.line_points)?;
         for lengths in &self.line_lengths {
-            w.u32(lengths.len() as u32);
-            lengths.iter().for_each(|&n| w.u32(n));
+            w.u32s(lengths);
         }
+        w.buildings(&self.buildings)?;
+        w.relief(&self.relief);
         Ok(w.out)
     }
 
@@ -229,6 +354,19 @@ impl Basemap {
             return Err(BasemapError(
                 "polylines don't add up to the line pool".into(),
             ));
+        }
+        let b = &self.buildings;
+        let ring_points: u64 = b.lengths.iter().map(|&n| u64::from(n)).sum();
+        if b.heights.len() != b.lengths.len()
+            || ring_points != b.points.len() as u64
+            || b.roofs.len() % 3 != 0
+            || b.roofs.iter().any(|&i| i as usize >= b.points.len())
+        {
+            return Err(BasemapError("buildings don't add up".into()));
+        }
+        let r = &self.relief;
+        if r.shade.len() as u64 != u64::from(r.width) * u64::from(r.height) {
+            return Err(BasemapError("relief size".into()));
         }
         Ok(())
     }
@@ -282,6 +420,63 @@ impl Reader<'_> {
             .collect())
     }
 
+    fn u16(&mut self) -> Result<u16, BasemapError> {
+        Ok(u16::from_le_bytes(self.array()?))
+    }
+
+    fn u32s(&mut self) -> Result<Vec<u32>, BasemapError> {
+        let n = self.u32()? as usize;
+        let raw = self.take(
+            n.checked_mul(4)
+                .ok_or_else(|| BasemapError("too many values".into()))?,
+        )?;
+        Ok(raw
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&c| u32::from_le_bytes(c))
+            .collect())
+    }
+
+    fn buildings(&mut self, quant: f32) -> Result<Buildings, BasemapError> {
+        let n = self.u32()? as usize;
+        let mut lengths = Vec::with_capacity(n.min(1 << 20));
+        let mut heights = Vec::with_capacity(n.min(1 << 20));
+        for _ in 0..n {
+            lengths.push(self.u32()?);
+            heights.push(f32::from(self.u16()?) / 10.0);
+        }
+        let points = self.points(quant)?;
+        if lengths.iter().map(|&n| n as usize).sum::<usize>() != points.len() {
+            return Err(BasemapError("buildings don't add up".into()));
+        }
+        let mut buildings = Buildings {
+            points,
+            lengths,
+            heights,
+            roofs: Vec::new(),
+        };
+        buildings.cut_roofs();
+        Ok(buildings)
+    }
+
+    fn relief(&mut self) -> Result<Relief, BasemapError> {
+        let min = [self.f32()?, self.f32()?];
+        let cell = self.f32()?;
+        let (width, height) = (self.u32()?, self.u32()?);
+        let n = (width as usize)
+            .checked_mul(height as usize)
+            .ok_or_else(|| BasemapError("relief too big".into()))?;
+        let shade = self.take(n)?.to_vec();
+        Ok(Relief {
+            min,
+            cell,
+            width,
+            height,
+            shade,
+        })
+    }
+
     fn mesh(&mut self, quant: f32) -> Result<Mesh, BasemapError> {
         let positions = self.points(quant)?;
         let n = self.u32()? as usize;
@@ -307,6 +502,35 @@ struct Writer {
 impl Writer {
     fn u32(&mut self, v: u32) {
         self.out.extend_from_slice(&v.to_le_bytes());
+    }
+
+    fn u32s(&mut self, values: &[u32]) {
+        self.u32(values.len() as u32);
+        values.iter().for_each(|&n| self.u32(n));
+    }
+
+    fn f32(&mut self, v: f32) {
+        self.out.extend_from_slice(&v.to_le_bytes());
+    }
+
+    fn buildings(&mut self, b: &Buildings) -> Result<(), BasemapError> {
+        self.u32(b.lengths.len() as u32);
+        for (&n, &h) in b.lengths.iter().zip(&b.heights) {
+            self.u32(n);
+            let dm = (h * 10.0).round().clamp(1.0, f32::from(u16::MAX)) as u16;
+            self.out.extend_from_slice(&dm.to_le_bytes());
+        }
+        self.points(&b.points)
+
+    }
+
+    fn relief(&mut self, r: &Relief) {
+        self.f32(r.min[0]);
+        self.f32(r.min[1]);
+        self.f32(r.cell);
+        self.u32(r.width);
+        self.u32(r.height);
+        self.out.extend_from_slice(&r.shade);
     }
 
     fn unit(&self, v: f32) -> Result<i16, BasemapError> {
@@ -363,7 +587,33 @@ mod tests {
                 [10.5, 3.0],
                 [20.0, 0.0],
             ],
-            line_lengths: [vec![2], vec![3], vec![], vec![], vec![]],
+            line_lengths: [
+                vec![2],
+                vec![3],
+                vec![],
+                vec![],
+                vec![],
+                vec![],
+                vec![],
+                vec![],
+            ],
+            buildings: {
+                let mut b = Buildings {
+                    points: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]],
+                    lengths: vec![4],
+                    heights: vec![12.5],
+                    roofs: Vec::new(),
+                };
+                b.cut_roofs();
+                b
+            },
+            relief: Relief {
+                min: [-60.0, -60.0],
+                cell: 16.0,
+                width: 3,
+                height: 2,
+                shade: vec![128, 140, 100, 128, 128, 255],
+            },
         }
     }
 
@@ -380,6 +630,16 @@ mod tests {
         assert_eq!(major, vec![&[[0.0, 0.0], [10.5, 3.0], [20.0, 0.0]][..]]);
         assert_eq!(map.polylines(LineClass::Coast).count(), 1);
         assert_eq!(map.polylines(LineClass::Path).count(), 0);
+    }
+
+    #[test]
+    fn buildings_come_back_with_their_heights() {
+        let map = square();
+        let all: Vec<_> = map.buildings.iter().collect();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].0.len(), 4);
+        assert_eq!(all[0].1, 12.5);
+        assert_eq!(map.buildings.roofs.len(), 6, "two roof triangles");
     }
 
     #[test]

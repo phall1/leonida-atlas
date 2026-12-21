@@ -372,6 +372,7 @@ mod tests {
             layer: 0,
             priority,
             label: format!("Place {id}").into(),
+            glyph: crate::scene::NO_GLYPH,
         };
         let camera = Camera::new(0.0, 0.0, 17.0, 400.0, 300.0);
         let k = camera.scale();

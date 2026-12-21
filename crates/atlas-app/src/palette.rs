@@ -31,6 +31,9 @@ pub fn map_palette(theme: &Theme) -> MapPalette {
         sand: srgb(m.cover.sand),
         wetland: srgb(m.cover.wetland),
         coast: srgb(m.coast),
+        relief: if theme.is_dark() { 0.9 } else { 0.7 },
+        building: MapRgba::hex(0),
+        building_edge: MapRgba::hex(0),
         major: RoadPaint {
             color: srgb(m.roads.major.fill),
             casing: srgb(m.roads.major.casing),
@@ -61,6 +64,7 @@ pub fn map_palette(theme: &Theme) -> MapPalette {
         signal: srgb(m.signal),
         on_signal: srgb(m.on_signal),
     }
+    .with_buildings()
 }
 
 fn rgb(c: [f32; 4]) -> [f32; 3] {

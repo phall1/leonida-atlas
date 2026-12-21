@@ -6,7 +6,7 @@ use std::sync::Arc;
 use bytemuck::{Pod, Zeroable};
 use rune_gpu::BufferUsages as B;
 
-use crate::basemap::{Basemap, LineClass, Mesh};
+use crate::basemap::{Basemap, Buildings, LineClass, Mesh, Relief};
 use crate::camera::Camera;
 use crate::layout::{FrameLayout, Hit};
 use crate::model::MapModel;
@@ -26,11 +26,101 @@ pub struct BasemapGpu {
     /// Every line class's segments, `[ax, ay, bx, by]`, class after class.
     pub segments: rune_gpu::Buffer,
     /// First segment and count per `LineClass`.
-    pub lines: [(u32, u32); 5],
+    pub lines: [(u32, u32); crate::basemap::LINE_CLASSES],
     pub segment_count: u32,
     /// The shore field (`crate::shore`) and its box: min x, min y, 1 / width, 1 / height.
     pub shore: rune_gpu::TextureView,
     pub shore_box: [f32; 4],
+    /// The hillshade and its box, the same way.
+    pub relief: rune_gpu::TextureView,
+    pub relief_box: [f32; 4],
+    pub buildings: Option<BuildingsGpu>,
+}
+
+/// Recorded buildings: roofs and walls in one indexed mesh (`map.wgsl`'s `building_vs`), and
+/// the footprints' outlines as line segments for the view from straight above.
+pub struct BuildingsGpu {
+    pub vertices: rune_gpu::Buffer,
+    pub indices: rune_gpu::Buffer,
+    pub count: u32,
+    pub outlines: rune_gpu::Buffer,
+    pub outline_count: u32,
+}
+
+/// A building vertex: position (metres from the origin), height and a wall's outward normal.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct BuildingVertex {
+    pub pos: [f32; 2],
+    pub z: f32,
+    pub normal: [f32; 2],
+}
+
+/// The buildings' mesh: each roof at its height, then a quad per wall from the ground up.
+pub fn building_mesh(b: &Buildings) -> (Vec<BuildingVertex>, Vec<u32>) {
+    let mut vertices = Vec::with_capacity(b.points.len() * 5);
+    let mut indices = Vec::with_capacity(b.roofs.len() + b.points.len() * 6);
+    let mut heights = Vec::with_capacity(b.points.len());
+    for (ring, h) in b.iter() {
+        heights.extend(std::iter::repeat_n(h, ring.len()));
+    }
+    vertices.extend(b.points.iter().zip(&heights).map(|(&pos, &z)| BuildingVertex {
+        pos,
+        z,
+        normal: [0.0, 0.0],
+    }));
+    indices.extend_from_slice(&b.roofs);
+    for (ring, h) in b.iter() {
+        // Rings are counter-clockwise, so the outward normal is the edge turned clockwise.
+        let n = ring.len();
+        for i in 0..n {
+            let (a, c) = (ring[i], ring[(i + 1) % n]);
+            let (dx, dy) = (c[0] - a[0], c[1] - a[1]);
+            let len = dx.hypot(dy);
+            if len < 1e-3 {
+                continue;
+            }
+            let normal = [dy / len, -dx / len];
+            let base = vertices.len() as u32;
+            for (pos, z) in [(a, 0.0), (c, 0.0), (a, h), (c, h)] {
+                vertices.push(BuildingVertex { pos, z, normal });
+            }
+            indices.extend_from_slice(&[base, base + 1, base + 2, base + 1, base + 3, base + 2]);
+        }
+    }
+    (vertices, indices)
+}
+
+/// Every ring's edges as line segments.
+pub fn building_outlines(b: &Buildings) -> Vec<[f32; 4]> {
+    let mut out = Vec::with_capacity(b.points.len());
+    for (ring, _) in b.iter() {
+        let n = ring.len();
+        out.extend((0..n).map(|i| {
+            let (a, c) = (ring[i], ring[(i + 1) % n]);
+            [a[0], a[1], c[0], c[1]]
+        }));
+    }
+    out
+}
+
+/// The category glyphs, rasterised once into a grid of cells.
+pub struct GlyphsGpu {
+    pub view: rune_gpu::TextureView,
+    pub cols: u32,
+    pub rows: u32,
+}
+
+/// Device pixels per glyph cell: sharp at the largest blip on a 2x display.
+pub const GLYPH_CELL: u32 = 48;
+/// The map draws glyphs heavier than the panel (the theme's `glyph.mapStroke` over the icons'
+/// own 1.7).
+pub const GLYPH_STROKE: f32 = 2.1 / 1.7;
+
+/// The atlas's columns and rows for `n` glyphs.
+pub fn glyph_grid(n: usize) -> (u32, u32) {
+    let cols = (n as u32).clamp(1, 16);
+    (cols, (n as u32).div_ceil(cols).max(1))
 }
 
 pub struct PointsGpu {
@@ -63,15 +153,19 @@ struct PointInstance {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct MarkInstance {
-    pos: [f32; 2],
-    radius: f32,
-    kind: u32,
-    color: [f32; 4],
+    pub pos: [f32; 2],
+    pub radius: f32,
+    pub kind: u32,
+    pub color: [f32; 4],
 }
 
 #[derive(Default)]
 pub struct SceneGpu {
     basemap: Option<(Arc<Basemap>, BasemapGpu)>,
+    glyphs: Option<(Arc<[&'static rune::Icon]>, GlyphsGpu)>,
+    glyph_generation: u64,
+    /// Results' discs and singles as they move between frames.
+    pub motion: super::motion::MarkMotion,
     /// Counts basemap uploads, so the engine rebinds the shore field.
     pub generation: u64,
     origin: (f64, f64),
@@ -127,7 +221,7 @@ fn mesh(device: &rune_gpu::Device, queue: &rune_gpu::Queue, m: &Mesh) -> MeshGpu
 
 fn basemap(device: &rune_gpu::Device, queue: &rune_gpu::Queue, map: &Basemap) -> BasemapGpu {
     let mut segments: Vec<[f32; 4]> = Vec::new();
-    let mut lines = [(0, 0); 5];
+    let mut lines = [(0, 0); crate::basemap::LINE_CLASSES];
     for class in LineClass::ALL {
         let first = segments.len() as u32;
         for run in map.polylines(class) {
@@ -136,38 +230,60 @@ fn basemap(device: &rune_gpu::Device, queue: &rune_gpu::Queue, map: &Basemap) ->
         lines[class.index()] = (first, segments.len() as u32 - first);
     }
     let field = ShoreField::new(map);
-    let size = rune_gpu::Extent3d {
-        width: SIZE as u32,
-        height: SIZE as u32,
-        depth_or_array_layers: 1,
-    };
-    let texture = device.create_texture(&rune_gpu::TextureDescriptor {
-        label: Some("atlas-map shore"),
-        size,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: rune_gpu::TextureDimension::D2,
-        format: rune_gpu::TextureFormat::Rg8Unorm,
-        usage: rune_gpu::TextureUsages::TEXTURE_BINDING | rune_gpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
-    queue.write_texture(
-        rune_gpu::TexelCopyTextureInfo {
-            texture: &texture,
-            mip_level: 0,
-            origin: rune_gpu::Origin3d::ZERO,
-            aspect: rune_gpu::TextureAspect::All,
-        },
+    let shore = texture(
+        device,
+        queue,
+        "atlas-map shore",
+        rune_gpu::TextureFormat::Rgba8Unorm,
+        [SIZE as u32, SIZE as u32],
         bytemuck::cast_slice(&field.texels),
-        rune_gpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(SIZE as u32 * 2),
-            rows_per_image: Some(SIZE as u32),
-        },
-        size,
     );
+    let flat = Relief {
+        width: 1,
+        height: 1,
+        cell: 1.0,
+        shade: vec![128],
+        ..Relief::default()
+    };
+    let relief = if map.relief.is_empty() {
+        &flat
+    } else {
+        &map.relief
+    };
+    let relief_view = texture(
+        device,
+        queue,
+        "atlas-map relief",
+        rune_gpu::TextureFormat::R8Unorm,
+        [relief.width, relief.height],
+        &relief.shade,
+    );
+    let relief_box = if map.relief.is_empty() {
+        [0.0; 4]
+    } else {
+        [
+            relief.min[0],
+            relief.min[1],
+            1.0 / (relief.width as f32 * relief.cell),
+            1.0 / (relief.height as f32 * relief.cell),
+        ]
+    };
+    let buildings = (!map.buildings.is_empty()).then(|| {
+        let (vertices, indices) = building_mesh(&map.buildings);
+        let outlines = building_outlines(&map.buildings);
+        BuildingsGpu {
+            vertices: upload(device, queue, "atlas-map buildings", B::VERTEX, bytemuck::cast_slice(&vertices)),
+            indices: upload(device, queue, "atlas-map building indices", B::INDEX, bytemuck::cast_slice(&indices)),
+            count: indices.len() as u32,
+            outlines: upload(device, queue, "atlas-map outlines", B::VERTEX, bytemuck::cast_slice(&outlines)),
+            outline_count: outlines.len() as u32,
+        }
+    });
     BasemapGpu {
-        shore: texture.create_view(&Default::default()),
+        relief: relief_view,
+        relief_box,
+        buildings,
+        shore,
         shore_box: [
             field.min[0],
             field.min[1],
@@ -186,6 +302,73 @@ fn basemap(device: &rune_gpu::Device, queue: &rune_gpu::Queue, map: &Basemap) ->
         ),
         lines,
         segment_count: segments.len() as u32,
+    }
+}
+
+/// A sampled texture of `format` holding `texels` (rows from the bottom of the box up).
+fn texture(
+    device: &rune_gpu::Device,
+    queue: &rune_gpu::Queue,
+    label: &str,
+    format: rune_gpu::TextureFormat,
+    [width, height]: [u32; 2],
+    texels: &[u8],
+) -> rune_gpu::TextureView {
+    let size = rune_gpu::Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+    };
+    let texture = device.create_texture(&rune_gpu::TextureDescriptor {
+        label: Some(label),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: rune_gpu::TextureDimension::D2,
+        format,
+        usage: rune_gpu::TextureUsages::TEXTURE_BINDING | rune_gpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let bytes = format.block_copy_size(None).unwrap_or(1);
+    queue.write_texture(
+        rune_gpu::TexelCopyTextureInfo {
+            texture: &texture,
+            mip_level: 0,
+            origin: rune_gpu::Origin3d::ZERO,
+            aspect: rune_gpu::TextureAspect::All,
+        },
+        texels,
+        rune_gpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(width * bytes),
+            rows_per_image: Some(height),
+        },
+        size,
+    );
+    texture.create_view(&Default::default())
+}
+
+/// The glyphs' coverage in one texture, `GLYPH_CELL` square cells in rows.
+fn glyphs(device: &rune_gpu::Device, queue: &rune_gpu::Queue, icons: &[&'static rune::Icon]) -> GlyphsGpu {
+    let (cols, rows) = glyph_grid(icons.len());
+    let (w, h) = (cols * GLYPH_CELL, rows * GLYPH_CELL);
+    let mut texels = vec![0u8; (w * h) as usize];
+    for (i, icon) in icons.iter().enumerate() {
+        let cov = rune::text::icon_coverage_scaled(icon, GLYPH_CELL, GLYPH_STROKE);
+        if cov.len() != (GLYPH_CELL * GLYPH_CELL) as usize {
+            continue;
+        }
+        let (cx, cy) = ((i as u32 % cols) * GLYPH_CELL, (i as u32 / cols) * GLYPH_CELL);
+        for row in 0..GLYPH_CELL {
+            let from = (row * GLYPH_CELL) as usize;
+            let to = ((cy + row) * w + cx) as usize;
+            texels[to..to + GLYPH_CELL as usize].copy_from_slice(&cov[from..from + GLYPH_CELL as usize]);
+        }
+    }
+    GlyphsGpu {
+        view: texture(device, queue, "atlas-map glyphs", rune_gpu::TextureFormat::R8Unorm, [w, h], &texels),
+        cols,
+        rows,
     }
 }
 
@@ -245,7 +428,13 @@ fn points(
             PointInstance {
                 pos,
                 color: p.color.bytes(),
-                meta: u32::from(p.layer) | u32::from(p.priority.min(3)) << 8,
+                meta: u32::from(p.layer)
+                    | u32::from(p.priority.min(3)) << 8
+                    | u32::from(if usize::from(p.glyph) < model.scene.glyphs.len() {
+                        p.glyph
+                    } else {
+                        crate::scene::NO_GLYPH
+                    }) << 16,
             }
         })
         .collect();
@@ -274,6 +463,20 @@ fn points(
 impl SceneGpu {
     pub fn basemap(&self) -> Option<&BasemapGpu> {
         self.basemap.as_ref().map(|(_, b)| b)
+    }
+
+    pub fn glyph_view(&self) -> Option<&rune_gpu::TextureView> {
+        self.glyphs.as_ref().map(|(_, g)| &g.view)
+    }
+
+    /// The glyph atlas's columns and rows (zero before there are glyphs).
+    pub fn glyph_grid(&self) -> (u32, u32) {
+        self.glyphs.as_ref().map_or((0, 0), |(_, g)| (g.cols, g.rows))
+    }
+
+    /// Counts glyph uploads, so the engine rebinds the atlas.
+    pub fn glyph_generation(&self) -> u64 {
+        self.glyph_generation
     }
 
     pub fn point_buffers(&self) -> Option<&PointsGpu> {
@@ -323,6 +526,17 @@ impl SceneGpu {
             self.routes = None;
         }
         if !self
+            .glyphs
+            .as_ref()
+            .is_some_and(|(held, _)| Arc::ptr_eq(held, &scene.glyphs))
+        {
+            self.glyphs = (!scene.glyphs.is_empty())
+                .then(|| (Arc::clone(&scene.glyphs), glyphs(device, queue, &scene.glyphs)));
+            self.glyph_generation += 1;
+            // Glyph indices are baked into the point instances.
+            self.points = None;
+        }
+        if !self
             .points
             .as_ref()
             .is_some_and(|(held, _)| Arc::ptr_eq(held, &scene.points))
@@ -352,9 +566,10 @@ impl SceneGpu {
         model: &MapModel,
         camera: &Camera,
         layout: &FrameLayout,
+        now: f64,
     ) {
         self.write_state(queue, model, layout);
-        let marks = self.marks_for(model, camera, layout);
+        let marks = self.marks_for(model, camera, layout, now);
         self.mark_count = marks.len() as u32;
         if marks.is_empty() {
             return;
@@ -397,14 +612,16 @@ impl SceneGpu {
     }
 
     fn marks_for(
-        &self,
+        &mut self,
         model: &MapModel,
         camera: &Camera,
         layout: &FrameLayout,
+        now: f64,
     ) -> Vec<MarkInstance> {
         let scene = &model.scene;
         let pal = &scene.palette;
-        let local = |x: f64, y: f64| [(x - self.origin.0) as f32, (y - self.origin.1) as f32];
+        let origin = self.origin;
+        let local = |at: [f64; 2]| [(at[0] - origin.0) as f32, (at[1] - origin.1) as f32];
         let mut out = Vec::new();
         let index = model.index();
         let point_at = |id: u32| index.of_id(id).map(|i| &scene.points[i]);
@@ -413,40 +630,71 @@ impl SceneGpu {
             && let Some(p) = point_at(id)
         {
             out.push(MarkInstance {
-                pos: local(p.x, p.y),
-                radius: 15.0,
+                pos: local([p.x, p.y]),
+                radius: crate::style::point_radius(p.priority, camera.zoom) as f32 + 4.0,
                 kind: 1,
                 color: p.color.premultiplied(),
             });
         }
-        for s in &layout.markers.singles {
-            let m = &scene.markers[s.index];
+        let frame = self.motion.step(&scene.markers, layout, now);
+        let color = |i: usize, alpha: f64| {
+            let c = scene.markers.get(i).and_then(|m| m.color).unwrap_or(pal.signal);
+            c.with_alpha(c.a * alpha as f32).premultiplied()
+        };
+        for g in &frame.ghosts {
             out.push(MarkInstance {
-                pos: local(m.x, m.y),
+                pos: local(g.at),
+                radius: g.radius as f32,
+                kind: 0,
+                color: color(g.marker, g.alpha),
+            });
+        }
+        for s in &frame.singles {
+            out.push(MarkInstance {
+                pos: local(s.at),
                 radius: 6.5,
                 kind: 0,
-                color: m.color.unwrap_or(pal.signal).premultiplied(),
+                color: color(s.marker, 1.0),
             });
         }
-        for d in &layout.markers.discs {
-            let color = scene.markers[d.members[0]].color.unwrap_or(pal.signal);
+        for d in &frame.discs {
             out.push(MarkInstance {
-                pos: local(d.x, d.y),
+                pos: local(d.at),
                 radius: d.radius as f32,
                 kind: 0,
-                color: color.premultiplied(),
+                color: color(d.marker, 1.0),
             });
         }
-        if let Some(p) = scene.selected.and_then(point_at) {
-            let radius = if camera.zoom > 13.0 { 16.0 } else { 9.0 };
+        let selected = scene.selected.and_then(|id| point_at(id).map(|p| (id, p)));
+        if selected.is_none() {
+            self.motion.deselect();
+        }
+        if let Some((id, p)) = selected
+            && let Some((settle, pulse)) = self.motion.selection(Some(id), now)
+        {
+            let base = crate::style::point_radius(p.priority, camera.zoom).max(6.0) + 5.0;
+            if let Some((grow, alpha)) = pulse {
+                let c = pal.signal;
+                out.push(MarkInstance {
+                    pos: local([p.x, p.y]),
+                    radius: (base + 18.0 * grow) as f32,
+                    kind: 1,
+                    color: c.with_alpha(c.a * 0.7 * alpha as f32).premultiplied(),
+                });
+            }
             out.push(MarkInstance {
-                pos: local(p.x, p.y),
-                radius,
+                pos: local([p.x, p.y]),
+                radius: (base * settle) as f32,
                 kind: 1,
                 color: pal.selection.premultiplied(),
             });
         }
         out
+    }
+
+    /// Whether marks are still moving (a disc splitting, a selection pulsing).
+    pub fn marks_moving(&self, now: f64) -> bool {
+        self.motion.animating(now)
     }
 }
 

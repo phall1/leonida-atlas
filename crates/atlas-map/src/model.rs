@@ -489,6 +489,7 @@ mod tests {
             layer: 0,
             priority: 0,
             label: "Bank".into(),
+            glyph: crate::scene::NO_GLYPH,
         }]
         .into();
         m.press(203.0, 150.0, false);

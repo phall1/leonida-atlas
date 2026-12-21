@@ -9,6 +9,8 @@ use super::upload::SceneGpu;
 pub const OFFSCREEN_FORMAT: rune_gpu::TextureFormat = rune_gpu::TextureFormat::Rgba8UnormSrgb;
 /// Polygon edges are antialiased by multisampling; lines and points antialias themselves.
 pub const SAMPLES: u32 = 4;
+/// The depth buffer: buildings hide what stands behind them when the map is tilted.
+pub const DEPTH_FORMAT: rune_gpu::TextureFormat = rune_gpu::TextureFormat::Depth32Float;
 /// Dynamic uniform offsets are aligned to this.
 pub const DRAW_STRIDE: u64 = 256;
 
@@ -18,6 +20,7 @@ const PAINT_WGSL: &str = include_str!("paint.wgsl");
 pub struct Engine {
     fill: rune_gpu::RenderPipeline,
     water: rune_gpu::RenderPipeline,
+    building: rune_gpu::RenderPipeline,
     line: rune_gpu::RenderPipeline,
     point: rune_gpu::RenderPipeline,
     mark: rune_gpu::RenderPipeline,
@@ -25,10 +28,10 @@ pub struct Engine {
     draw_buf: rune_gpu::Buffer,
     frame_layout: rune_gpu::BindGroupLayout,
     frame_group: rune_gpu::BindGroup,
-    /// The basemap generation whose shore field the frame group binds, and the sea-only field
-    /// used before a basemap arrives.
-    frame_shore: u64,
-    no_shore: rune_gpu::TextureView,
+    /// The basemap and glyph generations whose textures the frame group binds, and the
+    /// blank texture bound before they arrive.
+    frame_bound: (u64, u64),
+    blank: rune_gpu::TextureView,
     shore_sampler: rune_gpu::Sampler,
     draw_group: rune_gpu::BindGroup,
     paint_module: rune_gpu::ShaderModule,
@@ -114,6 +117,8 @@ impl Engine {
                     count: None,
                     ty: rune_gpu::BindingType::Sampler(rune_gpu::SamplerBindingType::Filtering),
                 },
+                texture_entry(3),
+                texture_entry(4),
             ],
         });
         let draw_layout = device.create_bind_group_layout(&rune_gpu::BindGroupLayoutDescriptor {
@@ -125,7 +130,9 @@ impl Engine {
             bind_group_layouts: &[Some(&frame_layout), Some(&draw_layout)],
             immediate_size: 0,
         });
-        let pipeline = |entry: &str, buffers: &[Option<rune_gpu::VertexBufferLayout<'_>>]| {
+        let pipeline = |entry: &str,
+                        buffers: &[Option<rune_gpu::VertexBufferLayout<'_>>],
+                        depth: bool| {
             let (vs, fs) = (format!("{entry}_vs"), format!("{entry}_fs"));
             device.create_render_pipeline(&rune_gpu::RenderPipelineDescriptor {
                 label: Some(entry),
@@ -147,7 +154,17 @@ impl Engine {
                     })],
                 }),
                 primitive: rune_gpu::PrimitiveState::default(),
-                depth_stencil: None,
+                depth_stencil: Some(rune_gpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: Some(depth),
+                    depth_compare: Some(if depth {
+                        rune_gpu::CompareFunction::LessEqual
+                    } else {
+                        rune_gpu::CompareFunction::Always
+                    }),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
                 multisample: rune_gpu::MultisampleState {
                     count: SAMPLES,
                     ..Default::default()
@@ -159,6 +176,11 @@ impl Engine {
         use rune_gpu::VertexFormat as F;
         let instance = rune_gpu::VertexStepMode::Instance;
         let fill_attrs = [attr(F::Float32x2, 0, 0)];
+        let building_attrs = [
+            attr(F::Float32x2, 0, 0),
+            attr(F::Float32, 8, 1),
+            attr(F::Float32x2, 12, 2),
+        ];
         let line_attrs = [attr(F::Float32x2, 0, 0), attr(F::Float32x2, 8, 1)];
         let point_attrs = [
             attr(F::Float32x2, 0, 0),
@@ -182,17 +204,24 @@ impl Engine {
         let fill = pipeline(
             "fill",
             &[vb(8, rune_gpu::VertexStepMode::Vertex, &fill_attrs)],
+            false,
         );
-        let water = pipeline("water", &[]);
-        let line = pipeline("line", &[vb(16, instance, &line_attrs)]);
+        let water = pipeline("water", &[], false);
+        let building = pipeline(
+            "building",
+            &[vb(20, rune_gpu::VertexStepMode::Vertex, &building_attrs)],
+            true,
+        );
+        let line = pipeline("line", &[vb(16, instance, &line_attrs)], false);
         let point = pipeline(
             "point",
             &[
                 vb(16, instance, &point_attrs),
                 vb(4, instance, &state_attrs),
             ],
+            false,
         );
-        let mark = pipeline("mark", &[vb(32, instance, &mark_attrs)]);
+        let mark = pipeline("mark", &[vb(32, instance, &mark_attrs)], false);
         let frame_buf = buffer(device, "atlas-map frame", 256, B::UNIFORM | B::COPY_DST);
         let draw_buf = buffer(
             device,
@@ -215,9 +244,9 @@ impl Engine {
             })
         };
         let draw_group = group(&draw_layout, &draw_buf, 64);
-        let no_shore = device
+        let blank = device
             .create_texture(&rune_gpu::TextureDescriptor {
-                label: Some("atlas-map no shore"),
+                label: Some("atlas-map blank"),
                 size: rune_gpu::Extent3d {
                     width: 1,
                     height: 1,
@@ -226,7 +255,7 @@ impl Engine {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: rune_gpu::TextureDimension::D2,
-                format: rune_gpu::TextureFormat::Rg8Unorm,
+                format: rune_gpu::TextureFormat::Rgba8Unorm,
                 usage: rune_gpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             })
@@ -238,8 +267,13 @@ impl Engine {
             address_mode_v: rune_gpu::AddressMode::ClampToEdge,
             ..Default::default()
         });
-        let frame_group =
-            frame_bind_group(device, &frame_layout, &frame_buf, &no_shore, &shore_sampler);
+        let frame_group = frame_bind_group(
+            device,
+            &frame_layout,
+            &frame_buf,
+            [&blank, &blank, &blank],
+            &shore_sampler,
+        );
         let paint_module = device.create_shader_module(rune_gpu::ShaderModuleDescriptor {
             label: Some("atlas-map paint"),
             source: rune_gpu::ShaderSource::Wgsl(PAINT_WGSL.into()),
@@ -254,6 +288,7 @@ impl Engine {
         Engine {
             fill,
             water,
+            building,
             line,
             point,
             mark,
@@ -261,8 +296,8 @@ impl Engine {
             draw_buf,
             frame_layout,
             frame_group,
-            frame_shore: 0,
-            no_shore,
+            frame_bound: (0, 0),
+            blank,
             shore_sampler,
             draw_group,
             paint_module,
@@ -272,18 +307,22 @@ impl Engine {
         }
     }
 
-    /// Binds the basemap's shore field (once per basemap).
-    pub fn bind_shore(&mut self, device: &rune_gpu::Device, scene: &SceneGpu) {
-        if scene.generation != self.frame_shore {
-            let shore = scene.basemap().map_or(&self.no_shore, |b| &b.shore);
+    /// Binds the basemap's shore field and relief and the glyph atlas (when they change).
+    pub fn bind_textures(&mut self, device: &rune_gpu::Device, scene: &SceneGpu) {
+        let now = (scene.generation, scene.glyph_generation());
+        if now != self.frame_bound {
+            let map = scene.basemap();
+            let shore = map.map_or(&self.blank, |b| &b.shore);
+            let relief = map.map_or(&self.blank, |b| &b.relief);
+            let glyphs = scene.glyph_view().unwrap_or(&self.blank);
             self.frame_group = frame_bind_group(
                 device,
                 &self.frame_layout,
                 &self.frame_buf,
-                shore,
+                [shore, relief, glyphs],
                 &self.shore_sampler,
             );
-            self.frame_shore = scene.generation;
+            self.frame_bound = now;
         }
     }
 
@@ -352,11 +391,13 @@ impl Engine {
     }
 
     /// Writes the plan's uniforms and draws it into `msaa`, resolving into `resolved`.
+    #[allow(clippy::too_many_arguments)]
     pub fn encode(
         &self,
         queue: &rune_gpu::Queue,
         encoder: &mut rune_gpu::CommandEncoder,
         msaa: &rune_gpu::TextureView,
+        depth: &rune_gpu::TextureView,
         resolved: &rune_gpu::TextureView,
         plan: &Plan,
         scene: &SceneGpu,
@@ -388,7 +429,14 @@ impl Engine {
                     store: rune_gpu::StoreOp::Discard,
                 },
             })],
-            depth_stencil_attachment: None,
+            depth_stencil_attachment: Some(rune_gpu::RenderPassDepthStencilAttachment {
+                view: depth,
+                depth_ops: Some(rune_gpu::Operations {
+                    load: rune_gpu::LoadOp::Clear(1.0),
+                    store: rune_gpu::StoreOp::Discard,
+                }),
+                stencil_ops: None,
+            }),
             timestamp_writes: None,
             occlusion_query_set: None,
             multiview_mask: None,
@@ -417,10 +465,26 @@ impl Engine {
                 pass.set_index_buffer(mesh.indices.slice(..), rune_gpu::IndexFormat::Uint32);
                 pass.draw_indexed(first..first + count, 0, 0..1);
             }
-            Cmd::Lines { first, count } => {
+            Cmd::Buildings => {
+                let Some(b) = scene.basemap().and_then(|m| m.buildings.as_ref()) else {
+                    return;
+                };
+                pass.set_pipeline(&self.building);
+                pass.set_vertex_buffer(0, b.vertices.slice(..));
+                pass.set_index_buffer(b.indices.slice(..), rune_gpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..b.count, 0, 0..1);
+            }
+            Cmd::Lines { first, count } | Cmd::Outlines { first, count } => {
                 let Some(map) = scene.basemap() else { return };
+                let segments = match *cmd {
+                    Cmd::Outlines { .. } => match map.buildings.as_ref() {
+                        Some(b) => &b.outlines,
+                        None => return,
+                    },
+                    _ => &map.segments,
+                };
                 pass.set_pipeline(&self.line);
-                pass.set_vertex_buffer(0, map.segments.slice(..));
+                pass.set_vertex_buffer(0, segments.slice(..));
                 pass.draw(0..6, first..first + count);
             }
             Cmd::Route { first, count } => {
@@ -456,7 +520,7 @@ fn frame_bind_group(
     device: &rune_gpu::Device,
     layout: &rune_gpu::BindGroupLayout,
     frame: &rune_gpu::Buffer,
-    shore: &rune_gpu::TextureView,
+    [shore, relief, glyphs]: [&rune_gpu::TextureView; 3],
     sampler: &rune_gpu::Sampler,
 ) -> rune_gpu::BindGroup {
     device.create_bind_group(&rune_gpu::BindGroupDescriptor {
@@ -475,8 +539,29 @@ fn frame_bind_group(
                 binding: 2,
                 resource: rune_gpu::BindingResource::Sampler(sampler),
             },
+            rune_gpu::BindGroupEntry {
+                binding: 3,
+                resource: rune_gpu::BindingResource::TextureView(relief),
+            },
+            rune_gpu::BindGroupEntry {
+                binding: 4,
+                resource: rune_gpu::BindingResource::TextureView(glyphs),
+            },
         ],
     })
+}
+
+fn texture_entry(binding: u32) -> rune_gpu::BindGroupLayoutEntry {
+    rune_gpu::BindGroupLayoutEntry {
+        binding,
+        visibility: Stage::FRAGMENT,
+        count: None,
+        ty: rune_gpu::BindingType::Texture {
+            sample_type: rune_gpu::TextureSampleType::Float { filterable: true },
+            view_dimension: rune_gpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+    }
 }
 
 fn paint_bind_layout(device: &rune_gpu::Device) -> rune_gpu::BindGroupLayout {

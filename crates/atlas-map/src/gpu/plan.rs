@@ -11,7 +11,7 @@ use crate::model::MapModel;
 use crate::style::{self, LineStyle};
 
 /// The most draws a frame may make (the size of the draw uniform buffer).
-pub const MAX_DRAWS: usize = 48;
+pub const MAX_DRAWS: usize = 64;
 
 /// `map.wgsl`'s `Frame`.
 #[repr(C)]
@@ -32,6 +32,12 @@ pub struct FrameUniform {
     pub selection: [f32; 4],
     /// The shore field's box: min x, min y, 1 / width, 1 / height (metres from the origin).
     pub shore: [f32; 4],
+    /// The relief's box, the same way.
+    pub relief_box: [f32; 4],
+    /// Relief strength, unused, buildings' fade, walls' rise.
+    pub params: [f32; 4],
+    /// Glyph atlas columns and rows, CSS px per metre, unused.
+    pub glyphs: [f32; 4],
 }
 
 /// `map.wgsl`'s `Draw`.
@@ -42,7 +48,9 @@ pub struct DrawUniform {
     pub extra: [f32; 4],
     pub width: f32,
     pub dash: f32,
-    pub pad: [f32; 2],
+    /// A line's shift on screen, device px (right, down).
+    pub offset: [f32; 2],
+    /// Lines: x is the edge's softness in device px.
     pub more: [f32; 4],
 }
 
@@ -60,6 +68,13 @@ pub enum Cmd {
         first: u32,
         count: u32,
     },
+    /// Building outlines (segments in `BuildingsGpu::outlines`).
+    Outlines {
+        first: u32,
+        count: u32,
+    },
+    /// Roofs and walls.
+    Buildings,
     /// Segment instances of one route (`SceneGpu::route_buffers`).
     Route {
         first: u32,
@@ -106,6 +121,17 @@ impl Plan {
             shore: scene
                 .basemap()
                 .map_or([0.0, 0.0, 0.0, 0.0], |b| b.shore_box),
+            relief_box: scene.basemap().map_or([0.0; 4], |b| b.relief_box),
+            params: [
+                pal.relief,
+                0.0,
+                style::building_fade(camera.zoom) as f32,
+                style::building_rise(camera.pitch) as f32,
+            ],
+            glyphs: {
+                let (cols, rows) = scene.glyph_grid();
+                [cols as f32, rows as f32, camera.scale() as f32, 0.0]
+            },
         };
         let mut plan = Plan {
             frame,
@@ -209,7 +235,9 @@ impl Plan {
         }
     }
 
-    /// Land, cover, coast, then every casing under every fill so crossings join cleanly.
+    /// Land and cover (textured and lit by the relief), the coast, the roads from the least
+    /// to the most important (each class's casing under its fill, so a main road's casing
+    /// cuts the street it crosses), the buildings, then the bridges over all of it.
     fn island(
         &mut self,
         model: &MapModel,
@@ -223,6 +251,7 @@ impl Plan {
             Cmd::Land,
             DrawUniform {
                 color: pal.land.premultiplied(),
+                extra: [-1.0, 0.6, 1.0, 0.0],
                 ..Default::default()
             },
         );
@@ -233,59 +262,144 @@ impl Plan {
                     Cmd::Cover { first, count },
                     DrawUniform {
                         color: pal.cover(class).premultiplied(),
+                        extra: [i as f32, if pal.dark { 1.0 } else { 0.6 }, 1.0, 0.0],
                         ..Default::default()
                     },
                 );
             }
         }
-        let classes: [(LineClass, LineStyle, Rgba, Option<Rgba>); 5] = [
-            (LineClass::Coast, style::COAST, pal.coast, None),
-            (LineClass::Path, style::PATH, pal.path, None),
-            (LineClass::Track, style::TRACK, pal.track, None),
-            (
-                LineClass::Minor,
-                style::MINOR,
-                pal.minor.color,
-                Some(pal.minor.casing),
-            ),
-            (
-                LineClass::Major,
-                style::MAJOR,
-                pal.major.color,
-                Some(pal.major.casing),
-            ),
-        ];
-        let shown = classes.iter().filter(|c| zoom >= c.1.min_zoom - 0.4);
-        for &(class, st, _, casing) in shown.clone() {
-            let (Some(casing), Some((extra, _))) = (casing, st.casing) else {
-                continue;
-            };
-            let fade = st.casing_fade(zoom);
-            self.line(
-                map,
-                class,
-                casing,
-                fade,
-                (st.width(zoom) + extra * fade) * dpr,
-                0.0,
-            );
+        let st = style::COAST;
+        self.line(map, LineClass::Coast, pal.coast, st.appear(zoom), st.width(zoom) * dpr, 0.0);
+        for (class, st, color) in [
+            (LineClass::Path, style::PATH, pal.path),
+            (LineClass::Track, style::TRACK, pal.track),
+        ] {
+            self.line(map, class, color, st.appear(zoom), st.width(zoom) * dpr, st.dash * dpr);
         }
-        for &(class, st, color, _) in shown {
-            let (width, appear) = (st.width(zoom), st.appear(zoom));
-            if let Some((factor, _)) = st
-                .glow
-                .filter(|&(_, from)| zoom > from && pal.major_glow > 0.0)
-            {
-                self.line(
-                    map,
-                    class,
-                    color,
-                    f64::from(pal.major_glow) * appear,
-                    width * factor * dpr,
-                    0.0,
-                );
+        for (class, st, paint) in [
+            (LineClass::Minor, style::MINOR, pal.minor),
+            (LineClass::Major, style::MAJOR, pal.major),
+        ] {
+            self.road(map, pal, class, st, paint, zoom, dpr);
+        }
+        if let Some(b) = map.buildings.as_ref() {
+            self.buildings(pal, camera, dpr, b.outline_count);
+        }
+        self.bridges(map, pal, zoom, dpr);
+    }
+
+    /// A road class: its casing, a faint glow at night, then its fill, muted toward the land
+    /// at the island's view.
+    #[allow(clippy::too_many_arguments)]
+    fn road(
+        &mut self,
+        map: &super::upload::BasemapGpu,
+        pal: &crate::palette::MapPalette,
+        class: LineClass,
+        st: LineStyle,
+        paint: crate::palette::RoadPaint,
+        zoom: f64,
+        dpr: f64,
+    ) {
+        if zoom < st.min_zoom - 0.4 {
+            return;
+        }
+        let (width, appear) = (st.width(zoom), st.appear(zoom));
+        let color = paint.color.over(style::road_strength(class, zoom) as f32, pal.land);
+        if let Some((extra, _)) = st.casing {
+            let fade = st.casing_fade(zoom);
+            self.line(map, class, paint.casing, fade * appear, (width + extra * fade) * dpr, 0.0);
+        }
+        if let Some((factor, from)) = st.glow
+            && pal.major_glow > 0.0
+        {
+            let glow = f64::from(pal.major_glow) * appear * style::smoothstep(from, from + 1.0, zoom);
+            self.line(map, class, color, glow, width * factor * dpr, 0.0);
+        }
+        self.line(map, class, color, appear, width * dpr, st.dash * dpr);
+    }
+
+    /// Outlines and roofs and walls, faded in at the street view. Seen from straight above the
+    /// outline goes over the roof (both lie flat); tilted, the walls hide it.
+    fn buildings(
+        &mut self,
+        pal: &crate::palette::MapPalette,
+        camera: &Camera,
+        dpr: f64,
+        outlines: u32,
+    ) {
+        let fade = style::building_fade(camera.zoom) as f32;
+        if fade <= 0.003 {
+            return;
+        }
+        let rise = style::building_rise(camera.pitch);
+        let faded = |c: Rgba| c.with_alpha(c.a * fade).premultiplied();
+        let outline = DrawUniform {
+            color: faded(pal.building_edge),
+            width: (0.9 * dpr) as f32,
+            ..Default::default()
+        };
+        let body = DrawUniform {
+            color: faded(pal.building),
+            extra: faded(pal.building_edge),
+            ..Default::default()
+        };
+        let lines = Cmd::Outlines {
+            first: 0,
+            count: outlines,
+        };
+        if rise > 0.5 {
+            self.push(lines, outline);
+            self.push(Cmd::Buildings, body);
+        } else {
+            self.push(Cmd::Buildings, body);
+            self.push(lines, outline);
+        }
+    }
+
+    /// Each bridge class: a soft shadow to the south-east, a casing, then the road again.
+    fn bridges(
+        &mut self,
+        map: &super::upload::BasemapGpu,
+        pal: &crate::palette::MapPalette,
+        zoom: f64,
+        dpr: f64,
+    ) {
+        let show = style::smoothstep(style::BRIDGE_ZOOM, style::BRIDGE_ZOOM + 0.5, zoom);
+        if show <= 0.003 {
+            return;
+        }
+        let (offset, soft) = style::bridge_shadow(zoom);
+        let track = crate::palette::RoadPaint {
+            color: pal.track,
+            casing: pal.minor.casing,
+        };
+        for (class, st, paint) in [
+            (LineClass::TrackBridge, style::TRACK, track),
+            (LineClass::MinorBridge, style::MINOR, pal.minor),
+            (LineClass::MajorBridge, style::MAJOR, pal.major),
+        ] {
+            let (first, count) = map.lines[class.index()];
+            if count == 0 || zoom < st.min_zoom - 0.4 {
+                continue;
             }
-            self.line(map, class, color, appear, width * dpr, st.dash * dpr);
+            let width = st.width(zoom);
+            let appear = st.appear(zoom) * show;
+            let casing = width + 1.2 + width * 0.18;
+            let shadow = pal.shadow.with_alpha(0.55 * appear as f32).premultiplied();
+            self.push(
+                Cmd::Lines { first, count },
+                DrawUniform {
+                    color: shadow,
+                    width: ((casing + soft) * dpr) as f32,
+                    offset: [(offset * 0.6 * dpr) as f32, (offset * dpr) as f32],
+                    more: [(soft * dpr) as f32, 0.0, 0.0, 0.0],
+                    ..Default::default()
+                },
+            );
+            let color = paint.color.over(style::road_strength(class, zoom) as f32, pal.land);
+            self.line(map, class, paint.casing, appear, casing * dpr, 0.0);
+            self.line(map, class, color, appear, width * dpr, 0.0);
         }
     }
 }
@@ -296,7 +410,7 @@ mod tests {
 
     #[test]
     fn uniforms_match_the_shader_layout() {
-        assert_eq!(std::mem::size_of::<FrameUniform>(), 192);
+        assert_eq!(std::mem::size_of::<FrameUniform>(), 240);
         assert_eq!(std::mem::size_of::<DrawUniform>(), 64);
     }
 

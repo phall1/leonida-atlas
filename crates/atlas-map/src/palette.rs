@@ -46,6 +46,12 @@ pub struct MapPalette {
     pub wetland: Rgba,
     /// The coastline stroke (with its own opacity).
     pub coast: Rgba,
+    /// How strongly the terrain's hillshade lights and darkens the land (0 draws none).
+    pub relief: f32,
+    /// Recorded buildings: the roof (the footprint, seen from above) and the walls' and
+    /// outline's colour. [`MapPalette::buildings`] derives them from the land and roads.
+    pub building: Rgba,
+    pub building_edge: Rgba,
     pub major: RoadPaint,
     /// A faint wide stroke under major roads (alpha; 0 draws none).
     pub major_glow: f32,
@@ -89,6 +95,9 @@ impl MapPalette {
             sand: Rgba::hex(0x3a3527),
             wetland: Rgba::hex(0x13282a),
             coast: Rgba::hexa(0x3f6f6a, 0.55),
+            relief: 0.9,
+            building: Rgba::hex(0x000000),
+            building_edge: Rgba::hex(0x000000),
             major: RoadPaint {
                 color: Rgba::hex(0xc79a5b).over(0.82, land),
                 casing: Rgba::hex(0x0d1218),
@@ -134,6 +143,7 @@ impl MapPalette {
             signal: Rgba::hex(0xffae1a),
             on_signal: Rgba::hex(0x1a1204),
         }
+        .with_buildings()
     }
 
     /// The day theme's map.
@@ -152,6 +162,9 @@ impl MapPalette {
             sand: Rgba::hex(0xeee1c0),
             wetland: Rgba::hex(0xcddfd5),
             coast: Rgba::hexa(0x6b9896, 0.7),
+            relief: 0.7,
+            building: Rgba::hex(0x000000),
+            building_edge: Rgba::hex(0x000000),
             major: RoadPaint {
                 color: Rgba::hex(0xe8b05a),
                 casing: Rgba::hex(0xb88944),
@@ -197,6 +210,22 @@ impl MapPalette {
             signal: Rgba::hex(0xa14f00),
             on_signal: Rgba::hex(0xffffff),
         }
+        .with_buildings()
+    }
+
+    /// Fills `building` and `building_edge` from the urban cover and the minor roads, so a
+    /// theme needs no colour of its own for them: at night a roof is a step lighter than the
+    /// block it stands on (toward the street's asphalt), by day a step darker (toward the
+    /// street's kerb), and its outline a step further.
+    pub fn with_buildings(mut self) -> MapPalette {
+        let toward = if self.dark {
+            self.minor.color
+        } else {
+            self.minor.casing
+        };
+        self.building = toward.over(0.42, self.urban);
+        self.building_edge = toward.over(0.85, self.urban);
+        self
     }
 
     /// The fill of a landcover class.
