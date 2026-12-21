@@ -432,9 +432,15 @@ impl WorldRenderer {
         self.build_meshes(device, queue);
         let aspect = f64::from(size[0].max(1)) / f64::from(size[1].max(1));
         // Dynamic resolution: the frame renders at a share of the slot's pixels, painted up.
+        // Frames that stream tiles in are slow for the CPU's sake: they are not judged.
+        let streaming = self.stats.queued > 0 || self.stats.pending > 0;
         let size = {
             let gpu = self.gpu.as_mut().expect("made above");
-            gpu.scaler.frame(now_ms(), self.config.frame_budget_ms);
+            if streaming {
+                gpu.scaler.rest();
+            } else {
+                gpu.scaler.frame(now_ms(), self.config.frame_budget_ms);
+            }
             self.stats.render_scale = gpu.scaler.scale;
             gpu.scaler.size(size)
         };

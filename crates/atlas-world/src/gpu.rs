@@ -1701,6 +1701,11 @@ impl Scaler {
         false
     }
 
+    /// Skips judging until the next frame (one that is slow for reasons of its own).
+    pub fn rest(&mut self) {
+        self.last = None;
+    }
+
     fn set(&mut self, scale: f32) -> bool {
         // In twentieths, so sizes repeat and targets are not remade for nothing.
         let scale = ((scale * 20.0).round() / 20.0).clamp(self.min, self.max);
