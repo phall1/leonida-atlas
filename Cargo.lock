@@ -12,9 +12,17 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 name = "atlas-app"
 version = "0.1.0"
 dependencies = [
+ "atlas-core",
+ "atlas-map",
+ "atlas-theme",
+ "atlas-world",
+ "js-sys",
  "rune",
  "rune-gpu",
+ "serde",
+ "serde_json",
  "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -405,8 +413,10 @@ dependencies = [
  "libc",
  "procwatch",
  "raw-window-handle",
+ "rune-a11y",
  "rune-codecs",
  "rune-core",
+ "rune-cpu-boot",
  "rune-devtools",
  "rune-edit",
  "rune-el",
@@ -440,7 +450,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-a11y"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=07413d80d420eb4005d8f75caa33b8aee96d1d9e#07413d80d420eb4005d8f75caa33b8aee96d1d9e"
+dependencies = [
+ "rune-core",
+]
+
+[[package]]
 name = "rune-alloc"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=07413d80d420eb4005d8f75caa33b8aee96d1d9e#07413d80d420eb4005d8f75caa33b8aee96d1d9e"
+
+[[package]]
+name = "rune-brotli"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=07413d80d420eb4005d8f75caa33b8aee96d1d9e#07413d80d420eb4005d8f75caa33b8aee96d1d9e"
 
@@ -466,6 +489,19 @@ dependencies = [
  "rune-win32",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "rune-cpu-boot"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=07413d80d420eb4005d8f75caa33b8aee96d1d9e#07413d80d420eb4005d8f75caa33b8aee96d1d9e"
+dependencies = [
+ "bytemuck",
+ "procwatch",
+ "rune-core",
+ "rune-image",
+ "rune-paint",
+ "rune-text",
 ]
 
 [[package]]
@@ -525,6 +561,7 @@ version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=07413d80d420eb4005d8f75caa33b8aee96d1d9e#07413d80d420eb4005d8f75caa33b8aee96d1d9e"
 dependencies = [
  "procwatch",
+ "rune-a11y",
  "rune-core",
  "rune-edit",
  "rune-image",
@@ -579,8 +616,10 @@ dependencies = [
  "libc",
  "procwatch",
  "raw-window-handle",
+ "rune-a11y",
  "rune-codecs",
  "rune-core",
+ "rune-cpu-boot",
  "rune-el",
  "rune-gpu",
  "rune-image",
@@ -750,6 +789,7 @@ source = "git+https://github.com/anomalyco/rune?rev=07413d80d420eb4005d8f75caa33
 dependencies = [
  "bytemuck",
  "procwatch",
+ "rune-a11y",
  "rune-core",
  "rune-edit",
  "rune-el",
@@ -770,6 +810,7 @@ version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=07413d80d420eb4005d8f75caa33b8aee96d1d9e#07413d80d420eb4005d8f75caa33b8aee96d1d9e"
 dependencies = [
  "procwatch",
+ "rune-a11y",
  "rune-core",
  "rune-el",
  "rune-json",
@@ -880,6 +921,7 @@ source = "git+https://github.com/anomalyco/rune?rev=07413d80d420eb4005d8f75caa33
 dependencies = [
  "libc",
  "procwatch",
+ "rune-brotli",
  "rune-core",
  "rune-deflate",
  "rune-font",
