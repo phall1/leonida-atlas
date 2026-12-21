@@ -124,9 +124,9 @@ pub fn start() {
     };
     let world = WorldCompositor::new(config, Default::default());
     let ground = world.renderer.ground();
-    let controls = WorldControls::from_hash(&hash(), DOWNTOWN, 18.7, ground);
+    let controls = WorldControls::from_hash(&hash(), DOWNTOWN, 18.2, ground);
     let fallback = || State {
-        world: WorldControls::new(DOWNTOWN, 18.7, Default::default()),
+        world: WorldControls::new(DOWNTOWN, 18.2, Default::default()),
     };
     let spec = AppSpec::new("Leonida world", (1280.0, 800.0), fallback, view);
     App::new_with(spec, move || State { world: controls })

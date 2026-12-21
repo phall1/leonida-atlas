@@ -184,8 +184,10 @@ fn fs_light(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     // At night the moon lights the scene (sky.holo's moonlight), and the night sky glows a little.
     // sky.holo's light is the sun's colour through twilight and the moon's only once it is dark.
     let moon = ss(0.55, 1.0, night);
-    let moonlight = g.light.rgb * moon * 0.3;
-    let moon_sky = g.ambient.rgb * moon * 0.25;
+    // Strong enough that the land, the tree mass and the roofs read under the moon (cool, as the
+    // eye sees it in the dark), well under the street lights.
+    let moonlight = g.light.rgb * moon * 0.8;
+    let moon_sky = g.ambient.rgb * moon * 0.5;
     if (which == 0) {
         let moon_side = step(sun.y, -0.052);
         return vec4<f32>(mix(sunlight, moonlight, moon_side), 1.0);

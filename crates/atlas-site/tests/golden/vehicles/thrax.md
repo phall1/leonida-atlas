@@ -8,13 +8,11 @@ agent:
 
 # Truffade Thrax
 
-> super car, in the Hyper, Standout Vehicle spawn groups; 4 mapped spawn points.
+> Super car, in the Hyper, Standout Vehicle spawn groups; 4 mapped spawn points.
 
 Canonical: https://gta.phall.io/vehicles/thrax
 
-- Id: `vehicle:thrax` · type [Vehicle](/vehicles) · JSON: [/api/entities/vehicle:thrax](/api/entities/vehicle%3Athrax)
-- Verification: **confirmed** · Sources: `atlasgta`, `durtyfree-vi`, `gta6help-guides`, `gtabase-vi`, `gtavimap`, `nothgm`, `powerpyx-vi` · Updated: 2026-12-07 · Game version: 1.0.2.1
-- Available from chapter: 3
+[See on the map](/?list=vehicles&sel=vehicle%3Athrax)
 
 ## Facts
 
@@ -25,19 +23,19 @@ Canonical: https://gta.phall.io/vehicles/thrax
 | Game display make | Truffade | confirmed | nothgm | Matched release model thrax (0x3E3D1F59). |
 | Game class | Super | confirmed | durtyfree-vi |  |
 | Map groups | Hyper; Standout Vehicle | confirmed | gtavimap |  |
-| Type | car | confirmed | durtyfree-vi |  |
-| Model year | 2,019 | confirmed | durtyfree-vi |  |
+| Type | Car | confirmed | durtyfree-vi |  |
+| Model year | 2019 | confirmed | durtyfree-vi |  |
 | Swankness | 5 | confirmed | durtyfree-vi |  |
 | Mapped spawn points | 4 | confirmed | gtavimap |  |
-| Story-dependent spawns | true | confirmed | gtavimap |  |
-| Speed rating | 8.7 /10 | community-reported | gtabase-vi | https://www.gtabase.com/vehicles/gta-6/thrax |
-| Acceleration rating | 8.6 /10 | community-reported | gtabase-vi | https://www.gtabase.com/vehicles/gta-6/thrax |
-| Asphalt handling rating | 7.5 /10 | community-reported | gtabase-vi | https://www.gtabase.com/vehicles/gta-6/thrax |
-| Off-road handling rating | 3.8 /10 | community-reported | gtabase-vi | https://www.gtabase.com/vehicles/gta-6/thrax |
-| Strength rating | 3 /10 | community-reported | gtabase-vi | https://www.gtabase.com/vehicles/gta-6/thrax |
+| Story-dependent spawns | Yes | confirmed | gtavimap |  |
+| Speed rating | 8.7/10 | community-reported | gtabase-vi | https://www.gtabase.com/vehicles/gta-6/thrax |
+| Acceleration rating | 8.6/10 | community-reported | gtabase-vi | https://www.gtabase.com/vehicles/gta-6/thrax |
+| Asphalt handling rating | 7.5/10 | community-reported | gtabase-vi | https://www.gtabase.com/vehicles/gta-6/thrax |
+| Off-road handling rating | 3.8/10 | community-reported | gtabase-vi | https://www.gtabase.com/vehicles/gta-6/thrax |
+| Strength rating | 3/10 | community-reported | gtabase-vi | https://www.gtabase.com/vehicles/gta-6/thrax |
 | Seats | 2 | confirmed | atlasgta |  |
 | Cargo capacity | 2 | community-reported | gtabase-vi | GTABase's 'Storage' value for the vehicle's trunk; the source does not state the unit. https://www.gtabase.com/vehicles/gta-6/thrax |
-| Registrable | true | community-reported | gtabase-vi | https://www.gtabase.com/vehicles/gta-6/thrax |
+| Registrable | Yes | community-reported | gtabase-vi | https://www.gtabase.com/vehicles/gta-6/thrax |
 | Theft security | Advanced (Key Cloner) | community-reported | gtabase-vi | https://www.gtabase.com/vehicles/gta-6/thrax |
 | Tracker | Advanced | community-reported | gtabase-vi | https://www.gtabase.com/vehicles/gta-6/thrax |
 | Listed story-mode price | $100,000 | community-reported | gtabase-vi | https://www.gtabase.com/vehicles/gta-6/thrax |
@@ -55,21 +53,32 @@ No source this atlas uses records: Top speed, Braking rating, Traction rating, S
 
 | Relation | Target | Status | Note |
 | --- | --- | --- | --- |
-| spawns-at | [Truffade Thrax](/places/gtavimap:native_script_vehicle_468e000_45320) (Tequesta, Vice City) | confirmed | Vehicle from a story scene or activity. Entry and driving can be restricted until the relevant stage. |
-| spawns-at | [Truffade Thrax](/places/gtavimap:native_script_vehicle_468e000_46152) (Tequesta, Vice City) | confirmed | Vehicle from a story scene or activity. Entry and driving can be restricted until the relevant stage. |
-| spawns-at | [Truffade Thrax](/places/gtavimap:native_script_vehicle_468e000_46856) (Tequesta, Vice City) | confirmed | Vehicle from a story scene or activity. Entry and driving can be restricted until the relevant stage. |
-| spawns-at | [Truffade Thrax](/places/gtavimap:native_script_vehicle_468e000_52296) (Tequesta, Vice City) | confirmed | Vehicle from a story scene or activity. Entry and driving can be restricted until the relevant stage. |
-| spawns-at | [Andrew Node's Thrax](/places/gtavimap:native_vehicle_andrew_node_thrax) (Starfish Island) | confirmed | Inside Andrew Node’s garage on Sabal Circle, Starfish Island. Complete the No Flusher investigation in Chapter 3 to open the garage. |
-| available-from | [Chapter 3](/chapters/3) | community-reported | Inside Andrew Node’s garage on Sabal Circle, Starfish Island. Complete the No Flusher investigation in Chapter 3 to open the garage. |
-| named-in-mission | [Mansion Thrax](/missions/mansion-thrax) | community-reported | https://www.powerpyx.com/gta-6-mansion-thrax-steal-the-truffade-thrax-walkthrough/ |
-| registration-unlocked-by | [Dale Mamba](/missions/dale-mamba) | community-reported | This applies to the standard Thrax's advanced tracker. It does not establish the registration gate for Andrew Node's tracker-free standout. https://www.powerpyx.com/gta-6-dale-mamba-steal-the-declasse-mamba-gt-walkthrough/ |
-| has-variant | [Andrew Node's Thrax](/vehicles/andrew-nodes-thrax) | community-reported | https://gta6help.com/vehicles/thrax/ |
+| Spawns at | [Truffade Thrax](/places/gtavimap:native_script_vehicle_468e000_45320) (Tequesta, Vice City) | confirmed | Vehicle from a story scene or activity. Entry and driving can be restricted until the relevant stage. |
+| Spawns at | [Truffade Thrax](/places/gtavimap:native_script_vehicle_468e000_46152) (Tequesta, Vice City) | confirmed | Vehicle from a story scene or activity. Entry and driving can be restricted until the relevant stage. |
+| Spawns at | [Truffade Thrax](/places/gtavimap:native_script_vehicle_468e000_46856) (Tequesta, Vice City) | confirmed | Vehicle from a story scene or activity. Entry and driving can be restricted until the relevant stage. |
+| Spawns at | [Truffade Thrax](/places/gtavimap:native_script_vehicle_468e000_52296) (Tequesta, Vice City) | confirmed | Vehicle from a story scene or activity. Entry and driving can be restricted until the relevant stage. |
+| Spawns at | [Andrew Node's Thrax](/places/gtavimap:native_vehicle_andrew_node_thrax) (Starfish Island) | confirmed | Inside Andrew Node’s garage on Sabal Circle, Starfish Island. Complete the No Flusher investigation in Chapter 3 to open the garage. |
+| Available from | [Chapter 3](/chapters/3) | community-reported | Inside Andrew Node’s garage on Sabal Circle, Starfish Island. Complete the No Flusher investigation in Chapter 3 to open the garage. |
+| Named in mission | [Mansion Thrax](/missions/mansion-thrax) | community-reported | https://www.powerpyx.com/gta-6-mansion-thrax-steal-the-truffade-thrax-walkthrough/ |
+| Registration unlocked by | [Dale Mamba](/missions/dale-mamba) | community-reported | This applies to the standard Thrax's advanced tracker. It does not establish the registration gate for Andrew Node's tracker-free standout. https://www.powerpyx.com/gta-6-dale-mamba-steal-the-declasse-mamba-gt-walkthrough/ |
+| Has variant | [Andrew Node's Thrax](/vehicles/andrew-nodes-thrax) | community-reported | https://gta6help.com/vehicles/thrax/ |
 
 ## Referenced by
 
 - [Chapter 3: Tits Ass Drug Money](/chapters/3) (chapter) unlocks this
-- [Mansion Thrax](/missions/mansion-thrax) (mission) involves-vehicle this
-- [Andrew Node's Thrax](/vehicles/andrew-nodes-thrax) (vehicle) variant-of this
+- [Mansion Thrax](/missions/mansion-thrax) (mission) involves vehicle this
+- [Andrew Node's Thrax](/vehicles/andrew-nodes-thrax) (vehicle) variant of this
+
+## Record
+
+- Type: [Vehicle](/vehicles)
+- Verification: Confirmed
+- Available from chapter: 3
+- Sources: `atlasgta`, `durtyfree-vi`, `gta6help-guides`, `gtabase-vi`, `gtavimap`, `nothgm`, `powerpyx-vi`
+- Updated: 2026-12-07
+- Game version: 1.0.2.1
+- Id: `vehicle:thrax`
+- Data: [JSON](/api/entities/vehicle%3Athrax) · [Markdown](/vehicles/thrax.md)
 
 ## Citations
 

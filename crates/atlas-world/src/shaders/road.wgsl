@@ -41,8 +41,15 @@ fn lamps(along: f32, metres: f32, half: f32, side: f32, spacing: f32, phase: f32
     // same as the near lamps).
     let r = max(0.6, px * 0.7);
     let head = ss(r, r * 0.3, length(vec2<f32>(o, kerb))) * (0.6 / r) * (0.6 / r);
-    // The pool: wide along the road, reaching across it.
-    let pool = exp(-(o * o) / 45.0 - (kerb * kerb) / (half * half * 1.2));
+    // The pool: the light on the asphalt from this lamp and its two neighbours, each a point
+    // source about 9 m up (illuminance falls as h / (h² + d²)^1.5, 1 straight under a lamp), so
+    // pools run into one another along the road instead of standing apart as blobs.
+    let h2 = 81.0;
+    let across = kerb * kerb + h2;
+    let near = h2 * 9.0 / pow(across + o * o, 1.5);
+    let before = h2 * 9.0 / pow(across + (o - spacing) * (o - spacing), 1.5);
+    let after = h2 * 9.0 / pow(across + (o + spacing) * (o + spacing), 1.5);
+    let pool = near + before + after;
     return vec2<f32>(head, pool);
 }
 
@@ -94,7 +101,7 @@ fn fs_road(in: RoadOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     let a = lamps(along, metres, half, 1.0, mix(32.0, 40.0, is_highway), 0.0, px);
     let b = lamps(along, metres, half, -1.0, 40.0, 20.0, px) * is_highway;
     let far = ss(250.0, 2500.0, dist);
-    let pools = mix((a.y + b.y) * 0.03, 0.0025, far);
+    let pools = mix((a.y + b.y) * 0.022, 0.0025, far);
     let heads = (a.x + b.x) * 10.0;
     let sodium = pal(29) * (pools * albedo * 25.0 + heads) * night * road_only;
     return finish(lit, sodium, p);

@@ -12,10 +12,16 @@ agent:
 
 Canonical: https://gta.phall.io/places/gtadb:L1145
 
-- Id: `gtadb:L1145` · category [Residential](/categories/landmark-residential) · layer `landmarks`
-- Position: x 1595.87, y 1111.49 (game metres) · [open on the map](/?place=gtadb%3AL1145)
-- Verification: **community-reported** (confidence `community`) · Sources: `gtadb`
+[See on the map](/?place=gtadb%3AL1145)
+
+- Category: [Residential](/categories/landmark-residential)
+- Position: x 1595.87, y 1111.49 (game metres)
 - Real-world counterpart: 1455 Euclid Ave, Miami Beach, FL 33139, USA (25.7872663, -80.1351571)
+- Verification: Community reported (confidence `community`)
+- Sources: `gtadb`
+- Layer: `landmarks`
+- Id: `gtadb:L1145`
+- Data: [JSON](/api/places/gtadb%3AL1145) · [Markdown](/places/gtadb:L1145.md)
 
 ## Nearby
 

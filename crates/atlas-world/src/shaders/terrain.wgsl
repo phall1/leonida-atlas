@@ -75,7 +75,9 @@ fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
     let forest = ss(-6.0, 6.0, in.field.z + n1 * 14.0);
     let urban = ss(-8.0, 8.0, in.field.w);
     let wet = ss(-10.0, 10.0, in.extra.x + n1 * 12.0);
-    let shore_sand = ss(16.0, 3.0, land) * (1.0 - urban * 0.8);
+    // Beaches on the coast; the marsh's pools have muddy, grassy margins instead.
+    let marsh_shore = ss(-60.0, -5.0, in.extra.x);
+    let shore_sand = ss(16.0, 3.0, land) * (1.0 - urban * 0.8) * (1.0 - marsh_shore * 0.85);
     let beachy = max(sand, shore_sand);
     let scrub = mix(pal(0), pal(1), grain * 0.35 + 0.5);
     let canopy = mix(pal(2), pal(3), ss(-0.4, 0.6, n3 + n2 * 0.6));
@@ -129,8 +131,11 @@ fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
     let glow = pal(29) * urban * g.light_dir.w * 0.004 * (0.7 + 0.3 * n2);
     // Water: the sea (heights below 0 give its depth) and lakes (depth from the shore).
     let depth = max(in.extra.y, -land * 0.08);
-    // Water in and beside the wetland (the Everglades) is dark and tannin-stained.
-    let inland = ss(-80.0, -10.0, in.extra.x);
+    // Water in and beside the wetland (the Everglades) is dark and tannin-stained. So, a little
+    // less, is every lake and lagoon away from the shore: water with no sea bed under it (the
+    // ground at or above sea level) is fresh or brackish, not the coast's turquoise shallows.
+    let lake = ss(0.6, 0.1, in.extra.y) * ss(-4.0, -14.0, land);
+    let inland = max(ss(-80.0, -10.0, in.extra.x), lake * 0.75);
     let sea = water(p, depth, land, sh, inland);
     let is_water = max(ss(0.6, -0.6, land), ss(0.3, 1.0, in.extra.y));
     var out: Lit;

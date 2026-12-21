@@ -51,7 +51,7 @@ pub const PITCH_2D_MAX: f64 = 1.1;
 /// The least tilt the 3D world opens at from the 2D map.
 pub const MIN_TILT: f64 = 0.6;
 /// The hour the 3D world opens at from the 2D map unless told otherwise (golden hour).
-pub const DEFAULT_HOURS: f64 = 18.7;
+pub const DEFAULT_HOURS: f64 = 18.2;
 
 fn fov() -> f64 {
     FOV_DEGREES.to_radians()

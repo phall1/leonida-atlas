@@ -12,17 +12,21 @@ agent:
 
 Canonical: https://gta.phall.io/places/gtavimap:native_script_vehicle_3b58000_4504
 
-- Id: `gtavimap:native_script_vehicle_3b58000_4504` · category [Drone spawns](/categories/spawn-drone) · layer `vehicles`
-- Position: x -6844.16, y -43.08, z 10 (game metres) · [open on the map](/?place=gtavimap%3Anative_script_vehicle_3b58000_4504)
-- Verification: **confirmed** (confidence `game-files`) · Sources: `gtavimap`
+[See on the map](/?place=gtavimap%3Anative_script_vehicle_3b58000_4504)
+
+- Category: [Drone spawns](/categories/spawn-drone)
 - Vehicle: [DZY 200](/vehicles/dzy200)
+- Position: x -6844.16, y -43.08, z 10 (game metres)
+- Verification: Confirmed (confidence `game-files`)
+- Sources: `gtavimap`
+- Layer: `vehicles`
+- Id: `gtavimap:native_script_vehicle_3b58000_4504`
+- Data: [JSON](/api/places/gtavimap%3Anative_script_vehicle_3b58000_4504) · [Markdown](/places/gtavimap:native_script_vehicle_3b58000_4504.md)
 
 ## Attributes
 
-| Attribute | Value |
-| --- | --- |
-| model | dzy200 |
-| vehicleClass | Helicopter |
+- Model: dzy200
+- Vehicle class: Helicopter
 
 ## Nearby
 

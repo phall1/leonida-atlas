@@ -1,8 +1,11 @@
 //! Canonical pages for every entity, place, category and type, so a plain
 //! fetcher (no JS) can read and cite them. A port of `src/server/Pages.ts`.
 
-use crate::render::{Block, Doc};
-use crate::text::{encode_uri_component, format_value, link};
+use crate::render::{Block, Doc, FactRow};
+use crate::text::{
+    capitalise, encode_uri_component, format_value, humanise_key, link, locale_number, number_text,
+    status_text,
+};
 use atlas_core::catalogue::{SITE, STATUS_MEANINGS, TypeSpec, entity_url, place_url};
 use atlas_core::knowledge::{RelatedEntity, TypeInfo, TypesResult};
 use atlas_core::model::{Category, Entity, Fact};
@@ -53,64 +56,127 @@ fn code_list(items: &[String]) -> String {
         .join(", ")
 }
 
-fn position_line(e: &Entity) -> Option<String> {
+fn position_text(x: f64, y: f64, z: Option<f64>) -> String {
+    let z = z.map_or_else(String::new, |z| format!(", z {}", js_number_string(z)));
+    format!(
+        "x {}, y {}{z} (game metres)",
+        js_number_string(x),
+        js_number_string(y)
+    )
+}
+
+fn position_row(e: &Entity) -> Option<(String, String)> {
     let p = e.position?;
     let area = e
         .area
         .as_ref()
-        .map_or_else(String::new, |a| format!(" in {}", a.join(", ")));
-    let place = e
+        .map_or_else(String::new, |a| format!(", in {}", a.join(", ")));
+    Some((
+        "Position".into(),
+        format!("{}{area}", position_text(p.x.0, p.y.0, None)),
+    ))
+}
+
+/// The record types the app lists (`atlas-app` `browse::LISTS`): a list link
+/// with the record selected opens its card and frames its places.
+const LISTED: &[&str] = &[
+    "vehicle",
+    "weapon",
+    "robbery",
+    "mission",
+    "property",
+    "business",
+    "character",
+    "collectible",
+    "species",
+    "reward",
+];
+
+/// Where "See on the map" goes for an entity: its card over the map
+/// (`/?list=<type>&sel=<id>`), else its first place, else a search for it.
+/// The page's own path is this static page, so the app needs a query link.
+fn entity_map_link(e: &Entity, spec: &TypeSpec) -> String {
+    if LISTED.contains(&e.kind.as_str()) {
+        return format!("/?list={}&sel={}", spec.path, encode_uri_component(&e.id));
+    }
+    if let Some(place) = e
         .relations
         .iter()
-        .find(|r| r.target.starts_with("place:"))
-        .map_or("", |r| &r.target[6..]);
-    Some(format!(
-        "Position: x {}, y {} (game metres){area} · [on the map](/?place={})",
-        js_number_string(p.x.0),
-        js_number_string(p.y.0),
-        encode_uri_component(place)
-    ))
+        .find_map(|r| r.target.strip_prefix("place:"))
+    {
+        return format!("/?place={}", encode_uri_component(place));
+    }
+    format!("/?q={}", encode_uri_component(&e.name))
+}
+
+fn map_action(href: String) -> Block {
+    Block::Action {
+        label: "See on the map".into(),
+        href,
+    }
+}
+
+/// The JSON and Markdown twins of a page, as one row.
+fn data_links(json: &str, canonical: &str) -> String {
+    format!(
+        "[JSON]({json}) · [Markdown]({}.md)",
+        canonical.replacen(SITE, "", 1)
+    )
 }
 
 fn entity_summary(e: &Entity, spec: &TypeSpec) -> Block {
     let sources = code_list(&e.sources);
     let chapter = e.chapter.map_or_else(
-        || "unknown (no source says)".to_owned(),
+        || "Unknown (no source says)".to_owned(),
         |c| js_number_string(c.0),
     );
-    let mut items = vec![
-        format!(
-            "Id: `{id}` · type [{}](/{}) · JSON: [/api/entities/{id}](/api/entities/{})",
-            spec.name,
-            spec.path,
-            encode_uri_component(&e.id),
-            id = e.id
+    let mut rows = vec![
+        (
+            "Type".to_owned(),
+            format!("[{}](/{})", spec.name, spec.path),
         ),
-        format!(
-            "Verification: **{}** · Sources: {} · Updated: {} · Game version: {}",
-            e.verification,
-            if sources.is_empty() { "none" } else { &sources },
-            if e.updated_at.is_empty() {
-                "unknown"
-            } else {
-                &e.updated_at
-            },
-            e.game_version
-        ),
-        format!("Available from chapter: {chapter}"),
+        ("Verification".into(), status_text(&e.verification)),
+        ("Available from chapter".into(), chapter),
     ];
-    items.extend(position_line(e));
-    Block::Ul(items)
+    rows.extend(position_row(e));
+    rows.extend([
+        (
+            "Sources".into(),
+            if sources.is_empty() {
+                "None".into()
+            } else {
+                sources
+            },
+        ),
+        (
+            "Updated".into(),
+            if e.updated_at.is_empty() {
+                "Unknown".into()
+            } else {
+                e.updated_at.clone()
+            },
+        ),
+        ("Game version".into(), capitalise(&e.game_version)),
+        ("Id".into(), format!("`{}`", e.id)),
+        (
+            "Data".into(),
+            data_links(
+                &format!("/api/entities/{}", encode_uri_component(&e.id)),
+                &e.url,
+            ),
+        ),
+    ]);
+    Block::Dl(rows)
 }
 
-fn fact_row(f: &Fact) -> Vec<String> {
-    vec![
-        f.label.clone(),
-        format_value(f),
-        f.status.clone(),
-        f.source.clone().unwrap_or_default(),
-        f.note.clone().unwrap_or_default(),
-    ]
+fn fact_row(f: &Fact) -> FactRow {
+    FactRow {
+        label: f.label.clone(),
+        value: format_value(f),
+        status: f.status.clone(),
+        source: f.source.clone().unwrap_or_default(),
+        note: f.note.clone().unwrap_or_default(),
+    }
 }
 
 fn unknown_text(detail: &EntityDetail) -> String {
@@ -142,15 +208,19 @@ fn relations_table(detail: &EntityDetail) -> Block {
                 .get(r.target.as_str())
                 .and_then(|t| t.area.as_ref())
                 .map_or_else(String::new, |a| format!(" ({})", a.join(", ")));
-            vec![
-                r.rel.clone(),
-                format!("{}{area}", link(&r.target_name, &r.target_url)),
-                r.status.clone(),
-                r.note.clone().unwrap_or_default(),
-            ]
+            FactRow {
+                label: capitalise(&r.rel.replace('-', " ")),
+                value: format!("{}{area}", link(&r.target_name, &r.target_url)),
+                status: r.status.clone(),
+                source: String::new(),
+                note: r.note.clone().unwrap_or_default(),
+            }
         })
         .collect();
-    table(&["Relation", "Target", "Status", "Note"], rows)
+    Block::Facts {
+        head: &["Relation", "Target", "Status", "Note"],
+        rows,
+    }
 }
 
 fn fact_json_value(value: &FactValue) -> Value {
@@ -191,15 +261,15 @@ pub fn entity_doc(detail: &EntityDetail, spec: &TypeSpec) -> Doc {
     let e = &detail.entity;
     let known: Vec<&Fact> = e.facts.iter().filter(|f| f.status != "unknown").collect();
     let mut blocks = vec![
-        entity_summary(e, spec),
+        map_action(entity_map_link(e, spec)),
         Block::H2("Facts".into()),
         if known.is_empty() {
             Block::P("No source records any fact for this entity beyond its name.".into())
         } else {
-            table(
-                &["Fact", "Value", "Status", "Source", "Note"],
-                known.iter().map(|f| fact_row(f)).collect(),
-            )
+            Block::Facts {
+                head: &["Fact", "Value", "Status", "Source", "Note"],
+                rows: known.iter().map(|f| fact_row(f)).collect(),
+            }
         },
         Block::H2("Unknown".into()),
         Block::P(unknown_text(detail)),
@@ -216,7 +286,7 @@ pub fn entity_doc(detail: &EntityDetail, spec: &TypeSpec) -> Doc {
                     "{} ({}) {} this",
                     link(&r.from.name, &r.from.url),
                     r.from.kind,
-                    r.rel
+                    r.rel.replace('-', " ")
                 )
             })
             .collect();
@@ -232,10 +302,15 @@ pub fn entity_doc(detail: &EntityDetail, spec: &TypeSpec) -> Doc {
             )
         })
         .collect();
-    blocks.extend([Block::H2("Citations".into()), Block::Ul(citations)]);
+    blocks.extend([
+        Block::H2("Record".into()),
+        entity_summary(e, spec),
+        Block::H2("Citations".into()),
+        Block::Ul(citations),
+    ]);
     Doc {
         title: e.name.clone(),
-        description: e.summary.clone(),
+        description: capitalise(&e.summary),
         canonical: e.url.clone(),
         blocks,
         alternates: json_alternate(format!("/api/entities/{}", encode_uri_component(&e.id))),
@@ -369,48 +444,72 @@ fn place_status(confidence: &str) -> &'static str {
 
 fn place_summary(d: &PlaceDetail) -> Block {
     let p = &d.hit.place;
-    let z = p
-        .position
-        .z
-        .map_or_else(String::new, |z| format!(", z {}", js_number_string(z.0)));
-    let mut items = vec![
-        format!(
-            "Id: `{}` · category [{}](/categories/{}) · layer `{}`",
-            p.id, d.category.name, d.category.id, d.hit.layer
-        ),
-        format!(
-            "Position: x {}, y {}{z} (game metres) · [open on the map](/?place={})",
-            js_number_string(p.position.x.0),
-            js_number_string(p.position.y.0),
-            encode_uri_component(&p.id)
-        ),
-        format!(
-            "Verification: **{}** (confidence `{}`) · Sources: {}",
-            place_status(&p.confidence),
-            p.confidence,
-            code_list(&p.sources)
-        ),
-    ];
-    items.extend(
+    let mut rows = vec![(
+        "Category".to_owned(),
+        format!("[{}](/categories/{})", d.category.name, d.category.id),
+    )];
+    rows.extend(d.vehicle.as_ref().map(|v| {
+        (
+            "Vehicle".into(),
+            link(&v.name, &entity_url("vehicle", &v.id)),
+        )
+    }));
+    rows.extend(
         p.hint
             .as_ref()
             .filter(|h| !h.is_empty())
-            .map(|h| format!("Hint: {h}")),
+            .map(|h| ("Hint".into(), h.clone())),
     );
-    items.extend(p.real_world.as_ref().map(|r| {
-        format!(
-            "Real-world counterpart: {} ({}, {})",
-            r.name,
-            js_number_string(r.lat.0),
-            js_number_string(r.lng.0)
+    rows.push((
+        "Position".into(),
+        position_text(p.position.x.0, p.position.y.0, p.position.z.map(|z| z.0)),
+    ));
+    rows.extend(p.real_world.as_ref().map(|r| {
+        (
+            "Real-world counterpart".into(),
+            format!(
+                "{} ({}, {})",
+                r.name,
+                js_number_string(r.lat.0),
+                js_number_string(r.lng.0)
+            ),
         )
     }));
-    items.extend(
-        d.vehicle
-            .as_ref()
-            .map(|v| format!("Vehicle: {}", link(&v.name, &entity_url("vehicle", &v.id)))),
-    );
-    Block::Ul(items)
+    rows.extend([
+        (
+            "Verification".into(),
+            format!(
+                "{} (confidence `{}`)",
+                status_text(place_status(&p.confidence)),
+                p.confidence
+            ),
+        ),
+        ("Sources".into(), code_list(&p.sources)),
+        ("Layer".into(), format!("`{}`", d.hit.layer)),
+        ("Id".into(), format!("`{}`", p.id)),
+        (
+            "Data".into(),
+            data_links(
+                &format!("/api/places/{}", encode_uri_component(&p.id)),
+                &place_url(&p.id),
+            ),
+        ),
+    ]);
+    Block::Dl(rows)
+}
+
+/// Attribute keys whose text values are identifiers, kept as written.
+const RAW_ATTRIBUTES: &[&str] = &["model", "speciesId", "code", "doorCode"];
+
+fn attribute_value(key: &str, value: &atlas_core::wire::Scalar) -> String {
+    use atlas_core::wire::Scalar;
+    match value {
+        Scalar::Num(n) if key.starts_with("payout") => format!("${}", locale_number(*n)),
+        Scalar::Num(n) => number_text(key, *n),
+        Scalar::Bool(b) => (if *b { "Yes" } else { "No" }).into(),
+        Scalar::Str(s) if RAW_ATTRIBUTES.contains(&key) => s.clone(),
+        Scalar::Str(s) => capitalise(s),
+    }
 }
 
 fn place_json_ld(d: &PlaceDetail) -> Value {
@@ -445,18 +544,18 @@ pub fn place_doc(d: &PlaceDetail) -> Doc {
         .as_ref()
         .filter(|s| !s.is_empty())
         .map_or_else(String::new, |s| format!(" {s}"));
-    let mut blocks = vec![place_summary(d)];
+    let mut blocks = vec![
+        map_action(format!("/?place={}", encode_uri_component(&p.id))),
+        place_summary(d),
+    ];
     if !p.attributes.0.is_empty() {
         let rows = p
             .attributes
             .0
             .iter()
-            .map(|(k, v)| vec![k.clone(), v.js_string()])
+            .map(|(k, v)| (humanise_key(k), attribute_value(k, v)))
             .collect();
-        blocks.extend([
-            Block::H2("Attributes".into()),
-            table(&["Attribute", "Value"], rows),
-        ]);
+        blocks.extend([Block::H2("Attributes".into()), Block::Dl(rows)]);
     }
     let nearby = d
         .nearby
@@ -469,6 +568,8 @@ pub fn place_doc(d: &PlaceDetail) -> Doc {
                 h.category_name,
                 h.direction.as_deref().unwrap_or("")
             )
+            .trim_end()
+            .to_owned()
         })
         .collect();
     let citations = d

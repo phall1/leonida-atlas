@@ -1,7 +1,7 @@
 //! The few matrices the renderer needs: a view from a camera basis, a reversed-Z infinite
 //! perspective, and frustum side planes for culling. Column-major, as WGSL reads them.
 
-use crate::camera::{self, FOV_DEGREES, MapView, Vec3};
+use crate::camera::{self, MapView, Vec3};
 
 pub type Mat4 = [[f32; 4]; 4];
 
@@ -42,12 +42,14 @@ pub fn view(view: &MapView, origin: Vec3) -> Mat4 {
 }
 
 /// A reversed-Z perspective with an infinite far plane: depth 1 at `NEAR`, 0 at infinity.
+/// Portrait screens get [`camera::lens`]'s wider, shifted view.
 pub fn projection(aspect: f32) -> Mat4 {
-    let f = 1.0 / (FOV_DEGREES.to_radians() as f32 / 2.0).tan();
+    let lens = camera::lens(f64::from(aspect));
+    let f = 1.0 / lens.tan_y as f32;
     [
         [f / aspect, 0.0, 0.0, 0.0],
         [0.0, f, 0.0, 0.0],
-        [0.0, 0.0, 0.0, -1.0],
+        [0.0, -lens.shift as f32, 0.0, -1.0],
         [0.0, 0.0, NEAR, 0.0],
     ]
 }
@@ -247,20 +249,22 @@ mod tests {
             heading: 0.7,
             ..camera::OVERVIEW
         };
-        let aspect = 1.6;
-        let eye = camera::eye(&v);
-        let inv = inverse(&mul(&projection(aspect as f32), &view(&v, eye)));
-        for (nx, ny) in [(0.0, 0.0), (-0.8, 0.9), (0.5, -0.7), (-0.83, 0.6)] {
-            let c = [nx as f32, ny as f32, 0.5, 1.0];
-            let p: [f32; 4] = std::array::from_fn(|r| (0..4).map(|k| inv[k][r] * c[k]).sum());
-            let d = [p[0] / p[3], p[1] / p[3], p[2] / p[3]];
-            let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-            let (_, want) = camera::screen_ray(&v, aspect, nx, ny);
-            for i in 0..3 {
-                assert!(
-                    (f64::from(d[i] / len) - want[i]).abs() < 1e-3,
-                    "{nx},{ny}: {d:?} vs {want:?}"
-                );
+        // Landscape, and a phone's shifted portrait lens.
+        for aspect in [1.6, 0.4625] {
+            let eye = camera::eye(&v);
+            let inv = inverse(&mul(&projection(aspect as f32), &view(&v, eye)));
+            for (nx, ny) in [(0.0, 0.0), (-0.8, 0.9), (0.5, -0.7), (-0.83, 0.6)] {
+                let c = [nx as f32, ny as f32, 0.5, 1.0];
+                let p: [f32; 4] = std::array::from_fn(|r| (0..4).map(|k| inv[k][r] * c[k]).sum());
+                let d = [p[0] / p[3], p[1] / p[3], p[2] / p[3]];
+                let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                let (_, want) = camera::screen_ray(&v, aspect, nx, ny);
+                for i in 0..3 {
+                    assert!(
+                        (f64::from(d[i] / len) - want[i]).abs() < 1e-3,
+                        "{nx},{ny}: {d:?} vs {want:?}"
+                    );
+                }
             }
         }
     }

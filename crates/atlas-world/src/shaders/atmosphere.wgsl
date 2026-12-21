@@ -103,16 +103,25 @@ fn eye_position() -> vec3<f32> {
 
 // The sky-view table's coordinates for direction `dir` seen from the eye: u the azimuth round
 // from the sun, v the elevation, packed toward the horizon (Hillaire's mapping).
+//
+// The table's middle row is the planet's horizon, a little below level (the dip, about a degree
+// from a kilometre up). The scene is flat and its sea meets the sky at level, so elevations are
+// stretched to put the planet's horizon at level: the sky then meets the sea and the fog with no
+// band of the ground-facing rows (dark, unlit air) between them.
 fn sky_uv(dir: vec3<f32>) -> vec2<f32> {
     let height = eye_position().y;
     let horizon = acos(clamp(sqrt(max(height * height - R_GROUND * R_GROUND, 0.0)) / height, -1.0, 1.0));
-    let altitude = horizon - acos(clamp(dir.y, -1.0, 1.0));
+    let dip = PI * 0.5 - horizon;
+    let elevation = asin(clamp(dir.y, -1.0, 1.0));
+    let altitude = elevation * (PI * 0.5 + dip) / (PI * 0.5);
     let sun = g.sun_dir.xyz;
     let sun_flat = normalize(vec3<f32>(sun.x, 0.0, sun.z) + vec3<f32>(0.0, 0.0, 1e-5));
     let right = vec3<f32>(-sun_flat.z, 0.0, sun_flat.x);
     let flat_dir = vec3<f32>(dir.x, 0.0, dir.z);
     let azimuth = atan2(dot(flat_dir, right), dot(flat_dir, sun_flat)) + PI;
-    let v = 0.5 + 0.5 * sign(altitude) * sqrt(abs(altitude) * 2.0 / PI);
+    // At and above level, never blend in the first row under the horizon (rays that end on the
+    // ground).
+    let v = max(0.5 + 0.5 * sign(altitude) * sqrt(abs(altitude) * 2.0 / PI), ceil(SKY_SIZE.y * 0.5) / (SKY_SIZE.y - 1.0));
     let half_texel = 0.5 / SKY_SIZE;
     return half_texel + vec2<f32>(azimuth / (2.0 * PI), v) * (1.0 - 2.0 * half_texel);
 }
