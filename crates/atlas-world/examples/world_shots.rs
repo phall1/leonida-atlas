@@ -88,6 +88,12 @@ fn main() {
         profile: true,
         ..WorldConfig::default()
     };
+    // Overrides for trying settings: WORLD_SAMPLES.
+    let env = |name: &str| std::env::var(name).ok().and_then(|v| v.parse().ok());
+    let config = WorldConfig {
+        samples: env("WORLD_SAMPLES").unwrap_or(config.samples),
+        ..config
+    };
     let mut world = WorldCompositor::new(config, Default::default());
     let first = shots.first().expect("at least one view");
     let controls = WorldControls::new(first.view, first.hours, world.renderer.ground());

@@ -14,10 +14,10 @@ use rune_gpu as g;
 use crate::camera::{self, MapView, Vec3};
 use crate::fetch::{Fetcher, Job};
 use crate::format::{Building, Manifest, Tile, TileKey, decode_tile};
-use crate::gpu::{Globals, Gpu, PLACE_STRIDE, PLACES, Place, TileBuffers};
+use crate::gpu::{CASCADES, Globals, Gpu, PLACE_STRIDE, PLACES, Place, TileBuffers, draw_indexed};
 use crate::ground::Ground;
 use crate::inflate::gunzip;
-use crate::math::{self, Frustum};
+use crate::math::{self, Aabb, Frustum};
 use crate::mesh;
 use crate::palette::WorldPalette;
 use crate::shadow::Cascades;
@@ -380,53 +380,27 @@ impl WorldRenderer {
         gpu.target(device, size);
         gpu.begin_profile();
         gpu.record_luts(encoder, sky.hours, sky.aerosol);
-        let gpu = self.gpu.as_ref().expect("made above");
-        // Full trees on the finest tiles near the eye, crowns only beyond.
         let eye = camera::eye(view);
-        let near_trees: Vec<(TileKey, bool)> = self
-            .selection
-            .draw
-            .iter()
-            .map(|k| {
-                let near = k.level >= 3
-                    && self
-                        .tree
-                        .as_ref()
-                        .is_some_and(|t| t.bounds(*k).distance(eye) < trees::NEAR);
-                (*k, near)
+        let tree = self.tree.as_ref();
+        let reach = |b: &Aabb| {
+            (0..CASCADES).fold(0u8, |bits, c| {
+                bits | (u8::from(cascades.reaches(c, b)) << c)
             })
-            .collect();
+        };
+        gpu.lists.fill(
+            &self.selection.draw,
+            &self.selection.features,
+            eye,
+            &|k| tree.map(|t| t.bounds(k)),
+            &reach,
+        );
+        let gpu = self.gpu.as_ref().expect("made above");
+        let tiles = &self.tiles;
+        let buffers = |k: TileKey| tiles.get(&k)?.buffers.as_ref();
         if strength > 0.0 {
-            let tree = self.tree.as_ref();
-            let tiles = &self.tiles;
-            let features = &self.selection.features;
-            let reaches =
-                |c: usize, k: TileKey| tree.is_none_or(|t| cascades.reaches(c, &t.bounds(k)));
-            let draws = |c: usize| -> Vec<&TileBuffers> {
-                features
-                    .iter()
-                    .filter(|k| reaches(c, **k))
-                    .filter_map(|k| tiles.get(k)?.buffers.as_ref())
-                    .collect()
-            };
-            // Trees cast only into the two nearest cascades, and only from near tiles.
-            let forests = |c: usize| -> Vec<(&TileBuffers, bool)> {
-                if c >= 2 {
-                    return Vec::new();
-                }
-                near_trees
-                    .iter()
-                    .filter(|(k, near)| *near && reaches(c, *k))
-                    .filter_map(|(k, _)| Some((tiles.get(k)?.buffers.as_ref()?, true)))
-                    .collect()
-            };
-            gpu.record_shadows(encoder, &draws, &forests);
+            gpu.record_shadows(encoder, &buffers);
         }
-        let forest: Vec<(&TileBuffers, bool)> = near_trees
-            .iter()
-            .filter_map(|(k, near)| Some((self.tiles.get(k)?.buffers.as_ref()?, *near)))
-            .collect();
-        let (drawn, triangles) = record(gpu, encoder, &self.tiles, &self.selection, &forest);
+        let (drawn, triangles) = record(gpu, encoder, &buffers);
         gpu.record_post(encoder);
         gpu.end_profile(encoder);
         self.stats.drawn = drawn;
@@ -629,13 +603,12 @@ pub fn view_projection(view: &MapView, aspect: f64) -> math::Mat4 {
     )
 }
 
-/// Records the world pass: sky, terrain, ocean, roads, buildings.
-fn record(
+/// Records the world pass, nearest first within each kind and the largest occluders first:
+/// buildings, trees, roads, terrain, then the sky and the ocean where nothing else is.
+fn record<'a>(
     gpu: &Gpu,
     encoder: &mut g::CommandEncoder,
-    tiles: &HashMap<TileKey, Resident>,
-    selection: &Selection,
-    forest: &[(&TileBuffers, bool)],
+    buffers: &dyn Fn(TileKey) -> Option<&'a TileBuffers>,
 ) -> (usize, u64) {
     let target = gpu.target.as_ref().expect("sized before recording");
     let mut pass = encoder.begin_render_pass(&g::RenderPassDescriptor {
@@ -666,42 +639,34 @@ fn record(
         ..Default::default()
     });
     pass.set_bind_group(0, &gpu.globals_group, &[]);
-    pass.set_pipeline(&gpu.sky);
-    pass.draw(0..3, 0..1);
-    let buffers = |keys: &[TileKey]| {
-        keys.iter()
-            .filter_map(|k| tiles.get(k)?.buffers.as_ref())
-            .collect::<Vec<_>>()
-    };
-    let ground = buffers(&selection.draw);
-    let features = buffers(&selection.features);
+    let ground = || gpu.lists.ground.iter().filter_map(|d| Some((buffers(d.key)?, d)));
+    let features = || gpu.lists.features.iter().filter_map(|d| buffers(d.key));
     let mut triangles = 0u64;
+    pass.set_pipeline(&gpu.building);
+    for b in features() {
+        triangles += draw_indexed(&mut pass, b.buildings.as_ref());
+    }
+    pass.set_pipeline(&gpu.tree);
+    gpu.bind_trees(&mut pass);
+    for (b, d) in ground() {
+        triangles += gpu.draw_trees(&mut pass, b, d.near);
+    }
+    pass.set_pipeline(&gpu.road);
+    for b in features() {
+        triangles += draw_indexed(&mut pass, b.roads.as_ref());
+    }
     pass.set_pipeline(&gpu.terrain);
     pass.set_index_buffer(gpu.terrain_index.slice(..), g::IndexFormat::Uint32);
-    for b in &ground {
+    let mut drawn = 0;
+    for (b, _) in ground() {
         pass.set_vertex_buffer(0, b.terrain.slice(..));
         pass.draw_indexed(0..gpu.terrain_index_count, 0, 0..1);
         triangles += u64::from(gpu.terrain_index_count / 3);
+        drawn += 1;
     }
+    pass.set_pipeline(&gpu.sky);
+    pass.draw(0..3, 0..1);
     pass.set_pipeline(&gpu.ocean);
     pass.draw(0..4, 0..1);
-    for (pipeline, pick) in [(&gpu.road, 0), (&gpu.building, 1)] {
-        pass.set_pipeline(pipeline);
-        for b in &features {
-            let Some((vertices, indices, count)) = (if pick == 0 {
-                b.roads.as_ref()
-            } else {
-                b.buildings.as_ref()
-            }) else {
-                continue;
-            };
-            pass.set_vertex_buffer(0, vertices.slice(..));
-            pass.set_index_buffer(indices.slice(..), g::IndexFormat::Uint32);
-            pass.draw_indexed(0..*count, 0, 0..1);
-            triangles += u64::from(*count / 3);
-        }
-    }
-    pass.set_pipeline(&gpu.tree);
-    gpu.draw_trees(&mut pass, forest);
-    (ground.len(), triangles)
+    (drawn, triangles)
 }

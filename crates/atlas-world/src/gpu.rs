@@ -12,6 +12,8 @@ use bytemuck::{Pod, Zeroable};
 use rune::compose::DeviceKey;
 use rune_gpu as g;
 
+use crate::format::TileKey;
+use crate::math::Aabb;
 use crate::mesh::{self, BuildingVertex, RoadVertex, TerrainVertex};
 use crate::palette::PALETTE_SLOTS;
 use crate::trees::{self, Forest, Shapes, TreeInstance, TreeVertex};
@@ -126,6 +128,57 @@ impl Profiler {
     }
 }
 
+/// A tile drawn this frame.
+#[derive(Clone, Copy, Debug)]
+pub struct Drawn {
+    pub key: TileKey,
+    /// From the eye to the tile's box, metres.
+    pub distance: f64,
+    /// The shadow cascades it casts into, a bit each.
+    pub cascades: u8,
+    /// Its trees draw whole (and cast shadows); beyond, crowns only.
+    pub near: bool,
+}
+
+/// The frame's tiles, nearest first (so near surfaces hide what is behind them before it is
+/// shaded), kept from frame to frame so drawing allocates nothing.
+#[derive(Default)]
+pub struct DrawLists {
+    /// Tiles whose terrain (and trees) draw.
+    pub ground: Vec<Drawn>,
+    /// Tiles whose roads and buildings draw.
+    pub features: Vec<Drawn>,
+}
+
+impl DrawLists {
+    /// Fills the lists from a selection: `bounds` gives a tile's box, `casts` the cascades a box
+    /// casts into.
+    pub fn fill(
+        &mut self,
+        draw: &[TileKey],
+        features: &[TileKey],
+        eye: [f64; 3],
+        bounds: &dyn Fn(TileKey) -> Option<Aabb>,
+        casts: &dyn Fn(&Aabb) -> u8,
+    ) {
+        let drawn = |&key: &TileKey| {
+            let b = bounds(key);
+            let distance = b.map_or(0.0, |b| b.distance(eye));
+            Drawn {
+                key,
+                distance,
+                cascades: b.as_ref().map_or(u8::MAX, casts),
+                near: key.level >= 3 && b.is_some() && distance < trees::NEAR,
+            }
+        };
+        for (list, keys) in [(&mut self.ground, draw), (&mut self.features, features)] {
+            list.clear();
+            list.extend(keys.iter().map(drawn));
+            list.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+        }
+    }
+}
+
 /// One tile's buffers.
 pub struct TileBuffers {
     pub terrain: g::Buffer,
@@ -214,6 +267,8 @@ pub struct Gpu {
     paint: HashMap<g::TextureFormat, g::RenderPipeline>,
     pub target: Option<Target>,
     profiler: Option<Profiler>,
+    /// The frame's tiles, nearest first.
+    pub lists: DrawLists,
 }
 
 fn buffer(device: &g::Device, queue: &g::Queue, usage: g::BufferUsages, data: &[u8]) -> g::Buffer {
@@ -716,7 +771,7 @@ impl Gpu {
             ],
         );
         let pipes = Pipes::new(device, "world", &[&world_layout]);
-        use g::CompareFunction::{Always, GreaterEqual};
+        use g::CompareFunction::GreaterEqual;
         let list = g::PrimitiveTopology::TriangleList;
         let terrain_attrs =
             g::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32x2];
@@ -748,7 +803,8 @@ impl Gpu {
             &sky_module,
             ("vs_sky", "fs_sky"),
             &[],
-            depth(false, Always),
+            // Drawn after the ground: only where nothing else is (depth still cleared to 0).
+            depth(false, GreaterEqual),
             list,
         );
         let ocean = scene_pipe(
@@ -929,6 +985,7 @@ impl Gpu {
             } else {
                 None
             },
+            lists: DrawLists::default(),
         }
     }
 
@@ -1158,13 +1215,12 @@ impl Gpu {
         }
     }
 
-    /// Draws each cascade's casters: `draws(cascade)` lists the tiles' (roads, buildings).
-    /// `forests(cascade)` lists the tiles whose trees cast into it, each with whether it is near.
+    /// Draws each cascade's casters from [`Self::lists`]: roads and buildings of the tiles
+    /// reaching it, and the trees of near tiles into the two nearest cascades.
     pub fn record_shadows<'a>(
         &self,
         encoder: &mut g::CommandEncoder,
-        draws: &dyn Fn(usize) -> Vec<&'a TileBuffers>,
-        forests: &dyn Fn(usize) -> Vec<(&'a TileBuffers, bool)>,
+        buffers: &dyn Fn(TileKey) -> Option<&'a TileBuffers>,
     ) {
         for c in 0..CASCADES {
             let mut pass = encoder.begin_render_pass(&g::RenderPassDescriptor {
@@ -1182,51 +1238,55 @@ impl Gpu {
                 ..Default::default()
             });
             pass.set_bind_group(0, &self.shadows.groups[c], &[]);
-            let tiles = draws(c);
-            for (pipeline, buildings) in
-                [(&self.shadows.building, true), (&self.shadows.road, false)]
-            {
-                pass.set_pipeline(pipeline);
-                for b in &tiles {
-                    let Some((vertices, indices, count)) = (if buildings {
-                        b.buildings.as_ref()
-                    } else {
-                        b.roads.as_ref()
-                    }) else {
-                        continue;
-                    };
-                    pass.set_vertex_buffer(0, vertices.slice(..));
-                    pass.set_index_buffer(indices.slice(..), g::IndexFormat::Uint32);
-                    pass.draw_indexed(0..*count, 0, 0..1);
+            let bit = 1u8 << c;
+            let casts = |d: &&Drawn| d.cascades & bit != 0;
+            let features = || self.lists.features.iter().filter(casts);
+            pass.set_pipeline(&self.shadows.building);
+            for b in features().filter_map(|d| buffers(d.key)) {
+                draw_indexed(&mut pass, b.buildings.as_ref());
+            }
+            pass.set_pipeline(&self.shadows.road);
+            for b in features().filter_map(|d| buffers(d.key)) {
+                draw_indexed(&mut pass, b.roads.as_ref());
+            }
+            if c < 2 {
+                pass.set_pipeline(&self.shadows.tree);
+                self.bind_trees(&mut pass);
+                let near = self.lists.ground.iter().filter(casts).filter(|d| d.near);
+                for b in near.filter_map(|d| buffers(d.key)) {
+                    self.draw_trees(&mut pass, b, true);
                 }
             }
-            pass.set_pipeline(&self.shadows.tree);
-            self.draw_trees(&mut pass, &forests(c));
         }
     }
 
-    /// Draws the trees of `tiles` with the bound pipeline: the full shapes on near tiles, crowns
-    /// only on the others.
-    pub fn draw_trees(&self, pass: &mut g::RenderPass<'_>, tiles: &[(&TileBuffers, bool)]) {
+    /// Binds the tree shapes for [`Self::draw_trees`].
+    pub fn bind_trees(&self, pass: &mut g::RenderPass<'_>) {
         pass.set_vertex_buffer(0, self.tree_vertices.slice(..));
         pass.set_index_buffer(self.tree_indices.slice(..), g::IndexFormat::Uint32);
-        for (t, near) in tiles
-            .iter()
-            .filter_map(|(b, near)| Some((b.trees.as_ref()?, *near)))
-        {
-            pass.set_vertex_buffer(1, t.instances.slice(..));
-            let lod = if near { 0 } else { trees::KINDS };
-            let mut start = 0;
-            for (kind, &end) in t.ends.iter().enumerate() {
-                let range = start..end;
-                start = end;
-                if range.is_empty() {
-                    continue;
-                }
-                let (first, count) = self.tree_shapes.ranges[lod + kind];
-                pass.draw_indexed(first..first + count, 0, range);
+    }
+
+    /// Draws a tile's trees with the bound pipeline: the full shapes when `near`, crowns only
+    /// otherwise. Returns the triangles drawn.
+    pub fn draw_trees(&self, pass: &mut g::RenderPass<'_>, tile: &TileBuffers, near: bool) -> u64 {
+        let Some(t) = tile.trees.as_ref() else {
+            return 0;
+        };
+        pass.set_vertex_buffer(1, t.instances.slice(..));
+        let lod = if near { 0 } else { trees::KINDS };
+        let mut start = 0;
+        let mut triangles = 0;
+        for (kind, &end) in t.ends.iter().enumerate() {
+            let range = start..end;
+            start = end;
+            if range.is_empty() {
+                continue;
             }
+            let (first, count) = self.tree_shapes.ranges[lod + kind];
+            triangles += u64::from(count / 3) * u64::from(range.len() as u32);
+            pass.draw_indexed(first..first + count, 0, range);
         }
+        triangles
     }
 
     /// Ambient occlusion and bloom from the frame just drawn.
@@ -1391,6 +1451,17 @@ impl Gpu {
             bytes: bytes as u64,
         }
     }
+}
+
+/// Draws an indexed mesh, if there is one. Returns the triangles drawn.
+pub fn draw_indexed(pass: &mut g::RenderPass<'_>, mesh: Option<&(g::Buffer, g::Buffer, u32)>) -> u64 {
+    let Some((vertices, indices, count)) = mesh else {
+        return 0;
+    };
+    pass.set_vertex_buffer(0, vertices.slice(..));
+    pass.set_index_buffer(indices.slice(..), g::IndexFormat::Uint32);
+    pass.draw_indexed(0..*count, 0, 0..1);
+    u64::from(*count / 3)
 }
 
 type TreeAttributes = ([g::VertexAttribute; 3], [g::VertexAttribute; 2]);
