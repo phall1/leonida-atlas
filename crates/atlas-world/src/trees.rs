@@ -88,21 +88,55 @@ fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Cells of a tile taken by roads and buildings.
+/// Cells of a tile taken by roads and buildings. Only cells some candidate tree stands in are
+/// asked about, so a feature far from every candidate is skipped (a summed-area table of those
+/// cells answers in constant time); downtown tiles hold thousands of footprints and few trees.
 struct Occupancy {
     origin: [f64; 2],
     n: usize,
     cells: Vec<bool>,
+    /// Blocks of [`BLOCK`]² cells across.
+    blocks: usize,
+    /// Summed-area table of the blocks holding a cell asked about, (blocks + 1)².
+    asked: Vec<u32>,
 }
 
+/// Cells per side of an [`Occupancy`] block.
+const BLOCK: usize = 8;
+
 impl Occupancy {
-    fn new(key: TileKey) -> Occupancy {
+    fn new(key: TileKey, points: impl Iterator<Item = (f64, f64)>) -> Occupancy {
         let n = (key.size() / CELL).ceil() as usize;
-        Occupancy {
+        let blocks = n.div_ceil(BLOCK);
+        let w = blocks + 1;
+        let mut o = Occupancy {
             origin: key.origin(),
             n,
             cells: vec![false; n * n],
+            blocks,
+            asked: vec![0; w * w],
+        };
+        for (x, y) in points {
+            if let Some(c) = o.cell(x, y) {
+                let (i, j) = (c % n / BLOCK, c / n / BLOCK);
+                o.asked[(j + 1) * w + i + 1] = 1;
+            }
         }
+        for j in 1..w {
+            for i in 1..w {
+                o.asked[j * w + i] += o.asked[(j - 1) * w + i] + o.asked[j * w + i - 1]
+                    - o.asked[(j - 1) * w + i - 1];
+            }
+        }
+        o
+    }
+
+    /// Whether a block holding an asked-about cell meets columns i0..=i1, rows j0..=j1.
+    fn asked_in(&self, i0: usize, j0: usize, i1: usize, j1: usize) -> bool {
+        let w = self.blocks + 1;
+        let (i0, j0, i1, j1) = (i0 / BLOCK, j0 / BLOCK, i1 / BLOCK, j1 / BLOCK);
+        let at = |i: usize, j: usize| self.asked[j * w + i];
+        at(i1 + 1, j1 + 1) + at(i0, j0) > at(i0, j1 + 1) + at(i1 + 1, j0)
     }
 
     fn cell(&self, x: f64, y: f64) -> Option<usize> {
@@ -116,17 +150,31 @@ impl Occupancy {
         self.cell(x, y).is_some_and(|c| self.cells[c])
     }
 
-    /// Marks every cell that comes within `reach` metres of segment a–b.
+    /// Marks every cell that comes within `reach` metres of segment a–b, in pieces about as long
+    /// as the band is wide: the cells near a piece are those within its box, and the boxes of a
+    /// long diagonal road in one piece cover far more cells than the road comes near.
     fn segment(&mut self, a: [f64; 2], b: [f64; 2], reach: f64) {
-        // A cell counts when its centre is within reach plus half its diagonal.
         let r = reach + CELL * 0.71;
+        let length = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let pieces = (length / (2.0 * r).max(CELL * 4.0)).ceil().max(1.0);
+        let at = |t: f64| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        for k in 0..pieces as usize {
+            let (from, to) = (k as f64 / pieces, (k + 1) as f64 / pieces);
+            self.piece(at(from), at(to), r);
+        }
+    }
+
+    /// Marks every cell whose centre is within `r` of segment a–b (reach plus half a cell's
+    /// diagonal, so a cell counts when any of it comes within reach).
+    fn piece(&mut self, a: [f64; 2], b: [f64; 2], r: f64) {
         let cell = |v: f64, o: f64| ((v - o) / CELL).floor();
         let n = self.n as f64;
         let i0 = cell(a[0].min(b[0]) - r, self.origin[0]).max(0.0);
         let j0 = cell(a[1].min(b[1]) - r, self.origin[1]).max(0.0);
         let i1 = cell(a[0].max(b[0]) + r, self.origin[0]).min(n - 1.0);
         let j1 = cell(a[1].max(b[1]) + r, self.origin[1]).min(n - 1.0);
-        if i0 > i1 || j0 > j1 {
+        if i0 > i1 || j0 > j1 || !self.asked_in(i0 as usize, j0 as usize, i1 as usize, j1 as usize)
+        {
             return;
         }
         let d = [b[0] - a[0], b[1] - a[1]];
@@ -160,16 +208,40 @@ impl Occupancy {
         {
             return;
         }
+        // Nothing asked about within reach of the outline (see `segment`): nothing to mark.
+        let reach = 1.0 + CELL * 0.71;
+        let cell = |v: f64, o: f64| ((v - o) / CELL).floor().clamp(0.0, size / CELL - 1.0) as usize;
+        if !self.asked_in(
+            cell(lo[0] - reach, self.origin[0]),
+            cell(lo[1] - reach, self.origin[1]),
+            cell(hi[0] + reach, self.origin[0]),
+            cell(hi[1] + reach, self.origin[1]),
+        ) {
+            return;
+        }
         // Cells whose centre is inside, then the outline itself so thin walls count too.
         let i0 = (((lo[0] - self.origin[0]) / CELL).floor().max(0.0)) as usize;
         let j0 = (((lo[1] - self.origin[1]) / CELL).floor().max(0.0)) as usize;
         let i1 = (((hi[0] - self.origin[0]) / CELL).ceil() as usize).min(self.n);
         let j1 = (((hi[1] - self.origin[1]) / CELL).ceil() as usize).min(self.n);
+        // A scanline per row of cell centres: the same even-odd test as
+        // `mesh::inside_footprint`, but one pass over the ring per row instead of per cell
+        // (footprints with thousands of vertices over a whole tile took hundreds of ms).
+        let mut crossings: Vec<f32> = Vec::new();
         for j in j0..j1 {
+            let cy = (self.origin[1] + (j as f64 + 0.5) * CELL) as f32;
+            crate::mesh::crossings(ring, cy, &mut crossings);
+            if crossings.is_empty() {
+                continue;
+            }
+            // Inside where an odd number of crossings lie strictly right of the centre.
+            let mut left = 0;
             for i in i0..i1 {
-                let cx = self.origin[0] + (i as f64 + 0.5) * CELL;
-                let cy = self.origin[1] + (j as f64 + 0.5) * CELL;
-                if crate::mesh::inside_footprint(ring, cx as f32, cy as f32) {
+                let cx = (self.origin[0] + (i as f64 + 0.5) * CELL) as f32;
+                while left < crossings.len() && crossings[left] <= cx {
+                    left += 1;
+                }
+                if (crossings.len() - left) % 2 == 1 {
                     self.cells[j * self.n + i] = true;
                 }
             }
@@ -302,10 +374,6 @@ pub fn place(tile: &Tile, others: &[&Tile]) -> Forest {
         return Forest::default();
     }
     let share = if key.level >= 3 { 1.0 } else { FAR_SHARE };
-    let mut occupied = Occupancy::new(key);
-    let mut sources = vec![tile];
-    sources.extend_from_slice(others);
-    occupied.mark(&sources);
     let [ox, oy] = key.origin();
     let size = key.size();
     let (i0, j0) = ((ox / SPACING).ceil() as i64, (oy / SPACING).ceil() as i64);
@@ -313,7 +381,9 @@ pub fn place(tile: &Tile, others: &[&Tile]) -> Forest {
         ((ox + size) / SPACING).ceil() as i64,
         ((oy + size) / SPACING).ceil() as i64,
     );
-    let mut kinds: [Vec<TreeInstance>; KINDS] = Default::default();
+    // Every spot that would hold a tree were it clear of roads and footprints, then the ones
+    // that are.
+    let mut candidates = Vec::new();
     for gj in j0..j1 {
         for gi in i0..i1 {
             if hash(gi, gj, 1) > share {
@@ -340,9 +410,24 @@ pub fn place(tile: &Tile, others: &[&Tile]) -> Forest {
             );
             // Thin at the cover's edge.
             let density = smoothstep(0.0, 14.0, veg) * cover.density(x, y);
-            if hash(gi, gj, 4) > density || occupied.taken(x, y) {
-                continue;
+            if hash(gi, gj, 4) <= density {
+                candidates.push((gi, gj, x, y, veg, cover));
             }
+        }
+    }
+    if candidates.is_empty() {
+        return Forest::default();
+    }
+    let mut occupied = Occupancy::new(key, candidates.iter().map(|c| (c.2, c.3)));
+    let mut sources = vec![tile];
+    sources.extend_from_slice(others);
+    occupied.mark(&sources);
+    let mut kinds: [Vec<TreeInstance>; KINDS] = Default::default();
+    for (gi, gj, x, y, veg, cover) in candidates {
+        if occupied.taken(x, y) {
+            continue;
+        }
+        {
             let kind = cover.species(hash(gi, gj, 5));
             let seed = hash(gi, gj, 6);
             let deep = smoothstep(0.0, 40.0, veg);

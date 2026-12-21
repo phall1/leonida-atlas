@@ -496,12 +496,19 @@ pub fn triangulate(ring: &[[f32; 2]]) -> Vec<[u32; 3]> {
     let mut left: Vec<usize> = (0..ring.len()).collect();
     let mut out = Vec::with_capacity(ring.len().saturating_sub(2));
     let mut guard = 0;
+    // Search on from the last ear: ears cluster, and restarting at the first vertex made big
+    // footprints cubic (60 ms for one tile).
+    let mut from = 0;
     while left.len() > 3 && guard < ring.len() * ring.len() {
         guard += 1;
-        let Some(ear) = (0..left.len()).find(|&i| is_ear(ring, &left, i)) else {
+        let n = left.len();
+        let Some(ear) = (0..n)
+            .map(|k| (from + k) % n)
+            .find(|&i| is_ear(ring, &left, i))
+        else {
             break;
         };
-        let n = left.len();
+        from = ear.saturating_sub(1);
         out.push([
             left[(ear + n - 1) % n] as u32,
             left[ear] as u32,
@@ -546,13 +553,33 @@ pub fn inside_footprint(ring: &[[f32; 2]], x: f32, y: f32) -> bool {
     let n = ring.len();
     let mut j = n.wrapping_sub(1);
     for i in 0..n {
-        let ([xi, yi], [xj, yj]) = (ring[i], ring[j]);
-        if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi {
+        let (yi, yj) = (ring[i][1], ring[j][1]);
+        if (yi > y) != (yj > y) && x < crossing(ring[i], ring[j], y) {
             inside = !inside;
         }
         j = i;
     }
     inside
+}
+
+/// Where edge a–b crosses the line at `y` (the edge must straddle it).
+fn crossing([xi, yi]: [f32; 2], [xj, yj]: [f32; 2], y: f32) -> f32 {
+    (xj - xi) * (y - yi) / (yj - yi) + xi
+}
+
+/// Every x where the ring crosses the line at `y`, sorted (the edges [`inside_footprint`]
+/// counts): a point on the line is inside when an odd number lie strictly to its right.
+pub fn crossings(ring: &[[f32; 2]], y: f32, out: &mut Vec<f32>) {
+    out.clear();
+    let n = ring.len();
+    let mut j = n.wrapping_sub(1);
+    for i in 0..n {
+        if (ring[i][1] > y) != (ring[j][1] > y) {
+            out.push(crossing(ring[i], ring[j], y));
+        }
+        j = i;
+    }
+    out.sort_by(f32::total_cmp);
 }
 
 #[cfg(test)]
