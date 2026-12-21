@@ -79,4 +79,4 @@ Every fact keeps the `source` it came from.
 
 ## Code
 
-`AGENTS.md` describes the architecture and the one-contract rule: queries and results live in `src/domain/`, and the HTTP API and MCP tools derive from them. Run `bun run check` before you push.
+`AGENTS.md` describes the architecture and the one-contract rule: queries and results live in `crates/atlas-core`, and the app, the HTTP API, the MCP tools and the prerendered pages all derive from it. Run `just check` before you push.
