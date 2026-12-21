@@ -1,0 +1,82 @@
+# atlas-app
+
+Leonida Atlas as one Rust app: Rune on WebGPU (WebGL2 fallback), every query answered in the
+browser from `atlas.bin`. It replaces the TS web client (`src/web/`) and the 3D page
+(`src/world/App.ts`).
+
+- **Data.** `/data/atlas-version.json` names the bundle's sha256; `/data/atlas.bin` is fetched
+  once per version and kept in the Cache API (`leonida-atlas-data`), so a repeat visit decodes
+  from disk. `atlas_core::Atlas` answers search, suggest, nearby, places, entities, routes and
+  the planner locally, on every keystroke.
+- **Map and world.** `atlas-map` paints the 2D map and `atlas-world` the 3D world, each into its
+  own effect slot, from one compositor (`compositor.rs`). The world's renderer starts the first
+  time the 3D view opens. Both take their palettes from `atlas-theme` (`palette.rs`).
+- **Theme.** Every colour, size and radius in the UI is an `atlas-theme` token. `?theme=`, then
+  the saved choice, then the system's preference (`Theme::pick`); switching re-colours the map,
+  the world and the panel.
+
+## Routes
+
+| URL | Opens |
+| --- | --- |
+| `/`, `/?at=x,y,zoom,bearing,pitch` | the map (at that camera) |
+| `/3d/#x,z,distance,heading,pitch,hours` | the 3D world |
+| `/places/<id>`, `/?place=<id>` | a place's card |
+| `/<type>/<key>` (`/vehicles/thrax`) | an entity's card |
+| `/?q=<words>` | search results |
+| `/?intent=cars\|scores\|flamingos\|plan[&chapter=1-5]` | an answer |
+
+Opening a card pushes history; Back and Forward reopen what the URL names. Keys: `/` searches,
+Escape goes back (in 3D, back to the map), V flies the drone.
+
+## Mounting
+
+A page mounts the app with:
+
+```html
+<div id="atlas" data-route="/vehicles/thrax"></div>
+<script type="module">import init from "/app/app.js"; await init({ module_or_path: "/app/app_bg.wasm" })</script>
+```
+
+`data-route` wins over the page's URL, so a prerendered record page can open the app at its own
+record. `dist/index.html` (written by `atlas-shell`) is the reference: the meta, Open Graph and
+agent links (`llms.txt`, `index.md`, the API), a first paint in the theme's colours, and the
+loader that lifts it once Rune's canvas draws.
+
+## Build and serve
+
+From the repository root:
+
+```sh
+crates/atlas-app/web.sh          # dist/: app (release, size preset), index.html, fonts, data, 3d
+crates/atlas-app/web.sh --dev    # fast unoptimized build
+crates/atlas-app/web.sh --data   # also rebuild atlas.bin and basemap.bin
+python3 -m http.server 8800 -d dist   # any free port; not 8787 or 8791
+```
+
+`dist/3d` links to `data/world/3d` (`bun pipeline/world/build.ts`). A static server only serves
+`/`; deep paths (`/vehicles/thrax`, `/3d/`) need the shell page as their fallback, which the
+Worker does in production.
+
+The tests drive the state natively against `dist/data/atlas.bin` when it has been built:
+
+```sh
+cargo gc test -p atlas-app
+cargo gc clippy -p atlas-app --all-targets -- -D warnings
+cargo gc build -p atlas-app --target wasm32-unknown-unknown
+```
+
+## Layout
+
+| File | What |
+| --- | --- |
+| `lib.rs` | start: theme, first route, data loading, poll, keys, history |
+| `model.rs` | the state and every action (tested natively) |
+| `route.rs` | URLs in and out |
+| `format.rs` | numbers, statuses, fact lines, rankings and planner values |
+| `sheet.rs` | the phone sheet's detents, projection and rubber band |
+| `scene.rs`, `palette.rs` | the map's points and the theme's palettes for map and world |
+| `ui/` | the view: side panel or sheet, cards, lists, HUD |
+| `compositor.rs` | the map and world painted under the UI |
+| `platform.rs` | browser glue: storage, Cache API, fetch, share, timing marks |
+| `bin/shell.rs` | writes `dist/index.html` |
