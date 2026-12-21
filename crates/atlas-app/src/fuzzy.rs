@@ -55,13 +55,33 @@ fn word_starts(text: &[Ch]) -> Vec<usize> {
         .collect()
 }
 
-/// Edits allowed in a typed word of this many letters.
-fn typos_allowed(len: usize) -> usize {
-    match len {
-        0..=3 => 0,
-        4..=7 => 1,
+/// Edits allowed in a typed word of this many letters. A query of one word is a name typed
+/// whole ("zentrno"), so it gets the budget of a name, not of one word among several.
+fn typos_allowed(len: usize, alone: bool) -> usize {
+    match (len, alone) {
+        (0..=3, _) => 0,
+        (4..=5, _) | (6..=7, false) => 1,
         _ => 2,
     }
+}
+
+/// Small words a name is built around ("Under the Bridges"): typing "th" means a word that
+/// starts so, not "the".
+const LINKING: &[&str] = &[
+    "a", "an", "and", "at", "de", "del", "el", "for", "in", "la", "of", "on", "the", "to",
+];
+
+/// The word of the folded text that starts at `start`, and where it ends.
+fn word_end(chars: &[char], start: usize) -> usize {
+    (start..chars.len())
+        .find(|&j| !is_word_char(chars[j]))
+        .unwrap_or(chars.len())
+}
+
+/// A linking word starting at `i` that is not the name's first word.
+fn is_linking(chars: &[char], i: usize) -> bool {
+    let word: String = chars[i..word_end(chars, i)].iter().collect();
+    i > 0 && LINKING.contains(&word.as_str())
 }
 
 /// Optimal string alignment distance (Damerau–Levenshtein without repeated edits), stopping
@@ -95,58 +115,96 @@ fn edits(a: &[char], b: &[char], max: usize) -> Option<usize> {
     (prev[m] <= max).then_some(prev[m])
 }
 
-/// One typed word in the folded name: (score, folded index range).
-fn word_match(word: &[char], text: &[Ch], starts: &[usize]) -> Option<(i32, Vec<(usize, usize)>)> {
-    let n = word.len();
+/// Score and folded ranges of one typed word.
+type WordHit = (i32, Vec<(usize, usize)>);
+
+/// One typed word in the folded name, best kind of match first.
+fn word_match(word: &[char], text: &[Ch], starts: &[usize], alone: bool) -> Option<WordHit> {
     let chars: Vec<char> = text.iter().map(|c| c.c).collect();
-    let at = |i: usize| i + n <= chars.len() && chars[i..i + n] == *word;
-    // A word start, the best: the earlier the better.
-    if let Some(&i) = starts.iter().find(|&&i| at(i)) {
-        let whole = i + n == chars.len() || !is_word_char(chars[i + n]);
-        let score = 100 + if whole { 20 } else { 0 } - (i as i32).min(30);
-        return Some((score, vec![(i, i + n)]));
+    at_word_start(word, &chars, starts)
+        .or_else(|| inside(word, &chars))
+        .or_else(|| with_typos(word, &chars, starts, alone))
+        .or_else(|| in_order(word, &chars, starts))
+}
+
+/// The typed word starts a word of the name: the best, the earlier the better, more when it is
+/// the whole word or starts the name.
+fn at_word_start(word: &[char], chars: &[char], starts: &[usize]) -> Option<WordHit> {
+    let n = word.len();
+    let i = *starts
+        .iter()
+        .find(|&&i| chars[i..].starts_with(word) && !is_linking(chars, i))?;
+    let whole = i + n == chars.len() || !is_word_char(chars[i + n]);
+    let score = 100 + if whole { 20 } else { 0 } + if i == 0 { 10 } else { 0 } - (i as i32).min(30);
+    Some((score, vec![(i, i + n)]))
+}
+
+/// The typed word inside a word (or starting a linking word).
+fn inside(word: &[char], chars: &[char]) -> Option<WordHit> {
+    let n = word.len();
+    let i = (0..chars.len()).find(|&i| chars[i..].starts_with(word))?;
+    Some((60 - (i as i32).min(30), vec![(i, i + n)]))
+}
+
+/// A typo or two against the start of a word of about the same length; the match that ends
+/// where the word ends wins among equals, so "vitelo" marks all of "Vitello".
+fn with_typos(word: &[char], chars: &[char], starts: &[usize], alone: bool) -> Option<WordHit> {
+    let n = word.len();
+    let allowed = typos_allowed(n, alone);
+    if allowed == 0 {
+        return None;
     }
-    // Inside a word.
-    if let Some(i) = (0..chars.len()).find(|&i| at(i)) {
-        return Some((60 - (i as i32).min(30), vec![(i, i + n)]));
-    }
-    // A typo in a word of the name: compare against each word's prefix of about the same length.
-    let allowed = typos_allowed(n);
-    if allowed > 0 {
-        let mut best: Option<(usize, usize, usize)> = None;
-        for &s in starts {
-            let end_of_word = (s..chars.len())
-                .find(|&j| !is_word_char(chars[j]))
-                .unwrap_or(chars.len());
-            for len in n.saturating_sub(allowed)..=(n + allowed) {
-                if len == 0 || s + len > end_of_word {
-                    continue;
-                }
-                if let Some(d) = edits(word, &chars[s..s + len], allowed)
-                    && best.is_none_or(|(bd, _, _)| d < bd)
-                {
-                    best = Some((d, s, s + len));
-                }
+    let mut best: Option<(usize, usize, usize, usize)> = None;
+    for &s in starts {
+        let end = word_end(chars, s);
+        for len in n.saturating_sub(allowed).max(1)..=(n + allowed) {
+            if s + len > end {
+                break;
+            }
+            let Some(d) = edits(word, &chars[s..s + len], allowed) else {
+                continue;
+            };
+            let short = end - (s + len);
+            if best.is_none_or(|(bd, bshort, _, _)| (d, short) < (bd, bshort)) {
+                best = Some((d, short, s, s + len));
             }
         }
-        if let Some((d, s, e)) = best {
-            return Some((40 - 10 * d as i32, vec![(s, e)]));
+    }
+    let (d, _, s, e) = best?;
+    Some((40 - 10 * d as i32, vec![(s, e)]))
+}
+
+/// Letters a scattered match may skip inside a word before the next one.
+const GAP: usize = 2;
+
+/// Its letters in order from a word start, each next letter right after the last, at a word
+/// start, or a short skip further in the same word. Only runs of two or more letters, and
+/// initials, are marked.
+fn in_order(word: &[char], chars: &[char], starts: &[usize]) -> Option<WordHit> {
+    let n = word.len();
+    if n < 2 {
+        return None;
+    }
+    let first = *starts.iter().find(|&&s| chars[s] == word[0])?;
+    let mut ranges: Vec<(usize, usize)> = vec![(first, first + 1)];
+    let mut last = first;
+    for &c in &word[1..] {
+        last = next_letter(chars, starts, last, c)?;
+        match ranges.last_mut() {
+            Some(r) if r.1 == last => r.1 = last + 1,
+            _ => ranges.push((last, last + 1)),
         }
     }
-    // Its letters in order, starting at a word start.
-    let mut ranges: Vec<(usize, usize)> = Vec::new();
-    let mut j = 0;
-    let first = starts.iter().find(|&&s| chars[s] == word[0]).copied()?;
-    for (i, &c) in chars.iter().enumerate().skip(first) {
-        if j < n && c == word[j] {
-            match ranges.last_mut() {
-                Some(last) if last.1 == i => last.1 = i + 1,
-                _ => ranges.push((i, i + 1)),
-            }
-            j += 1;
-        }
-    }
-    (j == n && n >= 2).then(|| (20 - ranges.len() as i32 * 2, ranges))
+    let score = 20 - ranges.len() as i32 * 2;
+    ranges.retain(|&(s, e)| e - s >= 2 || starts.contains(&s));
+    Some((score, ranges))
+}
+
+/// Where the next letter of a scattered match lands after `last`, within the gap cap.
+fn next_letter(chars: &[char], starts: &[usize], last: usize, c: char) -> Option<usize> {
+    let end = word_end(chars, last);
+    let near = (last + 1..(last + 2 + GAP).min(end)).find(|&j| chars[j] == c);
+    near.or_else(|| starts.iter().copied().find(|&s| s > last && chars[s] == c))
 }
 
 /// Matches what was typed against a name. Every word must match; `None` when one does not.
@@ -156,12 +214,14 @@ pub fn find(query: &str, name: &str) -> Option<Match> {
     let starts = word_starts(&text);
     let mut score = 0;
     let mut folded: Vec<(usize, usize)> = Vec::new();
-    for word in query
+    let words: Vec<&str> = query
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
-    {
+        .collect();
+    let alone = words.len() == 1;
+    for word in words {
         let word: Vec<char> = fold(word).into_iter().map(|c| c.c).collect();
-        let (s, r) = word_match(&word, &text, &starts)?;
+        let (s, r) = word_match(&word, &text, &starts, alone)?;
         score += s;
         folded.extend(r);
     }
@@ -184,6 +244,31 @@ pub fn find(query: &str, name: &str) -> Option<Match> {
         score,
         ranges: merged,
     })
+}
+
+/// Letters of a folded text, without spaces and marks.
+fn letters(text: &str) -> Vec<char> {
+    fold(text)
+        .into_iter()
+        .map(|c| c.c)
+        .filter(|&c| is_word_char(c))
+        .collect()
+}
+
+/// How far what was typed is from a name: the fewest edits to the whole name or one of its
+/// words, when within a third of the typed letters. For the closest names when nothing matched.
+pub fn distance(query: &str, name: &str) -> Option<usize> {
+    let typed = letters(query);
+    if typed.len() < 3 {
+        return None;
+    }
+    let budget = (typed.len() / 3).max(1);
+    std::iter::once(name)
+        .chain(name.split(|c: char| !c.is_alphanumeric()))
+        .map(letters)
+        .filter(|w| !w.is_empty())
+        .filter_map(|w| edits(&typed, &w, budget))
+        .min()
 }
 
 #[cfg(test)]
@@ -224,8 +309,71 @@ mod tests {
 
     #[test]
     fn letters_in_order_still_match_from_a_word_start() {
-        assert_eq!(hl("thx", "Thrax"), ["Th", "x"]);
+        assert!(find("thx", "Thrax").is_some());
         assert!(find("hx", "Thrax").is_none());
+        assert_eq!(hl("pc", "Playing Cards"), ["P", "C"], "initials are marked");
+    }
+
+    #[test]
+    fn only_contiguous_runs_are_marked() {
+        assert_eq!(
+            hl("thx", "Thrax"),
+            ["Th"],
+            "a lone letter mid-word is not marked"
+        );
+        assert_eq!(hl("thra", "Truffade Thrax"), ["Thra"]);
+    }
+
+    #[test]
+    fn scattered_letters_may_not_jump_across_words() {
+        assert!(
+            find("vitelo", "Hunt Vice City Club de Fútbol").is_none(),
+            "v-i in Vice, t in City, e in de…: too scattered to mean anything"
+        );
+        assert!(find("vitelo", "Dante's Vitello").is_some());
+    }
+
+    #[test]
+    fn a_word_start_beats_a_linking_word() {
+        let thrax = find("th", "Truffade Thrax").unwrap();
+        let bridges = find("th", "Under the Bridges").unwrap();
+        assert!(thrax.score > bridges.score);
+        assert!(
+            find("th", "Thrax").unwrap().score > thrax.score,
+            "the name's start wins"
+        );
+    }
+
+    #[test]
+    fn a_typo_marks_the_whole_word() {
+        assert_eq!(hl("vitelo", "Pegassi Vitello"), ["Vitello"]);
+        let vitello = find("vitelo", "Pegassi Vitello").unwrap();
+        assert!(vitello.score > 0);
+    }
+
+    #[test]
+    fn one_word_gets_a_name_s_typo_budget() {
+        assert!(find("zentrno", "Pegassi Zentorno").is_some());
+        assert!(
+            find("zntrno", "Pegassi Zentorno").is_some(),
+            "two letters left out"
+        );
+        assert!(
+            find("zntrno zz", "Pegassi Zentorno").is_none(),
+            "one word among several"
+        );
+    }
+
+    #[test]
+    fn closest_names_are_a_few_edits_away() {
+        assert_eq!(
+            distance("zentrono", "Pegassi Zentorno"),
+            Some(1),
+            "two letters swapped"
+        );
+        assert_eq!(distance("zentxrnx", "Pegassi Zentorno"), Some(2));
+        assert_eq!(distance("qqqqqq", "Pegassi Zentorno"), None);
+        assert_eq!(distance("ab", "Ab"), None, "too short to guess");
     }
 
     #[test]
