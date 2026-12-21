@@ -240,6 +240,12 @@ pub fn offers(categories: &[Category], themes: &[(&str, &str)]) -> Vec<Offer> {
             Action::Intent(Intent::Scores),
         ),
         offer(
+            "Best car for your chapter",
+            "best car now chapter buy steal get",
+            "Answer",
+            Action::Intent(Intent::BestCar),
+        ),
+        offer(
             "Plan by chapter",
             "what can i do now story",
             "Planner",
@@ -995,9 +1001,17 @@ mod tests {
         let offers = offers(&[pawn, category("atms", "ATMs", false)], &[]);
         let items = rank("robbery", &src(&offers, &[], &[]));
         assert_eq!(items[0].action, Action::Intent(Intent::Scores));
-        assert!(!items.iter().any(|i| i.action == Action::Nearest("pawn-shops".into())));
+        assert!(
+            !items
+                .iter()
+                .any(|i| i.action == Action::Nearest("pawn-shops".into()))
+        );
         let items = rank("cash", &src(&offers, &[], &[]));
-        assert_eq!(items[0].action, Action::Nearest("atms".into()), "alone, they still show");
+        assert_eq!(
+            items[0].action,
+            Action::Nearest("atms".into()),
+            "alone, they still show"
+        );
     }
 
     #[test]

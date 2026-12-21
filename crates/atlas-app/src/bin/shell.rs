@@ -453,18 +453,13 @@ fn icon(i: &rune::Icon, size: u32) -> String {
 fn shell_markup() -> String {
     use atlas_app::icons;
     use atlas_app::route::Intent;
-    let glyph = |i: &Intent| match i {
-        Intent::Cars => &icons::CAR,
-        Intent::Scores => &icons::DOLLAR,
-        Intent::Flamingos => &icons::STAR,
-        Intent::Plan => &icons::FLAG,
-    };
+
     let answers: String = Intent::ALL
         .iter()
         .map(|i| {
             format!(
                 "<p>{}<span>{}</span>{}</p>",
-                icon(glyph(i), 20),
+                icon(icons::intent_glyph(*i), 20),
                 i.title(),
                 icon(&icons::CHEVRON, 14)
             )

@@ -453,6 +453,23 @@ impl Planning<'_> {
     }
 }
 
+impl Planning<'_> {
+    /// A source puts it in a later chapter than the player's. Owned records never are; a record
+    /// whose chapter no source gives stays in, conditional (its verdict says so), and one with an
+    /// unmet gate stays in as blocked.
+    fn ruled_out_by_chapter(&self, e: &Entity) -> bool {
+        if self.state.listed(e) {
+            return false;
+        }
+        let Some(chapter) = self.state.raw.chapter else {
+            return false;
+        };
+        recorded(chapter_fact(e))
+            .and_then(FactValue::as_num)
+            .is_some_and(|from| from > chapter)
+    }
+}
+
 /// Spawn and location relations not yet found, nearest first, at most three.
 fn mapped_places(
     e: &Entity,
@@ -771,7 +788,7 @@ impl Planning<'_> {
         let mut hypercars: Vec<&Entity> = vehicles
             .iter()
             .copied()
-            .filter(|e| in_group(e, "Hyper"))
+            .filter(|e| in_group(e, "Hyper") && !self.ruled_out_by_chapter(e))
             .collect();
         let sourced = |e: &Entity| recorded(chapter_fact(e)).is_some_and(FactValue::truthy);
         hypercars.sort_by(|a, b| {
@@ -783,7 +800,7 @@ impl Planning<'_> {
         let mut trucks: Vec<&Entity> = vehicles
             .iter()
             .copied()
-            .filter(|e| in_group(e, "Truck"))
+            .filter(|e| in_group(e, "Truck") && !self.ruled_out_by_chapter(e))
             .collect();
         trucks.sort_by(|a, b| {
             let cargo = |e: &Entity| numeric(e, "cargoCapacity").unwrap_or(f64::NEG_INFINITY);

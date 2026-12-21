@@ -203,3 +203,14 @@ pub fn layer_glyph(layer: &str) -> &'static Icon {
         _ => &PIN,
     }
 }
+
+/// The glyph of an answer ("Fastest cars", "Plan by chapter"), wherever it is offered.
+pub fn intent_glyph(intent: crate::route::Intent) -> &'static Icon {
+    use crate::route::Intent;
+    match intent {
+        Intent::Cars | Intent::BestCar => &CAR,
+        Intent::Scores => &DOLLAR,
+        Intent::Flamingos => &STAR,
+        Intent::Plan => &FLAG,
+    }
+}

@@ -12,7 +12,6 @@ use crate::command::{Action, Group, Item, missed};
 use crate::icons;
 use crate::lists::Palette;
 use crate::model::State;
-use crate::route::Intent;
 
 fn action_glyph(a: &Action) -> &'static rune::Icon {
     match a {
@@ -30,10 +29,8 @@ fn action_glyph(a: &Action) -> &'static rune::Icon {
         },
         Action::Place(_) => &icons::PIN,
         Action::List(_) => &icons::LIST,
-        Action::Intent(Intent::Cars) => &icons::CAR,
-        Action::Intent(Intent::Scores) => &icons::DOLLAR,
-        Action::Intent(Intent::Flamingos) | Action::Hunt(_) => &icons::STAR,
-        Action::Intent(Intent::Plan) => &icons::FLAG,
+        Action::Intent(intent) => icons::intent_glyph(*intent),
+        Action::Hunt(_) => &icons::STAR,
         Action::Nearest(_) => &icons::ROUTE,
         Action::World(_) => &icons::CUBE,
         Action::Map => &icons::MAP,

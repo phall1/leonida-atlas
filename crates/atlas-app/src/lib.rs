@@ -7,11 +7,13 @@
 //! - Mounting: a page with `<div id="atlas" data-route="/vehicles/thrax">` and
 //!   `<script type="module" src="/app/app.js">` opens the app at that route (see README).
 
+pub mod best;
 pub mod browse;
 pub mod command;
 pub mod compositor;
 pub mod format;
 pub mod fuzzy;
+pub mod hunt;
 pub mod icons;
 pub mod lists;
 pub mod model;

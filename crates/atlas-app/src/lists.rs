@@ -557,7 +557,11 @@ mod tests {
             .collect();
         assert!(speeds.iter().all(|&n| n >= 7.0));
         assert!(speeds.windows(2).all(|w| w[0] >= w[1]), "fastest first");
-        assert_eq!(s.current_route().to_url(), url);
+        assert_eq!(
+            s.current_route().to_url(),
+            "/?list=vehicles&f=speedRating:7~",
+            "Fastest is the list's own sort, so its URL leaves it out"
+        );
         assert!(!s.map.scene.markers.is_empty(), "their spawns are marked");
     }
 

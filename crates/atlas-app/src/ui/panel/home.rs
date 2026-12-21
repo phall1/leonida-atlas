@@ -25,7 +25,7 @@ pub fn intent_label(s: &State, intent: Intent) -> String {
 
 pub(super) fn intent_tone(intent: Intent) -> &'static str {
     match intent {
-        Intent::Cars => "slate",
+        Intent::Cars | Intent::BestCar => "slate",
         Intent::Scores => "clay",
         Intent::Flamingos => "brass",
         Intent::Plan => "sage",
@@ -34,12 +34,7 @@ pub(super) fn intent_tone(intent: Intent) -> &'static str {
 
 pub(super) fn intent_row(s: &State, k: K, intent: Intent) -> El {
     let label = intent_label(s, intent);
-    let glyph_icon = match intent {
-        Intent::Cars => &icons::CAR,
-        Intent::Scores => &icons::DOLLAR,
-        Intent::Flamingos => &icons::STAR,
-        Intent::Plan => &icons::FLAG,
-    };
+    let glyph_icon = icons::intent_glyph(intent);
     press_row(k, format!("intent/{}", intent.id()), label.clone())
         .on_press(move |s: &mut State| s.pick_intent(intent))
         .child(glyph(glyph_icon, 20.0, k.ui.muted))
