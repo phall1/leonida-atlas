@@ -245,7 +245,8 @@ fn water(p: vec3<f32>, depth: f32, shore: f32, shade: f32, inland: f32) -> Lit {
     let lap = sin(shore * 0.9 + t * 1.3) * 0.5 + 0.5;
     let broken = noise(vec2<f32>(p.x * 0.21 + t * 0.2, p.z * 0.21)) * 0.5 + 0.5;
     let surf = ss(-7.0, -0.8, shore) * ss(0.3, 0.8, lap * broken + ss(-2.0, 0.0, shore) * 0.6);
-    let foam = surf * ss(4000.0, 800.0, dist);
+    // Sheltered inland water has no surf.
+    let foam = surf * ss(4000.0, 800.0, dist) * (1.0 - inland * 0.9);
     let sunlit = sun * max(g.light_dir.y, 0.0) * shade;
     var out: Lit;
     out.direct = mix(glint, sunlit * 0.8 / PI, foam);
