@@ -2,8 +2,9 @@
 
 The Leonida Atlas 3D world on Rune. It replaces the three.js world in `src/world/*`.
 
-- **What it draws:** terrain with distance-field shading (sand, scrub, forest, wetland, city ground, rock), the sea and lakes, roads with traffic and street lights, and recorded buildings. It also draws the sky, the sun, haze, and the city's lights at night.
-- **Where it draws:** offscreen into an HDR colour target and a reversed-Z depth target. It then paints the result into an `El::effect` slot inside Rune's own pass, with ACES tone mapping.
+- **What it draws:** only recorded data. Terrain with distance-field shading (sand, scrub, forest, wetland, city ground, rock), the sea and lakes, roads with markings and street lights along them, recorded buildings (facades by kind, flat roofs behind parapets), and trees only inside recorded vegetation cover. There is no simulated traffic, and no invented footprint, height or landmark.
+- **How it lights:** a physically based atmosphere (Hillaire 2020: transmittance, multiple-scattering and sky-view tables, with the Earth's shadow at twilight), aerial perspective, three cascaded shadow maps, GGX materials, and water with Fresnel sky reflection, sun glint, waves, foam and depth colour. `sky.holo` still drives the time of day, exposure, aerosol and lit windows.
+- **Where it draws:** offscreen into a 4× MSAA HDR colour target and a reversed-Z depth target. Then come half-resolution ambient occlusion and bloom. Last, it paints the result into an `El::effect` slot inside Rune's own pass, with AgX tone mapping and a camera white balance.
 - **Recorded data only:** nothing is invented. Footprints and heights come from the tiles. A building of unknown height stands one storey (its lower bound) and is drawn a little flatter. Windows and lights are rendering only.
 
 ## Use
@@ -46,8 +47,11 @@ In the browser, `base` is a URL prefix. Natively, it is a directory.
 | --- | --- |
 | `format`, `inflate` | Tile decoder (and encoder, for tests). Gzip goes through `miniz_oxide`. |
 | `stream`, `fetch` | Quadtree selection, the port of `World.ts`. Tiles load in priority order and the least recently drawn are evicted. |
-| `mesh` | Terrain grids with skirts, road ribbons with decks and pillars, and extruded footprints. |
-| `sky`, `sky.holo` | Time of day as a HoloRune program, the port of `sun.ts`. Its inputs are `hours`. Its outputs are the light and sun directions, the light, sky and ambient colours, and the window brightness. |
+| `mesh` | Terrain grids with skirts, road ribbons with decks and pillars, and extruded footprints with parapets and inset roofs. |
+| `trees` | Trees and palms placed deterministically inside recorded vegetation cover, clear of roads and footprints, with near and far shapes. |
+| `shadow` | Cascade splits and stable, texel-snapped light matrices. |
+| `gpu`, `renderer`, `shaders/` | Atmosphere tables, shadows, the forward pass, AO, bloom and paint. Each scene shader is `globals` + `atmosphere` + `lighting` + its own body. |
+| `sky`, `sky.holo` | Time of day as a HoloRune program, the port of `sun.ts` (regenerate it with `python3 tools/gen_sky.py sky.holo`). Its input is `hours`. Its outputs are the light and sun directions, the light, sky and ambient colours, exposure, aerosol, and the share of windows lit. |
 | `camera`, `controls` | The orbit and drone (V) camera as pure functions, the port of `camera.ts` and `controls.ts`. `controls` also holds the slot's gesture handlers. |
 | `handoff` | `/3d/#x,z,distance,heading,pitch,hours` ↔ `/?at=x,y,zoom,bearing,pitch`. |
 | `labels` | Region label placement (`declutter`) and the building card's height wording. |
@@ -60,4 +64,7 @@ cargo gc test -p atlas-world          # includes tests/headless.rs: a real frame
 ATLAS_WORLD=data/world/3d cargo gc test -p atlas-world real_tiles_decode
 cargo gc clippy -p atlas-world --all-targets -- -D warnings
 bash <rune>/scripts/web-build.sh atlas-world --example world_demo --out <dir>   # then link data/world/3d to <dir>/3d
+echo "skyline 2900 1500 2400 0.7 1.13 18.2" | cargo run --release -p atlas-world --example world_shots -- <out-dir> 2560 1440
 ```
+
+`world_shots` renders real tiles offscreen and prints GPU and CPU frame times per view. The native Metal compiler accepts WGSL that browsers reject (for example `fwidth` in non-uniform control flow), so check shader changes in Chrome too.

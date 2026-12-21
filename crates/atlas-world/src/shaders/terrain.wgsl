@@ -129,8 +129,8 @@ fn fs_terrain(in: TerrainOut) -> @location(0) vec4<f32> {
     let glow = pal(29) * urban * g.light_dir.w * 0.004 * (0.7 + 0.3 * n2);
     // Water: the sea (heights below 0 give its depth) and lakes (depth from the shore).
     let depth = max(in.extra.y, -land * 0.08);
-    // Lakes, and water in the wetland (the Everglades), are inland: dark and tannin-stained.
-    let inland = max(ss(0.05, 0.5, in.extra.y), ss(-80.0, -10.0, in.extra.x));
+    // Water in and beside the wetland (the Everglades) is dark and tannin-stained.
+    let inland = ss(-80.0, -10.0, in.extra.x);
     let sea = water(p, depth, land, sh, inland);
     let is_water = max(ss(0.6, -0.6, land), ss(0.3, 1.0, in.extra.y));
     var out: Lit;

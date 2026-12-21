@@ -232,7 +232,7 @@ fn water(p: vec3<f32>, depth: f32, shore: f32, shade: f32, inland: f32) -> Lit {
     // Clean sand along the shore, darker sediment and seagrass further out; peat inland.
     let bed = mix(pal(9) * mix(0.7, 0.16, ss(-12.0, -90.0, shore)), vec3<f32>(0.05, 0.04, 0.025), inland);
     let murk = 1.0 - exp(-depth * 0.09);
-    let volume = mix(mix(pal(13), pal(14), murk) * 0.07, vec3<f32>(0.012, 0.01, 0.006), inland);
+    let volume = mix(mix(pal(13), pal(14), murk) * 0.35, vec3<f32>(0.012, 0.01, 0.006), inland);
     let scatter = (bed * through + volume * (1.0 - through)) * down / PI;
     let r = reflect(-v, n);
     let reflected = sky_radiance(vec3<f32>(r.x, abs(r.y), r.z));

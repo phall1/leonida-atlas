@@ -122,8 +122,14 @@ fn fs_building(in: BuildingOut, @builtin(front_facing) front: bool) -> @location
     let local = vec2<f32>(fract(fx), fract(fy));
     // A pixel's footprint in bays and floors: patterns are box-filtered over it (no shimmer), and
     // what is per window (lit or not, blinds, tilt) fades to its average before it would alias.
+    // (Derivatives are taken here, in uniform control flow, as WGSL requires.)
     let wx = fwidth(fx);
     let wy = fwidth(fy);
+    let panels = along / 6.0;
+    let pw = fwidth(panels);
+    let w_up = fwidth(up) + 1e-4;
+    let shops = along / 5.0;
+    let w_shops = fwidth(shops);
     let detail = ss(0.45, 0.18, max(wx, wy));
     let facade_zone = step(0.6, up) * step(up, height - 0.9) * is_wall;
     let tangent = normalize(vec3<f32>(n.z, 0.0, -n.x) + vec3<f32>(1e-5, 0.0, 0.0));
@@ -172,10 +178,8 @@ fn fs_building(in: BuildingOut, @builtin(front_facing) front: bool) -> @location
         emit_share = opening * (1.0 - rail * 0.5);
     } else if (big > 0.5) {
         // Precast panels with seams, a band of glazing at street level.
-        let panels = along / 6.0;
-        let pw = fwidth(panels);
         let seam = 1.0 - pulse(panels, 0.012, 0.988, pw);
-        let street = pulse(up, 0.4, 3.6, fwidth(up) + 1e-4) * step(up, 3.7) * pulse(panels, 0.1, 0.9, pw);
+        let street = pulse(up, 0.4, 3.6, w_up) * step(up, 3.7) * pulse(panels, 0.1, 0.9, pw);
         wall = wall * (1.0 - seam * 0.25);
         glass_share = street * known;
         emit_share = street;
@@ -185,8 +189,7 @@ fn fs_building(in: BuildingOut, @builtin(front_facing) front: bool) -> @location
         let across = pulse(fx, 0.25, 0.75, wx);
         let pane = across * pulse(fy, 0.3, 0.84, wy);
         let ledge = across * pulse(fy, 0.84, 0.9, wy);
-        let shops = along / 5.0;
-        let shop = step(8.0, height) * step(0.3, up) * step(up, 3.8) * pulse(shops, 0.08, 0.92, fwidth(shops));
+        let shop = step(8.0, height) * step(0.3, up) * step(up, 3.8) * pulse(shops, 0.08, 0.92, w_shops);
         let windows = select(pane * step(3.8, up), pane, height < 8.0) * known;
         glass_share = max(windows, shop);
         glass_tint = mix(glass_tint, vec3<f32>(0.4, 0.37, 0.33), blinds * 0.6 * (1.0 - shop));
