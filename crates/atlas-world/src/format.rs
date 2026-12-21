@@ -1,4 +1,4 @@
-//! The world's tile format (port of `src/world/format.ts`), built by `scripts/world/build.ts`.
+//! The world's tile format (port of `src/world/format.ts`), built by `pipeline/world/build.ts`.
 //!
 //! Units are game metres: x east, y north, z up. The world is a quadtree of square tiles over a
 //! fixed origin: level 0 tiles are 4096 m across and every level halves them, down to level 3
@@ -510,7 +510,7 @@ mod tests {
         assert_eq!(k.children()[0].level, 3);
     }
 
-    /// Every real tile decodes (set ATLAS_WORLD to the built `public/3d`).
+    /// Every real tile decodes (set ATLAS_WORLD to the built `data/world/3d`).
     #[test]
     fn real_tiles_decode() {
         let Ok(base) = std::env::var("ATLAS_WORLD") else { return };
