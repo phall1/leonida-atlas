@@ -11,12 +11,14 @@
  *
  * Output:
  *   data/world/3d/world.json         manifest: tiles that exist, regions, version
- *   data/world/3d/t/{L}/{c}_{r}.bin  gzipped tiles (see pipeline/world/format.ts)
+ *   data/world/3d/k/root.{hash}.bin  the level-0 tiles in one gzipped pack (see pipeline/world/format.ts)
+ *   data/world/3d/k/{L}-{c}_{r}.{hash}.bin  the children of tile L/c_r in one gzipped pack
  *   data/world/3d/p/{c}_{r}.json     points of interest per level-1 tile
  */
 import { mkdir, rm } from "node:fs/promises"
 import {
   type Building,
+  encodePack,
   encodeTile,
   FIELD,
   FIELDS,
@@ -25,6 +27,7 @@ import {
   HEIGHTS,
   type Manifest,
   MAX_LEVEL,
+  packUrl,
   METRES_PER_DEGREE,
   ORIGIN,
   type Poi,
@@ -33,6 +36,7 @@ import {
   RoadClass,
   ROOT,
   ROOT_SIZE,
+  tileKey,
   tileOrigin,
   tileSize
 } from "./format.ts"
@@ -367,14 +371,15 @@ for (const { level, keep } of BUILDING_LEVELS) {
 
 // 7. Encode tiles.
 await rm(`${OUT}/t`, { recursive: true, force: true })
+await rm(`${OUT}/k`, { recursive: true, force: true })
 await rm(`${OUT}/p`, { recursive: true, force: true })
 let bytes = 0
 let worldMin = Infinity
 let worldMax = -Infinity
 const fieldSources = [sdf.land, sdf.sand, sdf.vegetation, sdf.urban, sdf.wetland]
 const tileKeys: Array<Array<string>> = []
+const encoded = new Map<string, Uint8Array>()
 for (let level = 0; level <= MAX_LEVEL; level++) {
-  await mkdir(`${OUT}/t/${level}`, { recursive: true })
   tileKeys[level] = []
   const size = tileSize(level)
   const step = size / GRID
@@ -420,15 +425,37 @@ for (let level = 0; level <= MAX_LEVEL; level++) {
       roads: roadsByTile.get(key) ?? [],
       buildings: buildingsByTile.get(key) ?? []
     }
-    const gz = Bun.gzipSync(encodeTile(tile), { level: 9 })
-    bytes += gz.length
-    await Bun.write(`${OUT}/t/${key}.bin`, new Uint8Array(gz))
+    encoded.set(key, encodeTile(tile))
     tileKeys[level]!.push(key)
   }
   log(`level ${level}: ${tiles[level]!.length} tiles`)
 }
 
-// 8. Points of interest, per level-1 tile.
+// 8. Packs: the level-0 tiles in one (the whole island, for the first frame), then the four
+// children of each tile in one (a tile refines only once all four are in). Named by a hash of
+// their bytes so they are cached for good.
+const packs: Record<string, string> = {}
+const parentOf = (key: string) => {
+  const [level, rest] = key.split("/") as [string, string]
+  const [col, row] = rest.split("_").map(Number) as [number, number]
+  return Number(level) === 0 ? "root" : tileKey(Number(level) - 1, col >> 1, row >> 1)
+}
+const members = new Map<string, Array<string>>()
+for (const key of tileKeys.flat()) {
+  const parent = parentOf(key)
+  members.set(parent, [...(members.get(parent) ?? []), key])
+}
+await mkdir(`${OUT}/k`, { recursive: true })
+for (const [parent, keys] of [...members].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+  const gz = new Uint8Array(Bun.gzipSync(encodePack(keys.map((k) => encoded.get(k)!)), { level: 9 }))
+  const hash = new Bun.CryptoHasher("sha256").update(gz).digest("hex").slice(0, 16)
+  packs[parent] = hash
+  bytes += gz.length
+  await Bun.write(packUrl(OUT, parent, hash), gz)
+}
+log(`${members.size} packs`)
+
+// 9. Points of interest, per level-1 tile.
 const layerOf = new Map(atlas.categories.map((c) => [c.id, c.layer]))
 const layerIndex = new Map(atlas.layers.map((l, i) => [l.id, i]))
 const RANK: Record<string, number> = { landmarks: 3, shops: 2, food: 2, activities: 2, "vehicle-services": 2, transit: 1, amenities: 1, robberies: 1, crime: 1, racing: 1, stunts: 1, mysteries: 1, encounters: 0, collectibles: 0, vehicles: 0, wildlife: 0 }
@@ -469,6 +496,7 @@ const manifest: Manifest = {
   rootSize: ROOT_SIZE,
   maxLevel: MAX_LEVEL,
   tiles: tileKeys,
+  packs,
   bounds: { minX: -9600, minY: -7936, maxX: 2432, maxY: 9472 },
   regions: atlas.regions.map((r) => ({ name: r.name, kind: r.kind, x: Math.round(r.position.x), y: Math.round(r.position.y), importance: r.importance })),
   heights: { min: Math.round(worldMin * 10) / 10, max: Math.round(worldMax * 10) / 10 },

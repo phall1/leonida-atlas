@@ -281,7 +281,7 @@ mod world {
     use std::collections::HashMap;
     use std::path::Path;
 
-    use atlas_world::format::{MAX_LEVEL, Tile, TileKey, decode_tile, road_class};
+    use atlas_world::format::{MAX_LEVEL, Tile, TileKey, road_class};
 
     use super::{err, local};
     use crate::basemap::{Basemap, BasemapError, Buildings, LineClass, Relief};
@@ -340,26 +340,9 @@ mod world {
         pass(&pass(grid, true), false)
     }
 
-    /// Every tile under `dir/t/`, decoded.
+    /// Every tile of the 3D world under `dir` (its manifest and packs), decoded.
     pub fn read_world(dir: &Path) -> Result<Vec<Tile>, BasemapError> {
-        let mut tiles = Vec::new();
-        for level in 0..=MAX_LEVEL {
-            let folder = dir.join("t").join(level.to_string());
-            let Ok(entries) = std::fs::read_dir(&folder) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.extension().and_then(|e| e.to_str()) != Some("bin") {
-                    continue;
-                }
-                let bytes =
-                    std::fs::read(&path).map_err(|e| err(format!("{}: {e}", path.display())))?;
-                let raw = atlas_world::inflate::gunzip(&bytes)
-                    .map_err(|e| err(format!("{}: {e}", path.display())))?;
-                tiles.push(decode_tile(&raw).map_err(|e| err(format!("{}: {e}", path.display())))?);
-            }
-        }
+        let tiles = atlas_world::format::read_world(dir).map_err(err)?;
         if tiles.is_empty() {
             return Err(err(format!("no world tiles under {}", dir.display())));
         }

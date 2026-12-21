@@ -21,7 +21,16 @@ holorune-core = { git = "https://github.com/phall1/holorune", rev = "3e6eed90b42
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["Window", "Response", "Location", "console"] }
+web-sys = { version = "0.3", features = [
+  "Window",
+  "Response",
+  "Location",
+  "console",
+  "RequestInit",
+  "ReadableStream",
+  "WritableStream",
+  "ReadableWritablePair",
+] }
 
 [dev-dependencies]
 rune = { workspace = true, features = ["full-runtime", "text-full", "embedded-fonts", "web-browser", "headless"] }

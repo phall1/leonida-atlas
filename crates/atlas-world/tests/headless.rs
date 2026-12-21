@@ -4,7 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
-use atlas_world::format::{FIELD, FIELDS, HEIGHTS, Manifest, Tile, TileKey, encode_tile};
+use atlas_world::format::{
+    FIELD, FIELDS, HEIGHTS, Manifest, Tile, TileKey, encode_pack, encode_tile, pack_url,
+};
 use atlas_world::{MapView, WorldCompositor, WorldConfig, WorldControls, WorldHost, camera};
 use rune::compose::{Compositor, Frame};
 use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
@@ -44,10 +46,11 @@ fn write_world(dir: &Path) -> TileKey {
         roads: vec![],
         buildings: vec![],
     };
-    std::fs::create_dir_all(dir.join("t/0")).unwrap();
-    std::fs::write(key.url(&dir.to_string_lossy()), encode_tile(&tile)).unwrap();
+    std::fs::create_dir_all(dir.join("k")).unwrap();
+    let pack = encode_pack(&[encode_tile(&tile)]);
+    std::fs::write(pack_url(&dir.to_string_lossy(), None, "test"), pack).unwrap();
     let manifest = format!(
-        r#"{{"version":"test","maxLevel":3,"tiles":[["{}"],[],[],[]],"regions":[],"heights":{{"min":0,"max":3}}}}"#,
+        r#"{{"version":"test","maxLevel":3,"tiles":[["{}"],[],[],[]],"packs":{{"root":"test"}},"regions":[],"heights":{{"min":0,"max":3}}}}"#,
         key.name()
     );
     Manifest::parse(&manifest).unwrap();

@@ -3,8 +3,12 @@
 //! Units are game metres: x east, y north, z up. The world is a quadtree of square tiles over a
 //! fixed origin: level 0 tiles are 4096 m across and every level halves them, down to level 3
 //! (512 m). Each tile holds its terrain (heights and the land, sand, vegetation, urban and wetland
-//! distance fields) and, from level 1, the roads and buildings it owns. Files are gzipped
-//! ([`crate::inflate`]).
+//! distance fields) and, from level 1, the roads and buildings it owns.
+//!
+//! Tiles travel in packs ([`decode_pack`]): the level-0 tiles in one, and the four children of
+//! each tile in another, gzipped ([`crate::inflate`]) and named by a hash of their bytes
+//! ([`pack_url`]), so they are cached for good. Inside a tile, the grids are residuals from a
+//! gradient predictor and lines are zigzag varint deltas: lossless, and half the compressed size.
 
 use serde::Deserialize;
 
@@ -26,7 +30,9 @@ pub const FIELDS: usize = 5;
 pub const UNKNOWN_HEIGHT: f32 = 4.0;
 
 const MAGIC: u32 = 0x4c57_4c44; // "LWLD"
-const VERSION: u8 = 3;
+const VERSION: u8 = 4;
+const PACK_MAGIC: u32 = 0x4b50_574c; // "LWPK"
+const PACK_VERSION: u8 = 1;
 
 /// Edge length of a tile at `level`, in metres.
 pub fn tile_size(level: u8) -> f64 {
@@ -91,10 +97,32 @@ impl TileKey {
         ))
     }
 
-    /// The tile's file under a base URL: `{base}/t/{level}/{col}_{row}.bin`.
-    pub fn url(self, base: &str) -> String {
-        format!("{base}/t/{}/{}_{}.bin", self.level, self.col, self.row)
+    /// The tile one level up, or None at level 0.
+    pub fn parent(self) -> Option<TileKey> {
+        (self.level > 0).then(|| TileKey::new(self.level - 1, self.col / 2, self.row / 2))
     }
+}
+
+/// A pack of tiles: the level-0 tiles (`None`), or the children of a tile.
+pub type Pack = Option<TileKey>;
+
+/// The pack a tile travels in.
+pub fn pack_of(key: TileKey) -> Pack {
+    key.parent()
+}
+
+/// The manifest's name for a pack: "root" or the parent's `level/col_row`.
+pub fn pack_name(pack: Pack) -> String {
+    pack.map_or_else(|| "root".into(), TileKey::name)
+}
+
+/// A pack's file under a base URL: `{base}/k/root.{hash}.bin` or `{base}/k/{L}-{c}_{r}.{hash}.bin`.
+pub fn pack_url(base: &str, pack: Pack, hash: &str) -> String {
+    let name = pack.map_or_else(
+        || "root".into(),
+        |k| format!("{}-{}_{}", k.level, k.col, k.row),
+    );
+    format!("{base}/k/{name}.{hash}.bin")
 }
 
 /// Road classes, as `cls` records them.
@@ -227,6 +255,110 @@ impl<'a> Reader<'a> {
     fn f32(&mut self) -> Result<f32, TileError> {
         Ok(f32::from_le_bytes(self.take()?))
     }
+    /// An unsigned LEB128 varint.
+    fn varint(&mut self) -> Result<u32, TileError> {
+        let mut v = 0u32;
+        for shift in (0..35).step_by(7) {
+            let b = self.u8()?;
+            v |= u32::from(b & 0x7f) << shift;
+            if b & 0x80 == 0 {
+                return Ok(v);
+            }
+        }
+        Err(TileError::Truncated)
+    }
+    /// A zigzag varint.
+    fn zigzag(&mut self) -> Result<i32, TileError> {
+        let v = self.varint()?;
+        Ok((v >> 1) as i32 ^ -((v & 1) as i32))
+    }
+}
+
+fn put_varint(w: &mut Vec<u8>, mut v: u32) {
+    while v >= 0x80 {
+        w.push((v as u8 & 0x7f) | 0x80);
+        v >>= 7;
+    }
+    w.push(v as u8);
+}
+
+fn put_zigzag(w: &mut Vec<u8>, v: i32) {
+    put_varint(w, ((v << 1) ^ (v >> 31)) as u32);
+}
+
+/// The gradient predictor at (i, j): left + up − up-left inside the grid, the one neighbour on
+/// the first row and column.
+fn predict(at: impl Fn(usize, usize) -> i32, i: usize, j: usize) -> i32 {
+    match (i > 0, j > 0) {
+        (true, true) => at(i - 1, j) + at(i, j - 1) - at(i - 1, j - 1),
+        (true, false) => at(i - 1, j),
+        (false, true) => at(i, j - 1),
+        (false, false) => 0,
+    }
+}
+
+/// Heights in 16-bit steps from residuals: zigzagged, low bytes then high bytes.
+fn decode_heights(bytes: &[u8]) -> Vec<u16> {
+    let n = HEIGHTS * HEIGHTS;
+    let mut q = vec![0u16; n];
+    for j in 0..HEIGHTS {
+        for i in 0..HEIGHTS {
+            let at = j * HEIGHTS + i;
+            let z = u16::from(bytes[at]) | u16::from(bytes[n + at]) << 8;
+            let r = (z >> 1) as i32 ^ -((z & 1) as i32);
+            let p = predict(|i, j| i32::from(q[j * HEIGHTS + i]), i, j);
+            q[at] = (p + r) as u16;
+        }
+    }
+    q
+}
+
+fn encode_heights(q: &[u16], w: &mut Vec<u8>) {
+    let n = HEIGHTS * HEIGHTS;
+    let mut out = vec![0u8; n * 2];
+    for j in 0..HEIGHTS {
+        for i in 0..HEIGHTS {
+            let at = j * HEIGHTS + i;
+            let p = predict(|i, j| i32::from(q[j * HEIGHTS + i]), i, j);
+            let r = i32::from((i32::from(q[at]) - p) as u16 as i16);
+            let z = ((r << 1) ^ (r >> 31)) as u16;
+            out[at] = z as u8;
+            out[n + at] = (z >> 8) as u8;
+        }
+    }
+    w.extend(out);
+}
+
+fn predict_byte(fields: &[i8], k: usize, i: usize, j: usize) -> i8 {
+    let p = predict(|i, j| i32::from(fields[(j * FIELD + i) * FIELDS + k]), i, j);
+    p.clamp(-128, 127) as i8
+}
+
+/// Fields from residuals, one class at a time (signed bytes, wrapping).
+fn decode_fields(bytes: &[u8]) -> Vec<i8> {
+    let mut fields = vec![0i8; FIELD * FIELD * FIELDS];
+    let mut o = 0;
+    for k in 0..FIELDS {
+        for j in 0..FIELD {
+            for i in 0..FIELD {
+                let p = predict_byte(&fields, k, i, j);
+                fields[(j * FIELD + i) * FIELDS + k] = p.wrapping_add(bytes[o] as i8);
+                o += 1;
+            }
+        }
+    }
+    fields
+}
+
+fn encode_fields(fields: &[i8], w: &mut Vec<u8>) {
+    for k in 0..FIELDS {
+        for j in 0..FIELD {
+            for i in 0..FIELD {
+                let v = fields[(j * FIELD + i) * FIELDS + k];
+                w.push(v.wrapping_sub(predict_byte(fields, k, i, j)) as u8);
+            }
+        }
+    }
 }
 
 /// Positions are 16-bit steps across −size/2 … 1.5·size of the tile.
@@ -267,14 +399,11 @@ pub fn decode_tile(bytes: &[u8]) -> Result<Tile, TileError> {
     }
     let (min_height, max_height) = (r.f32()?, r.f32()?);
     let span = (max_height - min_height).max(1e-3);
-    let heights = (0..HEIGHTS * HEIGHTS)
-        .map(|_| r.u16().map(|v| min_height + f32::from(v) / 65535.0 * span))
-        .collect::<Result<Vec<_>, _>>()?;
-    let fields = r
-        .bytes(FIELD * FIELD * FIELDS)?
-        .iter()
-        .map(|&b| b as i8)
+    let heights = decode_heights(r.bytes(HEIGHTS * HEIGHTS * 2)?)
+        .into_iter()
+        .map(|v| min_height + f32::from(v) / 65535.0 * span)
         .collect();
+    let fields = decode_fields(r.bytes(FIELD * FIELD * FIELDS)?);
     let q = Quant::of(key);
     let roads = read_roads(&mut r, &q)?;
     let buildings = read_buildings(&mut r, &q)?;
@@ -294,16 +423,19 @@ fn read_roads(r: &mut Reader<'_>, q: &Quant) -> Result<Vec<Road>, TileError> {
     let mut roads = Vec::with_capacity(count.min(1 << 16));
     for _ in 0..count {
         let flags = r.u8()?;
-        let n = usize::from(r.u16()?);
-        let points = (0..n)
-            .map(|_| {
-                Ok([
-                    q.decode(0, r.u16()?),
-                    q.decode(1, r.u16()?),
-                    f32::from(r.i16()?) / 10.0,
-                ])
-            })
-            .collect::<Result<Vec<_>, TileError>>()?;
+        let n = r.varint()? as usize;
+        let mut p = [0i32; 3];
+        let mut points = Vec::with_capacity(n.min(1 << 16));
+        for _ in 0..n {
+            for v in &mut p {
+                *v += r.zigzag()?;
+            }
+            points.push([
+                q.decode(0, p[0] as u16),
+                q.decode(1, p[1] as u16),
+                f32::from(p[2] as i16) / 10.0,
+            ]);
+        }
         roads.push(Road {
             cls: flags & 0x7f,
             elevated: flags & 0x80 != 0,
@@ -322,10 +454,15 @@ fn read_buildings(r: &mut Reader<'_>, q: &Quant) -> Result<Vec<Building>, TileEr
         let kind = HeightKind::from_u8(r.u8()?);
         let len = usize::from(r.u8()?);
         let name = String::from_utf8_lossy(r.bytes(len)?).into_owned();
-        let n = usize::from(r.u16()?);
-        let footprint = (0..n)
-            .map(|_| Ok([q.decode(0, r.u16()?), q.decode(1, r.u16()?)]))
-            .collect::<Result<Vec<_>, TileError>>()?;
+        let n = r.varint()? as usize;
+        let mut p = [0i32; 2];
+        let mut footprint = Vec::with_capacity(n.min(1 << 16));
+        for _ in 0..n {
+            for v in &mut p {
+                *v += r.zigzag()?;
+            }
+            footprint.push([q.decode(0, p[0] as u16), q.decode(1, p[1] as u16)]);
+        }
         buildings.push(Building {
             z,
             height,
@@ -348,24 +485,33 @@ pub fn encode_tile(tile: &Tile) -> Vec<u8> {
     w.extend(tile.min_height.to_le_bytes());
     w.extend(tile.max_height.to_le_bytes());
     let span = (tile.max_height - tile.min_height).max(1e-3);
-    for h in &tile.heights {
-        w.extend(
-            (((h - tile.min_height) / span * 65535.0)
+    let q: Vec<u16> = tile
+        .heights
+        .iter()
+        .map(|h| {
+            ((h - tile.min_height) / span * 65535.0)
                 .round()
-                .clamp(0.0, 65535.0) as u16)
-                .to_le_bytes(),
-        );
-    }
-    w.extend(tile.fields.iter().map(|&f| f as u8));
+                .clamp(0.0, 65535.0) as u16
+        })
+        .collect();
+    encode_heights(&q, &mut w);
+    encode_fields(&tile.fields, &mut w);
     let q = Quant::of(tile.key);
     w.extend((tile.roads.len() as u32).to_le_bytes());
     for road in &tile.roads {
         w.push(road.cls | if road.elevated { 0x80 } else { 0 });
-        w.extend((road.points.len() as u16).to_le_bytes());
+        put_varint(&mut w, road.points.len() as u32);
+        let mut last = [0i32; 3];
         for p in &road.points {
-            w.extend(q.encode(0, p[0]).to_le_bytes());
-            w.extend(q.encode(1, p[1]).to_le_bytes());
-            w.extend(((p[2] * 10.0).round().clamp(-32768.0, 32767.0) as i16).to_le_bytes());
+            let v = [
+                i32::from(q.encode(0, p[0])),
+                i32::from(q.encode(1, p[1])),
+                i32::from((p[2] * 10.0).round().clamp(-32768.0, 32767.0) as i16),
+            ];
+            for a in 0..3 {
+                put_zigzag(&mut w, v[a] - last[a]);
+            }
+            last = v;
         }
     }
     w.extend((tile.buildings.len() as u32).to_le_bytes());
@@ -376,13 +522,69 @@ pub fn encode_tile(tile: &Tile) -> Vec<u8> {
         let name = &b.name.as_bytes()[..b.name.len().min(255)];
         w.push(name.len() as u8);
         w.extend(name);
-        w.extend((b.footprint.len() as u16).to_le_bytes());
+        put_varint(&mut w, b.footprint.len() as u32);
+        let mut last = [0i32; 2];
         for p in &b.footprint {
-            w.extend(q.encode(0, p[0]).to_le_bytes());
-            w.extend(q.encode(1, p[1]).to_le_bytes());
+            let v = [i32::from(q.encode(0, p[0])), i32::from(q.encode(1, p[1]))];
+            for a in 0..2 {
+                put_zigzag(&mut w, v[a] - last[a]);
+            }
+            last = v;
         }
     }
     w
+}
+
+/// The encoded tiles of an inflated pack.
+pub fn decode_pack(bytes: &[u8]) -> Result<Vec<&[u8]>, TileError> {
+    let mut r = Reader { bytes, at: 0 };
+    if r.u32()? != PACK_MAGIC {
+        return Err(TileError::NotATile);
+    }
+    let version = r.u8()?;
+    if version != PACK_VERSION {
+        return Err(TileError::Version(version));
+    }
+    let lengths = (0..r.u16()?)
+        .map(|_| r.u32())
+        .collect::<Result<Vec<_>, _>>()?;
+    lengths.into_iter().map(|n| r.bytes(n as usize)).collect()
+}
+
+/// A pack of encoded tiles (for tests and tools; the build writes them).
+pub fn encode_pack(tiles: &[Vec<u8>]) -> Vec<u8> {
+    let mut w = Vec::new();
+    w.extend(PACK_MAGIC.to_le_bytes());
+    w.push(PACK_VERSION);
+    w.extend((tiles.len() as u16).to_le_bytes());
+    for t in tiles {
+        w.extend((t.len() as u32).to_le_bytes());
+    }
+    for t in tiles {
+        w.extend(t);
+    }
+    w
+}
+
+/// Every tile of a world directory, decoded (native tools: the basemap build, shots).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read_world(dir: &std::path::Path) -> Result<Vec<Tile>, String> {
+    let base = dir.to_string_lossy();
+    let json = std::fs::read_to_string(dir.join("world.json"))
+        .map_err(|e| format!("{base}/world.json: {e}"))?;
+    let manifest = Manifest::parse(&json)?;
+    let mut tiles = Vec::new();
+    for (name, hash) in &manifest.packs {
+        let pack = manifest.pack_key(name).ok_or(format!("pack {name}"))?;
+        let path = pack_url(&base, pack, hash);
+        let bytes = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
+        let raw = crate::inflate::gunzip(&bytes)?;
+        for t in decode_pack(&raw).map_err(|e| format!("{path}: {e}"))? {
+            tiles.push(decode_tile(t).map_err(|e| format!("{path}: {e}"))?);
+        }
+    }
+    tiles.sort_by_key(|t| t.key);
+    Ok(tiles)
 }
 
 impl Tile {
@@ -457,6 +659,9 @@ pub struct Manifest {
     pub max_level: u8,
     /// Tile names (`level/col_row`) that exist, per level.
     pub tiles: Vec<Vec<String>>,
+    /// Pack hashes by pack name ([`pack_name`]).
+    #[serde(default)]
+    pub packs: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     pub regions: Vec<Region>,
     pub heights: HeightRange,
@@ -478,6 +683,21 @@ impl Manifest {
     /// The level-0 tiles that exist.
     pub fn roots(&self) -> Vec<TileKey> {
         self.keys().filter(|k| k.level == 0).collect()
+    }
+
+    /// A pack by its manifest name.
+    pub fn pack_key(&self, name: &str) -> Option<Pack> {
+        if name == "root" {
+            Some(None)
+        } else {
+            TileKey::parse(name).map(Some)
+        }
+    }
+
+    /// Where a pack is under `base`, if the manifest lists it.
+    pub fn pack_url(&self, base: &str, pack: Pack) -> Option<String> {
+        let hash = self.packs.get(&pack_name(pack))?;
+        Some(pack_url(base, pack, hash))
     }
 }
 
@@ -586,26 +806,50 @@ mod tests {
     fn tile_keys_name_and_parse() {
         let k = TileKey::new(2, 7, 9);
         assert_eq!(TileKey::parse(&k.name()), Some(k));
-        assert_eq!(k.url("/3d"), "/3d/t/2/7_9.bin");
+        assert_eq!(pack_url("/3d", pack_of(k), "ab"), "/3d/k/1-3_4.ab.bin");
+        assert_eq!(pack_url("/3d", None, "cd"), "/3d/k/root.cd.bin");
         assert_eq!(k.children()[0].level, 3);
+        assert_eq!(k.children()[3].parent(), Some(k));
     }
 
-    /// Every real tile decodes (set ATLAS_WORLD to the built `data/world/3d`).
+    #[test]
+    fn residuals_are_lossless_at_the_extremes() {
+        let mut tile = sample();
+        for (i, h) in tile.heights.iter_mut().enumerate() {
+            *h = if i % 7 == 0 {
+                23.5
+            } else if i % 5 == 0 {
+                -2.0
+            } else {
+                *h
+            };
+        }
+        for (i, f) in tile.fields.iter_mut().enumerate() {
+            *f = [127, -127, 0, -128][i % 4];
+        }
+        let back = decode_tile(&encode_tile(&tile)).unwrap();
+        assert_eq!(back.fields, tile.fields);
+        for (a, b) in back.heights.iter().zip(&tile.heights) {
+            assert!((a - b).abs() < 1e-3);
+        }
+        let pack = encode_pack(&[encode_tile(&tile), encode_tile(&sample())]);
+        assert_eq!(decode_pack(&pack).unwrap().len(), 2);
+    }
+
+    /// Every real tile decodes, each in the pack of its parent (`data/world/3d`, or ATLAS_WORLD).
     #[test]
     fn real_tiles_decode() {
-        let Ok(base) = std::env::var("ATLAS_WORLD") else {
+        let base = std::env::var("ATLAS_WORLD")
+            .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/world/3d").into());
+        let Ok(json) = std::fs::read_to_string(format!("{base}/world.json")) else {
             return;
         };
-        let manifest =
-            Manifest::parse(&std::fs::read_to_string(format!("{base}/world.json")).unwrap())
-                .unwrap();
-        let mut count = 0;
-        for key in manifest.keys() {
-            let raw = crate::inflate::gunzip(&std::fs::read(key.url(&base)).unwrap()).unwrap();
-            let tile = decode_tile(&raw).unwrap_or_else(|e| panic!("{}: {e}", key.name()));
-            assert_eq!(tile.key, key);
-            count += 1;
-        }
-        assert!(count > 100, "{count} tiles");
+        let manifest = Manifest::parse(&json).unwrap();
+        let tiles = read_world(std::path::Path::new(&base)).unwrap();
+        let keys: Vec<TileKey> = tiles.iter().map(|t| t.key).collect();
+        let mut listed: Vec<TileKey> = manifest.keys().collect();
+        listed.sort();
+        assert_eq!(keys, listed);
+        assert!(tiles.len() > 100, "{} tiles", tiles.len());
     }
 }

@@ -7,7 +7,11 @@
  * 4096 m across and every level halves them, down to level 3 (512 m). Each tile
  * file holds its terrain (heights and the land, sand, vegetation, urban and
  * wetland distance fields) and, from level 1, the roads and buildings it owns.
- * Files are gzipped; the browser inflates them with `DecompressionStream`.
+ * Tiles travel in packs ([`encodePack`]): the 20 level-0 tiles in one, and the
+ * children of each tile in one, gzipped and named by a hash of their bytes.
+ * Inside a tile, grids are stored as residuals from a gradient predictor
+ * (fields one class at a time) and lines as zigzag varint deltas, which halves
+ * the compressed size without changing a single decoded value.
  *
  * Everything here is pure and DOM-free so tests can round-trip it.
  */
@@ -34,7 +38,8 @@ export const tileSize = (level: number) => ROOT_SIZE / 2 ** level
 export const fieldRange = (level: number) => (tileSize(level) / (FIELD - 1)) * 8
 
 export const tileKey = (level: number, col: number, row: number) => `${level}/${col}_${row}`
-export const tileUrl = (base: string, level: number, col: number, row: number) => `${base}/t/${level}/${col}_${row}.bin`
+/** The pack holding the children of tile `parent` (or the level-0 tiles: "root"), by its hash. */
+export const packUrl = (base: string, parent: string, hash: string) => `${base}/k/${parent === "root" ? "root" : parent.replace("/", "-")}.${hash}.bin`
 
 /** The tile's south-west corner in game metres. */
 export const tileOrigin = (level: number, col: number, row: number) => ({
@@ -101,7 +106,9 @@ export type Tile = {
 }
 
 const MAGIC = 0x4c574c44 // "LWLD"
-const VERSION = 3
+const VERSION = 4
+const PACK_MAGIC = 0x4b50574c // "LWPK"
+const PACK_VERSION = 1
 
 /** Little-endian byte writer that grows as needed. */
 class Writer {
@@ -124,6 +131,10 @@ class Writer {
   u32(v: number) { this.ensure(4); this.view.setUint32(this.offset, v, true); this.offset += 4 }
   f32(v: number) { this.ensure(4); this.view.setFloat32(this.offset, v, true); this.offset += 4 }
   bytes(b: Uint8Array) { this.ensure(b.length); new Uint8Array(this.buf, this.offset, b.length).set(b); this.offset += b.length }
+  /** An unsigned LEB128 varint. */
+  varint(v: number) { while (v >= 0x80) { this.u8((v & 0x7f) | 0x80); v >>>= 7 } this.u8(v) }
+  /** A signed integer as a zigzag varint. */
+  zigzag(v: number) { this.varint(v >= 0 ? v * 2 : -v * 2 - 1) }
   done(): Uint8Array<ArrayBuffer> { return new Uint8Array(this.buf, 0, this.offset).slice() }
 }
 
@@ -138,11 +149,69 @@ class Reader {
   i16() { const v = this.view.getInt16(this.offset, true); this.offset += 2; return v }
   u32() { const v = this.view.getUint32(this.offset, true); this.offset += 4; return v }
   f32() { const v = this.view.getFloat32(this.offset, true); this.offset += 4; return v }
+  varint() { let v = 0, shift = 0, b: number; do { b = this.u8(); v += (b & 0x7f) * 2 ** shift; shift += 7 } while (b & 0x80); return v }
+  zigzag() { const v = this.varint(); return v % 2 === 0 ? v / 2 : -(v + 1) / 2 }
   i8s(n: number) { const v = new Int8Array(this.bytes.buffer, this.bytes.byteOffset + this.offset, n).slice(); this.offset += n; return v }
 }
 
 const clampInt = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, Math.round(v)))
 const TAU = Math.PI * 2
+
+/** The gradient predictor at (i, j) of a `n`-wide grid read by `at`: left + up − up-left inside, the one neighbour on the first row and column. */
+const predict = (at: (i: number, j: number) => number, i: number, j: number) =>
+  i > 0 && j > 0 ? at(i - 1, j) + at(i, j - 1) - at(i - 1, j - 1) : i > 0 ? at(i - 1, j) : j > 0 ? at(i, j - 1) : 0
+
+/** Heights (16-bit steps) as predictor residuals, zigzagged, low bytes then high bytes. */
+const encodeHeights = (q: Uint16Array): Uint8Array => {
+  const n = HEIGHTS * HEIGHTS
+  const out = new Uint8Array(n * 2)
+  const at = (i: number, j: number) => q[j * HEIGHTS + i]!
+  for (let j = 0; j < HEIGHTS; j++) for (let i = 0; i < HEIGHTS; i++) {
+    const r = (((q[j * HEIGHTS + i]! - predict(at, i, j)) % 65536) + 98304) % 65536 - 32768
+    const z = r >= 0 ? r * 2 : -r * 2 - 1
+    out[j * HEIGHTS + i] = z & 0xff
+    out[n + j * HEIGHTS + i] = z >> 8
+  }
+  return out
+}
+
+const decodeHeights = (bytes: Uint8Array): Uint16Array => {
+  const n = HEIGHTS * HEIGHTS
+  const q = new Uint16Array(n)
+  const at = (i: number, j: number) => q[j * HEIGHTS + i]!
+  for (let j = 0; j < HEIGHTS; j++) for (let i = 0; i < HEIGHTS; i++) {
+    const z = bytes[j * HEIGHTS + i]! | (bytes[n + j * HEIGHTS + i]! << 8)
+    const r = z % 2 === 0 ? z / 2 : -(z + 1) / 2
+    q[j * HEIGHTS + i] = (predict(at, i, j) + r + 65536 * 2) % 65536
+  }
+  return q
+}
+
+/** Wraps to a signed byte. */
+const i8 = (v: number) => ((((v + 128) % 256) + 256) % 256) - 128
+/** Clamps the predictor to a signed byte, as the decoder does. */
+const predictByte = (at: (i: number, j: number) => number, i: number, j: number) => Math.max(-128, Math.min(127, predict(at, i, j)))
+
+/** Fields one class at a time, each as predictor residuals (signed bytes, wrapping). */
+const encodeFields = (fields: Int8Array): Uint8Array => {
+  const out = new Uint8Array(FIELD * FIELD * FIELDS)
+  let o = 0
+  for (let k = 0; k < FIELDS; k++) {
+    const at = (i: number, j: number) => fields[(j * FIELD + i) * FIELDS + k]!
+    for (let j = 0; j < FIELD; j++) for (let i = 0; i < FIELD; i++) out[o++] = i8(at(i, j) - predictByte(at, i, j)) & 0xff
+  }
+  return out
+}
+
+const decodeFields = (bytes: Uint8Array): Int8Array => {
+  const fields = new Int8Array(FIELD * FIELD * FIELDS)
+  let o = 0
+  for (let k = 0; k < FIELDS; k++) {
+    const at = (i: number, j: number) => fields[(j * FIELD + i) * FIELDS + k]!
+    for (let j = 0; j < FIELD; j++) for (let i = 0; i < FIELD; i++) fields[(j * FIELD + i) * FIELDS + k] = i8(predictByte(at, i, j) + ((bytes[o++]! << 24) >> 24))
+  }
+  return fields
+}
 
 /**
  * Encodes a tile. Heights are 16-bit steps between the tile's min and max;
@@ -161,8 +230,8 @@ export const encodeTile = (tile: Tile): Uint8Array<ArrayBuffer> => {
   w.f32(tile.minHeight)
   w.f32(tile.maxHeight)
   const span = Math.max(1e-3, tile.maxHeight - tile.minHeight)
-  for (const h of tile.heights) w.u16(clampInt(((h - tile.minHeight) / span) * 65535, 0, 65535))
-  w.bytes(new Uint8Array(tile.fields.buffer, tile.fields.byteOffset, tile.fields.byteLength))
+  w.bytes(encodeHeights(Uint16Array.from(tile.heights, (h) => clampInt(((h - tile.minHeight) / span) * 65535, 0, 65535))))
+  w.bytes(encodeFields(tile.fields))
   // Positions: −size/2 … 1.5·size mapped to 0 … 65535.
   const px = (x: number) => clampInt(((x - ox + size / 2) / (size * 2)) * 65535, 0, 65535)
   const py = (y: number) => clampInt(((y - oy + size / 2) / (size * 2)) * 65535, 0, 65535)
@@ -170,11 +239,12 @@ export const encodeTile = (tile: Tile): Uint8Array<ArrayBuffer> => {
   for (const road of tile.roads) {
     const n = road.points.length / 3
     w.u8(road.cls | (road.elevated ? 0x80 : 0))
-    w.u16(n)
+    w.varint(n)
+    let last = [0, 0, 0]
     for (let i = 0; i < n; i++) {
-      w.u16(px(road.points[i * 3]!))
-      w.u16(py(road.points[i * 3 + 1]!))
-      w.i16(clampInt(road.points[i * 3 + 2]! * 10, -32768, 32767))
+      const p = [px(road.points[i * 3]!), py(road.points[i * 3 + 1]!), clampInt(road.points[i * 3 + 2]! * 10, -32768, 32767)]
+      for (let a = 0; a < 3; a++) w.zigzag(p[a]! - last[a]!)
+      last = p
     }
   }
   w.u32(tile.buildings.length)
@@ -186,10 +256,12 @@ export const encodeTile = (tile: Tile): Uint8Array<ArrayBuffer> => {
     const name = new TextEncoder().encode(b.name).subarray(0, 255)
     w.u8(name.length)
     for (const byte of name) w.u8(byte)
-    w.u16(n)
+    w.varint(n)
+    let last = [0, 0]
     for (let i = 0; i < n; i++) {
-      w.u16(px(b.footprint[i * 2]!))
-      w.u16(py(b.footprint[i * 2 + 1]!))
+      const p = [px(b.footprint[i * 2]!), py(b.footprint[i * 2 + 1]!)]
+      for (let a = 0; a < 2; a++) w.zigzag(p[a]! - last[a]!)
+      last = p
     }
   }
   return w.done()
@@ -206,9 +278,9 @@ export const decodeTile = (bytes: Uint8Array): Tile => {
   const minHeight = r.f32()
   const maxHeight = r.f32()
   const span = Math.max(1e-3, maxHeight - minHeight)
-  const heights = new Float32Array(HEIGHTS * HEIGHTS)
-  for (let i = 0; i < heights.length; i++) heights[i] = minHeight + (r.u16() / 65535) * span
-  const fields = r.i8s(FIELD * FIELD * FIELDS)
+  const q = decodeHeights(new Uint8Array(r.i8s(HEIGHTS * HEIGHTS * 2).buffer))
+  const heights = Float32Array.from(q, (v) => minHeight + (v / 65535) * span)
+  const fields = decodeFields(new Uint8Array(r.i8s(FIELD * FIELD * FIELDS).buffer))
   const size = tileSize(level)
   const { x: ox, y: oy } = tileOrigin(level, col, row)
   const ux = (v: number) => ox - size / 2 + (v / 65535) * size * 2
@@ -217,12 +289,14 @@ export const decodeTile = (bytes: Uint8Array): Tile => {
   const roads: Array<Road> = []
   for (let k = 0; k < roadCount; k++) {
     const flags = r.u8()
-    const n = r.u16()
+    const n = r.varint()
     const points = new Float32Array(n * 3)
+    const p = [0, 0, 0]
     for (let i = 0; i < n; i++) {
-      points[i * 3] = ux(r.u16())
-      points[i * 3 + 1] = uy(r.u16())
-      points[i * 3 + 2] = r.i16() / 10
+      for (let a = 0; a < 3; a++) p[a]! += r.zigzag()
+      points[i * 3] = ux(p[0]!)
+      points[i * 3 + 1] = uy(p[1]!)
+      points[i * 3 + 2] = p[2]! / 10
     }
     roads.push({ cls: flags & 0x7f, elevated: (flags & 0x80) !== 0, points })
   }
@@ -236,15 +310,39 @@ export const decodeTile = (bytes: Uint8Array): Tile => {
     for (let i = 0; i < nameBytes.length; i++) nameBytes[i] = r.u8()
     const name = new TextDecoder().decode(nameBytes)
     const known = kind !== HeightKind.unknown
-    const n = r.u16()
+    const n = r.varint()
     const footprint = new Float32Array(n * 2)
+    const p = [0, 0]
     for (let i = 0; i < n; i++) {
-      footprint[i * 2] = ux(r.u16())
-      footprint[i * 2 + 1] = uy(r.u16())
+      for (let a = 0; a < 2; a++) p[a]! += r.zigzag()
+      footprint[i * 2] = ux(p[0]!)
+      footprint[i * 2 + 1] = uy(p[1]!)
     }
     buildings.push({ z, height, known, kind, name, footprint })
   }
   return { level, col, row, heights, minHeight, maxHeight, fields, roads, buildings }
+}
+
+/** A pack: encoded tiles behind a count and their lengths (gzip it to ship). */
+export const encodePack = (tiles: ReadonlyArray<Uint8Array>): Uint8Array<ArrayBuffer> => {
+  const w = new Writer()
+  w.u32(PACK_MAGIC)
+  w.u8(PACK_VERSION)
+  w.u16(tiles.length)
+  for (const t of tiles) w.u32(t.length)
+  for (const t of tiles) w.bytes(t)
+  return w.done()
+}
+
+/** The encoded tiles of an (inflated) pack. */
+export const decodePack = (bytes: Uint8Array): Array<Uint8Array> => {
+  const r = new Reader(bytes)
+  if (r.u32() !== PACK_MAGIC) throw new Error("not a world pack")
+  const version = r.u8()
+  if (version !== PACK_VERSION) throw new Error(`world pack version ${version}, expected ${PACK_VERSION}`)
+  const lengths = Array.from({ length: r.u16() }, () => r.u32())
+  let at = r.offset
+  return lengths.map((n) => bytes.subarray(at, (at += n)))
 }
 
 /** Bilinear height at game-metre (x, y) inside a decoded tile. */
@@ -292,6 +390,8 @@ export type Manifest = {
   readonly maxLevel: number
   /** Tile keys (`level/col_row`) that exist, per level. */
   readonly tiles: ReadonlyArray<ReadonlyArray<string>>
+  /** Pack hashes: "root" (the level-0 tiles) and each tile with children (see [`packUrl`]). */
+  readonly packs: Readonly<Record<string, string>>
   readonly bounds: { readonly minX: number; readonly minY: number; readonly maxX: number; readonly maxY: number }
   readonly regions: ReadonlyArray<{ readonly name: string; readonly kind: string; readonly x: number; readonly y: number; readonly importance: number }>
   /** Height range of the whole world. */

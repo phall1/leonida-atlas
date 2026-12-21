@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { distanceTo, fillPolygon, pushPull, signedDistance, type Grid } from "../world/raster.ts"
-import { decodeTile, encodeTile, FIELD, FIELDS, fieldAt, fieldRange, heightAt, HEIGHTS, tileOrigin, tileSize, type Tile } from "../world/format.ts"
+import { decodePack, decodeTile, encodePack, encodeTile, FIELD, FIELDS, fieldAt, fieldRange, heightAt, HEIGHTS, tileOrigin, tileSize, type Tile } from "../world/format.ts"
 
 
 const sampleTile = (): Tile => {
@@ -40,6 +40,22 @@ describe("world tile format", () => {
     expect(b.known).toBe(true)
     expect(b.kind).toBe(3)
     expect(b.name).toBe("Torre Ñandú")
+  })
+
+  test("residual coding is lossless at the extremes", () => {
+    const tile = sampleTile()
+    for (let i = 0; i < tile.heights.length; i++) tile.heights[i] = i % 7 === 0 ? tile.maxHeight : i % 5 === 0 ? tile.minHeight : tile.heights[i]!
+    for (let i = 0; i < tile.fields.length; i++) tile.fields[i] = i % 3 === 0 ? 127 : i % 3 === 1 ? -127 : 0
+    const back = decodeTile(encodeTile(tile))
+    expect(Array.from(back.fields)).toEqual(Array.from(tile.fields))
+    for (let i = 0; i < tile.heights.length; i++) expect(Math.abs(back.heights[i]! - tile.heights[i]!)).toBeLessThan(0.001)
+  })
+
+  test("packs hold their tiles in order", () => {
+    const a = encodeTile(sampleTile())
+    const b = encodeTile({ ...sampleTile(), col: 11, roads: [], buildings: [] })
+    const back = decodePack(encodePack([a, b]))
+    expect(back.map((t) => decodeTile(t).col)).toEqual([10, 11])
   })
 
   test("heightAt interpolates with the one-sample border", () => {

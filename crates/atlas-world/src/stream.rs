@@ -2,13 +2,15 @@
 //!
 //! Each frame the walk starts at the level-0 tiles, splits a tile when the eye is within
 //! `detail` tile sizes of it and all four children are loaded (or failed), and asks for what is
-//! missing, nearest and coarsest first. Level 2 keeps its roads and buildings drawn over its
-//! level-3 children, which own none.
+//! missing, by screen-space error: a tile's size over its distance, so coarse tiles and near
+//! tiles come first, and tiles out of view after those in it. A child is only asked for once its
+//! parent draws, so the world fills in coarse to fine. Level 2 keeps its roads and buildings
+//! drawn over its level-3 children, which own none.
 
 use std::collections::{HashMap, HashSet};
 
 use crate::camera::Vec3;
-use crate::format::{MAX_LEVEL, Manifest, TileKey};
+use crate::format::{MAX_LEVEL, Manifest, Pack, TileKey};
 use crate::math::{Aabb, Frustum};
 use crate::scene::to_scene;
 
@@ -17,7 +19,7 @@ use crate::scene::to_scene;
 pub enum TileState {
     Idle,
     Loading,
-    /// Decoded, waiting for its meshes.
+    /// Decoded, waiting for its meshes (built only while the walk wants it).
     Arrived,
     Ready,
     Failed,
@@ -30,7 +32,7 @@ pub struct Selection {
     pub draw: Vec<TileKey>,
     /// Tiles whose roads and buildings draw.
     pub features: Vec<TileKey>,
-    /// Tiles to load, with a priority (lower first).
+    /// Tiles to load or mesh (Idle, Loading or Arrived), with a priority (lower first).
     pub wanted: Vec<(TileKey, f64)>,
 }
 
@@ -57,6 +59,11 @@ impl Quadtree {
             heights: HashMap::new(),
             detail: 1.7,
         }
+    }
+
+    /// The level-0 tiles.
+    pub fn roots(&self) -> &[TileKey] {
+        &self.roots
     }
 
     pub fn exists(&self, key: TileKey) -> bool {
@@ -98,29 +105,49 @@ impl Quadtree {
     /// (prefetching a fly-to's destination).
     pub fn select(&self, eye: Vec3, frustum: Option<&Frustum>) -> Selection {
         let mut out = Selection::default();
-        for &root in &self.roots {
-            self.visit(root, eye, frustum, &mut out);
-        }
+        self.select_into(eye, frustum, &mut out);
         out
+    }
+
+    /// [`Self::select`] into `out`, reusing its allocations.
+    pub fn select_into(&self, eye: Vec3, frustum: Option<&Frustum>, out: &mut Selection) {
+        out.draw.clear();
+        out.features.clear();
+        out.wanted.clear();
+        for &root in &self.roots {
+            self.visit(root, eye, frustum, out);
+        }
     }
 
     fn ready(&self, key: TileKey) -> bool {
         self.state(key) == TileState::Ready
     }
 
-    fn want(&self, key: TileKey, priority: f64, out: &mut Selection) {
-        if matches!(self.state(key), TileState::Idle | TileState::Loading) {
-            out.wanted.push((key, priority));
+    /// Lower first: the inverse of the tile's screen-space error (distance over size), four
+    /// times worse out of view.
+    fn priority(&self, key: TileKey, eye: Vec3, frustum: Option<&Frustum>) -> f64 {
+        let bounds = self.bounds(key);
+        let seen = frustum.is_none_or(|f| f.intersects(&bounds));
+        let p = bounds.distance(eye).max(1.0) / key.size();
+        if seen { p } else { p * 4.0 + 1.0 }
+    }
+
+    fn want(&self, key: TileKey, eye: Vec3, frustum: Option<&Frustum>, out: &mut Selection) {
+        if matches!(
+            self.state(key),
+            TileState::Idle | TileState::Loading | TileState::Arrived
+        ) {
+            out.wanted.push((key, self.priority(key, eye, frustum)));
         }
     }
 
     fn visit(&self, key: TileKey, eye: Vec3, frustum: Option<&Frustum>, out: &mut Selection) {
-        let bounds = self.bounds(key);
-        let distance = bounds.distance(eye);
         if !self.ready(key) {
-            self.want(key, f64::from(key.level) * 2000.0 + distance, out);
+            self.want(key, eye, frustum, out);
             return;
         }
+        let bounds = self.bounds(key);
+        let distance = bounds.distance(eye);
         if frustum.is_some_and(|f| !f.intersects(&bounds)) {
             return;
         }
@@ -129,6 +156,27 @@ impl Quadtree {
         }
         out.draw.push(key);
         out.features.push(key);
+    }
+
+    /// The packs a view at `eye` needs once fully loaded, most wanted first (the walk as if
+    /// every tile were in): for prefetching.
+    pub fn packs_for(&self, eye: Vec3, frustum: Option<&Frustum>) -> Vec<(Pack, f64)> {
+        let mut out = vec![(None, 0.0)];
+        let mut stack: Vec<TileKey> = self.roots.clone();
+        while let Some(key) = stack.pop() {
+            let bounds = self.bounds(key);
+            if frustum.is_some_and(|f| !f.intersects(&bounds)) {
+                continue;
+            }
+            let kids = key.children();
+            if !self.splits(key, bounds.distance(eye)) || !kids.iter().all(|&k| self.exists(k)) {
+                continue;
+            }
+            out.push((Some(key), self.priority(kids[0], eye, frustum)));
+            stack.extend(kids);
+        }
+        out.sort_by(|a, b| a.1.total_cmp(&b.1));
+        out
     }
 
     fn splits(&self, key: TileKey, distance: f64) -> bool {
@@ -149,11 +197,7 @@ impl Quadtree {
         }
         for &k in &kids {
             if !self.ready(k) {
-                self.want(
-                    k,
-                    f64::from(k.level) * 2000.0 + self.bounds(k).distance(eye) - 500.0,
-                    out,
-                );
+                self.want(k, eye, frustum, out);
             }
         }
         if !kids
@@ -216,7 +260,8 @@ mod tests {
             (centre.min[2] + centre.max[2]) / 2.0,
         ];
         let first = q.select(eye, None);
-        assert_eq!(first.wanted, vec![(root, 0.0)]);
+        assert_eq!(first.wanted.len(), 1);
+        assert_eq!(first.wanted[0].0, root);
         assert!(first.draw.is_empty());
         q.set_state(root, TileState::Ready);
         let second = q.select(eye, None);
@@ -232,6 +277,34 @@ mod tests {
         let third = q.select(eye, None);
         assert_eq!(third.draw.len(), 4);
         assert!(third.wanted.is_empty());
+    }
+
+    #[test]
+    fn near_tiles_and_tiles_in_view_come_first() {
+        let mut q = Quadtree::new(&manifest());
+        let root = TileKey::new(0, 0, 0);
+        q.set_state(root, TileState::Ready);
+        let b = q.bounds(root.children()[0]);
+        let eye = [b.min[0] + 10.0, 300.0, b.min[2] + 10.0];
+        let s = q.select(eye, None);
+        let best = s.wanted.iter().min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+        assert_eq!(best.0, root.children()[0], "the child under the eye");
+        q.set_state(root.children()[0], TileState::Arrived);
+        let s = q.select(eye, None);
+        assert!(
+            s.wanted.iter().any(|w| w.0 == root.children()[0]),
+            "arrived tiles stay wanted until meshed"
+        );
+    }
+
+    #[test]
+    fn a_near_eye_needs_the_root_pack_then_its_children() {
+        let q = Quadtree::new(&manifest());
+        let b = q.bounds(TileKey::new(0, 0, 0));
+        let packs = q.packs_for([b.min[0], 300.0, b.min[2]], None);
+        assert_eq!(packs[0].0, None);
+        assert_eq!(packs[1].0, Some(TileKey::new(0, 0, 0)));
+        assert!(q.packs_for([90000.0, 300.0, 90000.0], None).len() == 1);
     }
 
     #[test]

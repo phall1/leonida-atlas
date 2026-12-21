@@ -93,6 +93,10 @@ fn asset_rules() -> Vec<Rule> {
         // Binary packs: Cloudflare compresses only listed types, not
         // application/octet-stream; served as protobuf they travel brotli-compressed.
         rule("/data/*.bin", &["Content-Type: application/x-protobuf"]),
+        // The 3D world: tile packs are named by a hash of their bytes (`k/<pack>.<hash>.bin`,
+        // gzipped already); the manifest that names them revalidates on every visit.
+        rule("/3d/k/*", &[IMMUTABLE]),
+        rule("/3d/world.json", &["Cache-Control: no-cache"]),
     ]
 }
 

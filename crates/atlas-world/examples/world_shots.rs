@@ -180,13 +180,7 @@ fn main() {
 fn bridges() {
     let base = std::env::var("ATLAS_WORLD").unwrap_or_else(|_| "data/world/3d".into());
     let mut found = Vec::new();
-    for entry in [1, 2, 3]
-        .iter()
-        .flat_map(|l| std::fs::read_dir(Path::new(&base).join(format!("t/{l}"))).unwrap())
-    {
-        let bytes = std::fs::read(entry.unwrap().path()).unwrap();
-        let raw = atlas_world::inflate::gunzip(&bytes).unwrap();
-        let tile = atlas_world::format::decode_tile(&raw).unwrap();
+    for tile in atlas_world::format::read_world(Path::new(&base)).unwrap() {
         for r in tile.roads.iter().filter(|r| r.elevated) {
             let len: f32 = r
                 .points

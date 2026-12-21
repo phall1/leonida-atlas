@@ -12,11 +12,10 @@ use rune::compose::Frame;
 use rune_gpu as g;
 
 use crate::camera::{self, MapView, Vec3};
-use crate::fetch::{Fetcher, Job};
-use crate::format::{Building, Manifest, Tile, TileKey, decode_tile};
+use crate::fetch::{Fetcher, Job, Priority};
+use crate::format::{Building, Manifest, Pack, Tile, TileKey, decode_pack, decode_tile, pack_of};
 use crate::gpu::{Globals, Gpu, PLACE_STRIDE, PLACES, Place, TileBuffers};
 use crate::ground::Ground;
-use crate::inflate::gunzip;
 use crate::math::{self, Frustum};
 use crate::mesh;
 use crate::palette::WorldPalette;
@@ -37,7 +36,8 @@ pub struct WorldConfig {
     pub samples: u32,
     /// How eagerly tiles refine (split below `detail` tile sizes of distance).
     pub detail: f64,
-    /// Milliseconds a frame may spend building and uploading tile meshes.
+    /// Milliseconds a frame may spend building and uploading tile meshes (one step of one tile
+    /// always runs, so the world never stalls).
     pub budget_ms: f64,
     /// Tiles kept before the least recently drawn go.
     pub max_tiles: usize,
@@ -51,7 +51,7 @@ impl Default for WorldConfig {
             palette: WorldPalette::default(),
             samples: 4,
             detail: 1.7,
-            budget_ms: 5.0,
+            budget_ms: 4.0,
             max_tiles: 320,
         }
     }
@@ -75,6 +75,8 @@ pub struct WorldStats {
     /// Smoothed frame interval and CPU time in `prepare`, milliseconds.
     pub frame_ms: f64,
     pub prepare_ms: f64,
+    /// The longest `prepare` so far, milliseconds.
+    pub worst_prepare_ms: f64,
 }
 
 /// A building under the pointer.
@@ -94,14 +96,28 @@ struct Resident {
     drawn: u64,
 }
 
+/// A tile's meshes part-built: one step per call, so no frame takes a whole tile at once.
+struct Build {
+    key: TileKey,
+    step: u8,
+    terrain: Vec<mesh::TerrainVertex>,
+    roads: mesh::Mesh<mesh::RoadVertex>,
+    buildings: mesh::Mesh<mesh::BuildingVertex>,
+    forest: trees::Forest,
+}
+
 pub struct WorldRenderer {
     config: WorldConfig,
     fetcher: Fetcher,
     manifest: Option<Manifest>,
     tree: Option<Quadtree>,
     tiles: HashMap<TileKey, Resident>,
-    /// Decoded tiles waiting for meshes, nearest first.
+    /// Decoded tiles the walk wants meshed, most wanted first.
     queue: VecDeque<TileKey>,
+    /// The tile whose meshes are being built.
+    building: Option<Build>,
+    /// Scratch for ordering wanted packs.
+    packs: Vec<(Pack, f64)>,
     ground: Ground,
     sky: Sky,
     gpu: Option<Gpu>,
@@ -140,7 +156,7 @@ impl WorldRenderer {
     /// A renderer that starts fetching the manifest at once; `ground` is shared with the controls.
     pub fn new(config: WorldConfig, ground: Ground) -> WorldRenderer {
         let mut fetcher = Fetcher::new(config.base.clone());
-        fetcher.start(Job::Manifest);
+        fetcher.start_manifest();
         WorldRenderer {
             config,
             fetcher,
@@ -148,6 +164,8 @@ impl WorldRenderer {
             tree: None,
             tiles: HashMap::new(),
             queue: VecDeque::new(),
+            building: None,
+            packs: Vec::new(),
             ground,
             sky: Sky::new(),
             gpu: None,
@@ -194,16 +212,21 @@ impl WorldRenderer {
     pub fn animating(&self) -> bool {
         self.fetcher.pending() > 0
             || !self.queue.is_empty()
+            || self.building.is_some()
             || self.tree.is_none() && self.error.is_none()
     }
 
     /// Drops every GPU resource (the device went away); tiles rebuild on the next device.
     pub fn release_gpu(&mut self) {
         self.gpu = None;
-        for r in self.tiles.values_mut() {
-            r.buffers = None;
+        self.building = None;
+        for (key, r) in &mut self.tiles {
+            if r.buffers.take().is_some()
+                && let Some(t) = self.tree.as_mut()
+            {
+                t.set_state(*key, TileState::Arrived);
+            }
         }
-        self.queue = self.tiles.keys().copied().collect();
     }
 
     /// CPU work for a frame: take arrived files, choose tiles for `view`, ask for missing ones.
@@ -219,20 +242,14 @@ impl WorldRenderer {
         };
         let vp = view_projection(view, aspect);
         let eye = camera::eye(view);
-        let selection = tree.select(eye, Some(&Frustum::new(&vp, [0.0; 3])));
-        self.fetcher.start_wanted(&selection.wanted);
-        for &key in &selection.draw {
+        tree.select_into(eye, Some(&Frustum::new(&vp, [0.0; 3])), &mut self.selection);
+        let selection = &self.selection;
+        for &key in selection.draw.iter().chain(&selection.features) {
             if let Some(r) = self.tiles.get_mut(&key) {
                 r.drawn = self.frame;
             }
         }
-        for &key in &selection.features {
-            if let Some(r) = self.tiles.get_mut(&key) {
-                r.drawn = self.frame;
-            }
-        }
-        self.selection = selection;
-        self.order_queue(eye);
+        self.queue_wanted();
         self.evict();
         self.stats.pending = self.fetcher.pending();
         self.stats.fetched_bytes = self.fetcher.bytes;
@@ -242,9 +259,50 @@ impl WorldRenderer {
         match (job, result) {
             (Job::Manifest, Ok(bytes)) => self.manifest_arrived(&bytes),
             (Job::Manifest, Err(e)) => self.error = Some(e),
-            (Job::Tile(key), Ok(bytes)) => self.tile_arrived(key, &bytes),
-            (Job::Tile(key), Err(_)) => self.fail(key),
+            (Job::Pack(pack), Ok(bytes)) => self.pack_arrived(pack, &bytes),
+            (Job::Pack(pack), Err(_)) => self.pack_failed(pack),
         }
+    }
+
+    /// The tiles a pack holds, by the manifest.
+    fn members(&self, pack: Pack) -> Vec<TileKey> {
+        let Some(tree) = self.tree.as_ref() else {
+            return Vec::new();
+        };
+        match pack {
+            Some(parent) => parent
+                .children()
+                .into_iter()
+                .filter(|k| tree.exists(*k))
+                .collect(),
+            None => tree.roots().to_vec(),
+        }
+    }
+
+    fn pack_failed(&mut self, pack: Pack) {
+        for key in self.members(pack) {
+            if self
+                .tree
+                .as_ref()
+                .is_some_and(|t| t.state(key) == TileState::Loading)
+            {
+                self.fail(key);
+            }
+        }
+    }
+
+    fn pack_arrived(&mut self, pack: Pack, bytes: &[u8]) {
+        let Ok(tiles) = decode_pack(bytes) else {
+            return self.pack_failed(pack);
+        };
+        for raw in tiles {
+            match decode_tile(raw) {
+                Ok(tile) if pack_of(tile.key) == pack => self.tile_arrived(tile),
+                _ => {}
+            }
+        }
+        // Whatever the pack should have held and did not.
+        self.pack_failed(pack);
     }
 
     fn manifest_arrived(&mut self, bytes: &[u8]) {
@@ -269,18 +327,17 @@ impl WorldRenderer {
         }
     }
 
-    fn tile_arrived(&mut self, key: TileKey, bytes: &[u8]) {
-        let Ok(tile) = gunzip(bytes)
-            .map_err(|e| e.to_string())
-            .and_then(|raw| decode_tile(&raw).map_err(|e| e.to_string()))
-        else {
-            return self.fail(key);
-        };
-        let tile = Arc::new(Tile { key, ..tile });
-        self.ground.insert(Arc::clone(&tile));
+    fn tile_arrived(&mut self, tile: Tile) {
+        let key = tile.key;
         let Some(tree) = self.tree.as_mut() else {
             return;
         };
+        // A pack fetched again for an evicted sibling: the others are already here.
+        if !matches!(tree.state(key), TileState::Idle | TileState::Loading) {
+            return;
+        }
+        let tile = Arc::new(tile);
+        self.ground.insert(Arc::clone(&tile));
         tree.set_heights(
             key,
             f64::from(tile.min_height.min(0.0)),
@@ -295,26 +352,65 @@ impl WorldRenderer {
                 drawn: self.frame,
             },
         );
-        self.queue.push_back(key);
     }
 
-    fn order_queue(&mut self, eye: Vec3) {
+    /// From this frame's wanted tiles: the decoded ones to mesh, most wanted first, and the
+    /// packs to fetch for the rest, as slots allow. Tiles the walk no longer wants are not
+    /// meshed (they wait, decoded, until wanted again or evicted).
+    fn queue_wanted(&mut self) {
         let Some(tree) = self.tree.as_ref() else {
             return;
         };
-        let mut keys: Vec<TileKey> = self
-            .queue
-            .drain(..)
-            .filter(|k| self.tiles.contains_key(k))
-            .collect();
-        keys.sort_by(|a, b| {
-            let da = f64::from(a.level) * 2000.0 + tree.bounds(*a).distance(eye);
-            let db = f64::from(b.level) * 2000.0 + tree.bounds(*b).distance(eye);
-            da.total_cmp(&db)
-        });
-        keys.dedup();
-        self.queue = keys.into();
+        let wanted = &mut self.selection.wanted;
+        wanted.sort_by(|a, b| a.1.total_cmp(&b.1));
+        self.queue.clear();
+        self.packs.clear();
+        for &(key, priority) in wanted.iter() {
+            match tree.state(key) {
+                TileState::Arrived => self.queue.push_back(key),
+                TileState::Idle => {
+                    let pack = pack_of(key);
+                    if !self.packs.iter().any(|(p, _)| *p == pack) {
+                        self.packs.push((pack, priority));
+                    }
+                }
+                _ => {}
+            }
+        }
         self.stats.queued = self.queue.len();
+        let Some(manifest) = self.manifest.as_ref() else {
+            return;
+        };
+        for &(pack, priority) in &self.packs {
+            if !self.fetcher.has_slot() {
+                break;
+            }
+            let Some(url) = manifest.pack_url(self.fetcher.base(), pack) else {
+                continue;
+            };
+            let urgency = if pack.is_none() || priority < 1.0 {
+                Priority::High
+            } else {
+                Priority::Auto
+            };
+            self.fetcher.start(Job::Pack(pack), url, urgency);
+        }
+        // Mark what is now in flight, once the borrow of the manifest ends.
+        let started: Vec<Pack> = self
+            .packs
+            .iter()
+            .map(|(p, _)| *p)
+            .filter(|p| self.fetcher.is_running(Job::Pack(*p)))
+            .collect();
+        for pack in started {
+            for key in self.members(pack) {
+                if let Some(t) = self.tree.as_mut()
+                    && t.state(key) == TileState::Idle
+                {
+                    t.set_state(key, TileState::Loading);
+                }
+            }
+        }
     }
 
     /// Drops the least recently drawn tiles past `max_tiles` (never the level-0 roots).
@@ -323,10 +419,11 @@ impl WorldRenderer {
         if over == 0 {
             return;
         }
+        let building = self.building.as_ref().map(|b| b.key);
         let mut old: Vec<(u64, TileKey)> = self
             .tiles
             .iter()
-            .filter(|(k, r)| k.level > 0 && r.drawn + 2 < self.frame)
+            .filter(|(k, r)| k.level > 0 && r.drawn + 2 < self.frame && Some(**k) != building)
             .map(|(k, r)| (r.drawn, *k))
             .collect();
         old.sort();
@@ -428,35 +525,85 @@ impl WorldRenderer {
             .sum();
     }
 
+    /// Builds and uploads meshes for the most wanted decoded tiles, one step (terrain, roads,
+    /// buildings, trees, upload) at a time, until the frame's budget is spent.
     fn build_meshes(&mut self, device: &g::Device, queue: &g::Queue) {
-        let Some(gpu) = self.gpu.as_ref() else { return };
+        if self.gpu.is_none() {
+            return;
+        }
         let start = now_ms();
-        while let Some(key) = self.queue.pop_front() {
-            // The ancestors own the larger roads and buildings over this tile: trees keep clear.
-            let ancestors: Vec<Arc<Tile>> = std::iter::successors(Some(key), |k| {
-                (k.level > 0).then(|| TileKey::new(k.level - 1, k.col / 2, k.row / 2))
-            })
-            .skip(1)
-            .filter_map(|k| Some(Arc::clone(&self.tiles.get(&k)?.tile)))
-            .collect();
-            let Some(r) = self.tiles.get_mut(&key) else {
-                continue;
-            };
-            let tile = Arc::clone(&r.tile);
-            let terrain = mesh::terrain(&tile);
-            let roads = mesh::roads(&tile, &|x, y| tile.height_at(x, y));
-            let buildings = mesh::buildings(&tile.buildings);
-            let others: Vec<&Tile> = ancestors.iter().map(|t| t.as_ref()).collect();
-            let forest = trees::place(&tile, &others);
-            r.buffers = Some(gpu.upload(device, queue, &terrain, &roads, &buildings, &forest));
-            if let Some(t) = self.tree.as_mut() {
-                t.set_state(key, TileState::Ready);
+        loop {
+            if self.building.is_none() {
+                let Some(key) = self.next_to_build() else {
+                    break;
+                };
+                self.building = Some(Build {
+                    key,
+                    step: 0,
+                    terrain: Vec::new(),
+                    roads: mesh::Mesh::default(),
+                    buildings: mesh::Mesh::default(),
+                    forest: trees::Forest::default(),
+                });
             }
+            self.build_step(device, queue);
             if now_ms() - start > self.config.budget_ms {
                 break;
             }
         }
         self.stats.queued = self.queue.len();
+    }
+
+    /// The next wanted tile that is decoded and still here.
+    fn next_to_build(&mut self) -> Option<TileKey> {
+        while let Some(key) = self.queue.pop_front() {
+            let arrived = self
+                .tree
+                .as_ref()
+                .is_some_and(|t| t.state(key) == TileState::Arrived);
+            if arrived && self.tiles.contains_key(&key) {
+                return Some(key);
+            }
+        }
+        None
+    }
+
+    fn build_step(&mut self, device: &g::Device, queue: &g::Queue) {
+        let Some(mut b) = self.building.take() else {
+            return;
+        };
+        let Some(tile) = self.tiles.get(&b.key).map(|r| Arc::clone(&r.tile)) else {
+            return;
+        };
+        match b.step {
+            0 => b.terrain = mesh::terrain(&tile),
+            1 => b.roads = mesh::roads(&tile, &|x, y| tile.height_at(x, y)),
+            2 => b.buildings = mesh::buildings(&tile.buildings),
+            3 => {
+                // The ancestors own the larger roads and buildings over this tile: trees keep
+                // clear of them.
+                let ancestors: Vec<Arc<Tile>> =
+                    std::iter::successors(b.key.parent(), |k| k.parent())
+                        .filter_map(|k| Some(Arc::clone(&self.tiles.get(&k)?.tile)))
+                        .collect();
+                let others: Vec<&Tile> = ancestors.iter().map(|t| t.as_ref()).collect();
+                b.forest = trees::place(&tile, &others);
+            }
+            _ => {
+                let Some(gpu) = self.gpu.as_ref() else { return };
+                let buffers =
+                    gpu.upload(device, queue, &b.terrain, &b.roads, &b.buildings, &b.forest);
+                if let Some(r) = self.tiles.get_mut(&b.key) {
+                    r.buffers = Some(buffers);
+                }
+                if let Some(t) = self.tree.as_mut() {
+                    t.set_state(b.key, TileState::Ready);
+                }
+                return;
+            }
+        }
+        b.step += 1;
+        self.building = Some(b);
     }
 
     fn globals(
@@ -514,7 +661,9 @@ impl WorldRenderer {
         self.update(view, aspect, f.dt);
         let key = f.device_key();
         self.encode(f.device, f.queue, key, f.encoder, view, hours, size);
-        self.stats.prepare_ms = smooth(self.stats.prepare_ms, now_ms() - start);
+        let took = now_ms() - start;
+        self.stats.prepare_ms = smooth(self.stats.prepare_ms, took);
+        self.stats.worst_prepare_ms = self.stats.worst_prepare_ms.max(took);
         true
     }
 
