@@ -194,6 +194,10 @@ mod load {
             match platform::fetch_bytes(&basemap_url).await {
                 Ok(bytes) => {
                     platform::mark("basemap-fetched");
+                    // Landing the basemap (shores, roofs, upload) takes a few hundred
+                    // milliseconds on a phone; the panel's first frame comes first, over the
+                    // shell's island, and the map follows it.
+                    platform::first_frame().await;
                     map.update(move |s: &mut State, _| {
                         s.land_basemap(&bytes);
                         // The shell page lifts its island once the map has drawn this.

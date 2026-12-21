@@ -437,7 +437,7 @@ fn shell_css() -> String {
     format!(
         "html,body{{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;touch-action:pinch-zoom;background:var(--sea)}}\
 #shell{{position:fixed;inset:0;z-index:1;font:400 {s1}px/1.4 {text};pointer-events:none;transition:opacity .18s}}\
-#shell.gone{{opacity:0}}\
+#shell.gone{{opacity:0}}#shell.up>:not(#isl){{display:none}}\
 #shell svg.i{{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}}\
 #isl{{position:absolute;left:{desk_left}px;top:28px;width:calc(100% - {desk_w}px);height:calc(100% - 56px);fill:var(--land)}}\
 html[data-away] #isl{{display:none}}\
@@ -553,16 +553,19 @@ else if(q.get('place')||q.get('compare')||seg[0]==='places'||(seg.length===2&&se
     )
 }
 
-/// Starts the app on the GPU where there is one, then lifts the first paint: once the map has
-/// drawn the island (the basemap landed, `atlas-map`, and the GPU's first frame), or as soon as
-/// the canvas is up where the page shows no island, and at the latest 4 s after the canvas.
+/// Starts the app on the GPU where there is one, then lifts the first paint in two steps: the
+/// placeholder panel as soon as the app's first frame is up (the app's own panel is live under
+/// it), and the island once the map has drawn it (the basemap landed after that first frame,
+/// `atlas-map`), or as soon as the canvas is up where the page shows no island, and at the
+/// latest 4 s after the canvas.
 ///
 /// This page is the app's first paint, so the app skips Rune's own CPU first frame and starts on
 /// the GPU (`RUNE_CPU_FIRST = "off"`) when [`gpu_probe_script`] found a hardware adapter: the CPU
 /// frame repainted the frosted panel's backdrop blur in software for over a second before the GPU
 /// took over, and its map slot stayed empty anyway. Without one, Rune starts on the CPU canvas
 /// as before (the panel works; the map needs WebGPU), and its first frame is `web.first.presented`
-/// too; on the GPU path the map's first frame is that mark, on the CPU path the hand-over.
+/// too; the app's first frame is that mark, except where a GPU is present but Rune was asked to
+/// start on the CPU (`RUNE_CPU_FIRST` set), where it is the hand-over.
 ///
 /// Once the app is interactive and the page idle, it registers the service worker that answers
 /// the next visit from the page kept this time ([`SERVICE_WORKER`]).
@@ -577,11 +580,11 @@ fn loader(a: &Assets) -> String {
 performance.mark('atlas-shell');\
 const d=document.documentElement,seen=new Set();let drawn;globalThis.atlasFirstFrame=new Promise(r=>drawn=r);\
 const gpu=await globalThis.atlasGpu;if(gpu&&globalThis.RUNE_CPU_FIRST===undefined)globalThis.RUNE_CPU_FIRST='off';\
-const shown=globalThis.RUNE_CPU_FIRST==='off'?'web.first.presented':'web.handover.drawn';\
+const shown=globalThis.RUNE_CPU_FIRST==='off'||!gpu?'web.first.presented':'web.handover.drawn';\
 const lift=()=>{{const s=document.getElementById('shell');if(!s||s.classList.contains('gone'))return;s.classList.add('gone');setTimeout(()=>s.remove(),220)}},\
 soon=()=>requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(lift,60)));\
 const sw=()=>{{if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{{}})}};\
-new PerformanceObserver(l=>{{for(const e of l.getEntries()){{seen.add(e.name);if(e.name==='atlas-start')setTimeout(drawn,2500);if(e.name==='atlas-interactive')(globalThis.requestIdleCallback||setTimeout)(sw)}}if(seen.has('web.first.presented'))drawn();if(seen.has(shown)&&seen.has('atlas-map'))soon()}}).observe({{type:'mark',buffered:true}});\
+new PerformanceObserver(l=>{{for(const e of l.getEntries()){{seen.add(e.name);if(e.name==='atlas-start')setTimeout(drawn,2500);if(e.name==='atlas-interactive')(globalThis.requestIdleCallback||setTimeout)(sw)}}if(seen.has('web.first.presented'))drawn();if(seen.has(shown)){{const s=document.getElementById('shell');if(s)s.classList.add('up');if(seen.has('atlas-map'))soon()}}}}).observe({{type:'mark',buffered:true}});\
 new PerformanceObserver((l,o)=>{{if(l.getEntries().some(e=>e.name.endsWith('{wasm}'))){{o.disconnect();const p=document.createElement('link');p.rel='preload';p.as='fetch';p.crossOrigin='';p.href='{atlas}';document.head.append(p)}}}}).observe({{type:'resource',buffered:true}});\
 new MutationObserver((_,o)=>{{if(document.querySelector('canvas')){{o.disconnect();if('away'in d.dataset)soon();setTimeout(lift,4000)}}}}).observe(document.body,{{childList:true,subtree:true}});\
 try{{await init({{module_or_path:'{wasm}'}})}}catch(e){{drawn();console.error(e);const s=document.querySelector('#shell .sf');if(s)s.textContent='The atlas needs WebGPU or WebGL2: '+e}}",
@@ -728,6 +731,9 @@ mod tests {
         assert!(probe < html.find("</head>").unwrap());
         assert!(html.contains("const gpu=await globalThis.atlasGpu;if(gpu&&globalThis.RUNE_CPU_FIRST===undefined)globalThis.RUNE_CPU_FIRST='off';"));
         assert!(html.find("RUNE_CPU_FIRST='off'").unwrap() < html.find("await init(").unwrap());
+        // The placeholder panel goes at the app's first frame; the island waits for the map.
+        assert!(html.contains("#shell.up>:not(#isl){display:none}"));
+        assert!(html.contains("if(seen.has(shown)){const s=document.getElementById('shell');if(s)s.classList.add('up');if(seen.has('atlas-map'))soon()}"));
         // The world's page preloads its manifest instead of the basemap, and has no island.
         let world = page(&assets(), "<svg id=\"isl\"></svg>", View::World);
         assert!(world.contains(r#"<link rel="preload" href="/3d/world.json" as="fetch" crossorigin fetchpriority="high">"#));
