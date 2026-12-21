@@ -344,15 +344,16 @@ impl WorldRenderer {
         };
         let vp = view_projection(view, aspect);
         let eye = camera::eye(view);
+        let frustum = Frustum::new(&vp, [0.0; 3]);
         self.changed = false;
-        tree.select_into(eye, Some(&Frustum::new(&vp, [0.0; 3])), &mut self.selection);
+        tree.select_into(eye, Some(&frustum), &mut self.selection);
         let selection = &self.selection;
         for &key in selection.draw.iter().chain(&selection.features) {
             if let Some(r) = self.tiles.get_mut(&key) {
                 r.drawn = self.frame;
             }
         }
-        self.queue_wanted();
+        self.queue_wanted(eye, &frustum);
         self.evict();
         self.stats.pending = self.fetcher.pending();
         self.stats.fetched_bytes = self.fetcher.bytes;
@@ -478,8 +479,10 @@ impl WorldRenderer {
 
     /// From this frame's wanted tiles: the decoded ones to mesh, most wanted first, and the
     /// packs to fetch for the rest, as slots allow. Tiles the walk no longer wants are not
-    /// meshed (they wait, decoded, until wanted again or evicted).
-    fn queue_wanted(&mut self) {
+    /// meshed (they wait, decoded, until wanted again or evicted). Slots left over fetch, at
+    /// low priority, the packs the view will want once refined (`Quadtree::packs_for`), so the
+    /// levels load side by side instead of one round trip after another.
+    fn queue_wanted(&mut self, eye: Vec3, frustum: &Frustum) {
         let Some(tree) = self.tree.as_ref() else {
             return;
         };
@@ -503,6 +506,23 @@ impl WorldRenderer {
         let Some(manifest) = self.manifest.as_ref() else {
             return;
         };
+        if self.packs.len() < self.fetcher.free() {
+            for (pack, priority) in tree.packs_for(eye, Some(frustum)) {
+                let idle = match pack {
+                    Some(parent) => parent
+                        .children()
+                        .iter()
+                        .any(|k| tree.exists(*k) && tree.state(*k) == TileState::Idle),
+                    None => tree
+                        .roots()
+                        .iter()
+                        .any(|k| tree.state(*k) == TileState::Idle),
+                };
+                if idle && !self.packs.iter().any(|(p, _)| *p == pack) {
+                    self.packs.push((pack, AHEAD + priority));
+                }
+            }
+        }
         for &(pack, priority) in &self.packs {
             if !self.fetcher.has_slot() {
                 break;
@@ -512,8 +532,10 @@ impl WorldRenderer {
             };
             let urgency = if pack.is_none() || priority < 1.0 {
                 Priority::High
-            } else {
+            } else if priority < AHEAD {
                 Priority::Auto
+            } else {
+                Priority::Low
             };
             self.fetcher.start(Job::Pack(pack), url, urgency);
         }
@@ -872,6 +894,9 @@ impl WorldRenderer {
         best
     }
 }
+
+/// Added to the priority of packs fetched ahead of the walk (after every wanted one).
+const AHEAD: f64 = 1e6;
 
 /// How much of the frame is bloom, and how strongly ambient occlusion darkens the ambient light.
 const BLOOM: f32 = 0.045;

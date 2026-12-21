@@ -64,6 +64,11 @@ impl Fetcher {
         self.running.len()
     }
 
+    /// How many more fetches could start now.
+    pub fn free(&self) -> usize {
+        self.concurrency.saturating_sub(self.running.len())
+    }
+
     /// Whether another fetch could start now.
     pub fn has_slot(&self) -> bool {
         self.running.len() < self.concurrency
