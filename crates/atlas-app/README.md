@@ -49,7 +49,15 @@ record. Without `data-atlas` and `data-basemap` the app reads `/data/atlas.bin` 
 `/data/basemap.bin`. `dist/index.html` (written by `atlas-shell`) is the reference: the meta,
 Open Graph and agent links (`llms.txt`, `index.md`, the API), the preloads, a first paint in the
 theme's colours with the island outlined where the map will frame it, and the loader that lifts
-it once the map has drawn (`atlas-map` and Rune's `web.handover.drawn` marks).
+it once the map has drawn (`atlas-map` and Rune's `web.first.presented` marks).
+`atlas-shell` also writes `dist/3d/index.html`, which preloads the world's manifest instead of
+the basemap (the app fetches the basemap after the places there).
+
+The page asks for a WebGPU adapter while the wasm downloads; with a hardware adapter the app
+starts on the GPU (`RUNE_CPU_FIRST = "off"`), since the page is already the first paint. Once
+the app is interactive and the page idle, the loader registers `/sw.js` (`src/bin/sw.js`), which
+answers the next visit to `/` or `/3d/` from the page it kept, but only when every hashed file
+that page names is still in the HTTP cache; otherwise the network answers and its page is kept.
 
 `atlas-shell` also fingerprints the files: `app.js` and `app_bg.wasm` become `app.<hash>.js` and
 `app_bg.<hash>.wasm`, the data packs get hashed copies beside their stable names, and the wasm
@@ -101,4 +109,4 @@ cargo gc build -p atlas-app --target wasm32-unknown-unknown
 | `ui/` | the view: side panel or sheet, cards, HUD; `list.rs` lists and filters, `compare.rs`, `palette.rs` |
 | `compositor.rs` | the map and world painted under the UI |
 | `platform.rs` | browser glue: storage, the mount's data attributes, fetch, share, timing marks |
-| `bin/shell.rs` | writes `dist/index.html` |
+| `bin/shell.rs`, `bin/sw.js` | writes `dist/index.html`, `dist/3d/index.html` and `dist/sw.js` |
