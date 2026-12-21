@@ -3,7 +3,8 @@
 //! the first time the 3D view opens.
 
 use atlas_map::{MapRenderer, encode_map};
-use atlas_world::{WorldConfig, WorldRenderer};
+use atlas_world::handoff::MapCamera2D;
+use atlas_world::{Prefetch, WorldConfig, WorldRenderer};
 use rune::compose::{Compositor, Frame};
 
 use crate::model::{Mode, State};
@@ -16,6 +17,8 @@ pub struct Atlas {
     world_theme: &'static str,
     moving: bool,
     world_base: String,
+    /// Warms the 3D world's files while the 2D map is at rest.
+    prefetch: Prefetch,
 }
 
 impl Atlas {
@@ -25,6 +28,7 @@ impl Atlas {
             world: None,
             world_theme: "",
             moving: false,
+            prefetch: Prefetch::new(world_base.clone()),
             world_base,
         }
     }
@@ -81,7 +85,22 @@ impl Compositor<State> for Atlas {
     fn render(&mut self, f: &mut Frame<'_, State>) {
         let mode = f.rt.state.mode;
         match mode {
-            Mode::Map => encode_map(&mut self.map, f, MAP_MARK, |s: &State| &s.map),
+            Mode::Map => {
+                encode_map(&mut self.map, f, MAP_MARK, |s: &State| &s.map);
+                if !self.map.animating() {
+                    let c = &f.rt.state.map.camera;
+                    let (x, y, zoom, pitch, bearing) = (c.x, c.y, c.zoom, c.pitch, c.bearing);
+                    let at = MapCamera2D {
+                        x,
+                        y,
+                        zoom,
+                        pitch,
+                        bearing,
+                    };
+                    let height = f64::from(f.rt.state.window[1]);
+                    self.prefetch.idle(&at, height);
+                }
+            }
             Mode::World => self.prepare_world(f),
         }
         let (device, queue, clear) = (f.device, f.queue, f.rt.clear_color());

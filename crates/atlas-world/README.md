@@ -36,8 +36,11 @@ The renderer reads the world build's output (`pipeline/world/build.ts`, served f
 
 | File | What it is |
 | --- | --- |
-| `{base}/world.json` | The manifest: which tiles exist, regions, height range. |
-| `{base}/t/{level}/{col}_{row}.bin` | One LWLD v3 tile, gzipped. Levels 0 to 3, nearest first, six at a time. |
+| `{base}/world.json` | The manifest: which tiles exist, the hash of each pack, regions, height range. Revalidated on every visit. |
+| `{base}/k/root.{hash}.bin` | The 20 level-0 tiles in one gzipped pack: the whole island for the first frame. |
+| `{base}/k/{L}-{c}_{r}.{hash}.bin` | The children of tile `L/c_r` in one gzipped pack (a tile refines only once all four are in). Named by their hash, so cached for good. |
+
+Tiles are LWLD v4: grids as residuals from a gradient predictor, lines as zigzag varint deltas (lossless, about a third smaller gzipped than v3). Packs load by screen-space error, coarse to fine, in view first, six at a time; the browser inflates them with `DecompressionStream` as they stream in. Decoded tiles mesh one step (terrain, roads, buildings, trees, upload) at a time within `WorldConfig::budget_ms` a frame, only while the walk still wants them. `Prefetch` warms the HTTP cache from the 2D map at rest, so switching to 3D reads from disk.
 
 In the browser, `base` is a URL prefix. Natively, it is a directory.
 
@@ -45,8 +48,8 @@ In the browser, `base` is a URL prefix. Natively, it is a directory.
 
 | Module | What it does |
 | --- | --- |
-| `format`, `inflate` | Tile decoder (and encoder, for tests). Gzip goes through `miniz_oxide`. |
-| `stream`, `fetch` | Quadtree selection, the port of `World.ts`. Tiles load in priority order and the least recently drawn are evicted. |
+| `format`, `inflate` | Tile and pack decoder (and encoder, for tests); `read_world` reads a whole world natively. Gzip goes through `miniz_oxide` natively and where the browser has no `DecompressionStream`. |
+| `stream`, `fetch`, `prefetch` | Quadtree selection, the port of `World.ts`. Packs load by screen-space error and the least recently drawn tiles are evicted. `Prefetch` warms the cache from the 2D map. |
 | `mesh` | Terrain grids with skirts, road ribbons with decks and pillars, and extruded footprints with parapets and inset roofs. |
 | `trees` | Trees placed deterministically inside recorded vegetation cover, clear of roads and footprints, with near and far shapes. The cover class sets density and species: sparse palms and shade trees in town, scattered palms on the coast, broadleaf wood with clearings inland, cypress domes beside the marsh. |
 | `shadow` | Cascade splits and stable, texel-snapped light matrices. |
@@ -61,7 +64,7 @@ In the browser, `base` is a URL prefix. Natively, it is a directory.
 
 ```sh
 cargo gc test -p atlas-world          # includes tests/headless.rs: a real frame, sky over ground, day and night
-ATLAS_WORLD=data/world/3d cargo gc test -p atlas-world real_tiles_decode
+cargo gc run --release -p atlas-world --example tile_costs   # CPU per mesh step, per level and worst tiles
 cargo gc clippy -p atlas-world --all-targets -- -D warnings
 bash <rune>/scripts/web-build.sh atlas-world --example world_demo --out <dir>   # then link data/world/3d to <dir>/3d
 echo "skyline 2900 1500 2400 0.7 1.13 18.2" | cargo run --release -p atlas-world --example world_shots -- <out-dir> 2560 1440

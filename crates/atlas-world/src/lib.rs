@@ -21,6 +21,7 @@ pub mod math;
 pub mod mesh;
 pub mod palette;
 pub mod pick;
+pub mod prefetch;
 pub mod renderer;
 pub mod scene;
 pub mod shadow;
@@ -34,6 +35,7 @@ pub use camera::{DOWNTOWN, MapView, OVERVIEW, PRESETS};
 pub use controls::{Mode, Tap, WorldControls};
 pub use ground::Ground;
 pub use palette::WorldPalette;
+pub use prefetch::Prefetch;
 pub use renderer::{BuildingPick, WorldConfig, WorldRenderer, WorldStats};
 pub use sky::{Sky, SkyState};
 
