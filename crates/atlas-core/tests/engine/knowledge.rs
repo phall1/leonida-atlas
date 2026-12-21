@@ -158,3 +158,24 @@ fn list_facts_match_where_case_insensitively() {
         &groups, &filter
     ));
 }
+
+#[test]
+fn facets_cover_a_types_known_keys_and_count_the_unknown() {
+    use atlas_core::queries::facets::FacetKind;
+    let a = atlas();
+    let vehicles = a.entities_of(Some("vehicle"));
+    assert!(vehicles.len() > 100);
+    assert!(vehicles.iter().all(|e| e.kind == "vehicle"));
+    let facets = a.facets("vehicle");
+    let speed = facets
+        .iter()
+        .find(|f| f.key == "speedRating")
+        .expect("speedRating facet");
+    assert!(matches!(speed.kind, FacetKind::Range { min, max, .. } if min <= max));
+    assert_eq!(speed.known + speed.unknown, vehicles.len() as u64);
+    assert!(speed.unknown > 0, "most vehicles have no rating on record");
+    let class = facets.iter().find(|f| f.key == "vehicleClass");
+    assert!(matches!(class.map(|f| &f.kind), Some(FacetKind::Choice { .. })));
+    assert!(facets.iter().all(|f| f.known > 0));
+    assert!(a.facets("no-such-type").is_empty());
+}
