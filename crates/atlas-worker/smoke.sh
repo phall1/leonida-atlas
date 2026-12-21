@@ -49,4 +49,12 @@ check "mcp tool error" 200 '"isError":true' "${MCP[@]}" "${S[@]}" \
 
 etag=$(curl -s -D - -o /dev/null "$B/api/v1/types" | tr -d '\r' | awk -F': ' 'tolower($1)=="etag"{print $2}')
 check "revalidate with ETag" 304 '' -H "if-none-match: $etag" "$B/api/v1/types"
+check "If-None-Match: * on a missing place" 404 '"_tag":"NotFound"' -H 'if-none-match: *' "$B/places/nope"
+check "POST to an asset path" 405 '' -X POST "$B/nope" -d x
+check "q over 200 characters" 400 'at most 200 characters' "$B/api/search?q=$(printf 'a%.0s' {1..300})"
+check "body over 64 KB" 413 'PayloadTooLarge' -X POST "$B/api/plan" -H 'content-type: application/json' --data-binary "$(printf ' %.0s' {1..70000})"
+check "mcp tool with long text" 200 '"isError":true' "${MCP[@]}" "${S[@]}" \
+  -d "{\"jsonrpc\":\"2.0\",\"id\":\"q\",\"method\":\"tools/call\",\"params\":{\"name\":\"search_places\",\"arguments\":{\"q\":\"$(printf 'a%.0s' {1..300})\"}}}"
+check "layer features (static)" 200 '"type":"FeatureCollection"' "$B/api/v1/layers/collectibles/features"
+check "api docs markdown (static)" 200 'Leonida Atlas API' "$B/api/docs.md"
 exit $fail
