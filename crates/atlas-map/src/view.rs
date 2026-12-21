@@ -7,7 +7,7 @@ use rune::{
 };
 
 use crate::fonts::MapFonts;
-use crate::labels::Label;
+use crate::labels::{Label, LabelKey};
 use crate::model::{self, MapModel, Scroll};
 use crate::palette::MapPalette;
 
@@ -110,6 +110,29 @@ fn phase(p: GesturePhase, cancelled: bool) -> model::GesturePhase {
     }
 }
 
+/// A label's element key: a letter for what it names and its id in hex. Nine bytes at most,
+/// so Rune keeps it inline (no allocation per label per frame).
+fn label_key(key: LabelKey, buf: &mut [u8; 9]) -> &str {
+    let (kind, id) = match key {
+        LabelKey::Region(i) => (b'r', i),
+        LabelKey::Place(i) => (b'p', i),
+        LabelKey::Result(i) => (b'm', i),
+        LabelKey::Count(i) => (b'c', i),
+    };
+    buf[0] = kind;
+    let mut len = 1;
+    let mut started = false;
+    for shift in (0..8).rev() {
+        let nibble = (id >> (shift * 4)) & 0xf;
+        if nibble != 0 || started || shift == 0 {
+            started = true;
+            buf[len] = b"0123456789abcdef"[nibble as usize];
+            len += 1;
+        }
+    }
+    std::str::from_utf8(&buf[..len]).expect("ASCII")
+}
+
 /// A label as Rune text in its box, with a halo stroked outside the glyphs (behind the fill).
 fn label_el(l: &Label, palette: &MapPalette, fonts: &MapFonts) -> El {
     let paint = l.style.paint(palette);
@@ -126,9 +149,28 @@ fn label_el(l: &Label, palette: &MapPalette, fonts: &MapFonts) -> El {
         t = t.text_stroke(halo, paint.halo.with_alpha(a).rune());
     }
     // Keyed by what it names, so a label that stays keeps its element as the map moves.
-    el().key(format!("atlas-map/label/{:?}", l.key))
+    let mut key = [0u8; 9];
+    el().key(label_key(l.key, &mut key))
         .absolute(l.x as f32, l.y as f32)
         .size(l.w as f32, l.h as f32)
         .center()
         .child(t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn label_keys_are_short_and_distinct() {
+        let mut a = [0u8; 9];
+        let mut b = [0u8; 9];
+        assert_eq!(label_key(LabelKey::Place(0), &mut a), "p0");
+        assert_eq!(label_key(LabelKey::Region(0x1f), &mut a), "r1f");
+        assert_eq!(label_key(LabelKey::Result(u32::MAX), &mut a), "mffffffff");
+        assert_ne!(
+            label_key(LabelKey::Count(7), &mut a),
+            label_key(LabelKey::Place(7), &mut b)
+        );
+    }
 }

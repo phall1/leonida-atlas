@@ -10,6 +10,7 @@
 //! The basemap's roads carry no names (`data/basemap/roads.geojson`: class, z, gps, oneway), so
 //! there are no street labels: the map never invents a name.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -112,6 +113,72 @@ impl LabelStyle {
     }
 }
 
+/// A label's text as drawn (in capitals where its style sets them) and its box.
+#[derive(Clone)]
+struct Measured {
+    text: Arc<str>,
+    w: f64,
+    h: f64,
+}
+
+/// Label text measured once per string, style and faces: names come back frame after frame,
+/// and measuring (shaping) is the costly part of placing them. Emptied when Rune's fonts change
+/// (a face loading changes every measure) and when it grows past `MEASURED_CAP` strings.
+#[derive(Default)]
+struct MeasureCache {
+    font_epoch: u64,
+    entries: usize,
+    by_look: HashMap<(LabelStyle, MapFonts), HashMap<Arc<str>, Measured>>,
+}
+
+const MEASURED_CAP: usize = 16_384;
+
+thread_local! {
+    static MEASURED: RefCell<MeasureCache> = RefCell::default();
+}
+
+impl MeasureCache {
+    /// Forgets every measure when Rune's fonts have changed since the last call.
+    fn sync() {
+        let epoch = rune::text::font_epoch();
+        MEASURED.with_borrow_mut(|c| {
+            if c.font_epoch != epoch {
+                *c = MeasureCache {
+                    font_epoch: epoch,
+                    ..MeasureCache::default()
+                };
+            }
+        });
+    }
+
+    /// `text` set in `style`: as drawn, and its box (`LabelStyle::size`).
+    fn get(style: LabelStyle, fonts: &MapFonts, text: &str, shared: Option<&Arc<str>>) -> Measured {
+        MEASURED.with_borrow_mut(|c| {
+            if let Some(m) = c.by_look.get(&(style, *fonts)).and_then(|m| m.get(text)) {
+                return m.clone();
+            }
+            if c.entries >= MEASURED_CAP {
+                c.by_look.clear();
+                c.entries = 0;
+            }
+            let key: Arc<str> = shared.map_or_else(|| Arc::from(text), Arc::clone);
+            let drawn = if style.caps() {
+                Arc::from(text.to_uppercase())
+            } else {
+                Arc::clone(&key)
+            };
+            let (w, h) = style.size(&drawn, fonts);
+            let m = Measured { text: drawn, w, h };
+            c.by_look
+                .entry((style, *fonts))
+                .or_default()
+                .insert(key, m.clone());
+            c.entries += 1;
+            m
+        })
+    }
+}
+
 /// Which thing a label names: its identity across frames (and its element's key).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LabelKey {
@@ -170,6 +237,7 @@ pub struct Ask<'t> {
 impl<'a> Placer<'a> {
     /// A placer for a `width` × `height` view; `shown` is what showed last frame.
     pub fn new(width: f64, height: f64, fonts: MapFonts, shown: Option<&'a LabelFades>) -> Self {
+        MeasureCache::sync();
         Placer {
             width,
             height,
@@ -201,12 +269,8 @@ impl<'a> Placer<'a> {
     /// Places a label; returns whether it was placed.
     pub fn place(&mut self, ask: Ask<'_>) -> bool {
         let style = ask.style;
-        let text = if style.caps() {
-            Arc::from(ask.text.to_uppercase())
-        } else {
-            Arc::clone(ask.text)
-        };
-        let (w, h) = style.size(&text, &self.fonts);
+        let Measured { text, w, h } =
+            MeasureCache::get(style, &self.fonts, ask.text, Some(ask.text));
         let [x, y] = ask.at;
         let slide = if ask.forced {
             (EDGE - (x - w / 2.0)).max(0.0) + (self.width - EDGE - (x + w / 2.0)).min(0.0)
@@ -241,6 +305,20 @@ impl<'a> Placer<'a> {
     }
 }
 
+/// `n` in decimal digits, written into `buf`.
+fn decimal(mut n: usize, buf: &mut [u8; 20]) -> &str {
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    std::str::from_utf8(&buf[i..]).expect("ASCII digits")
+}
+
 fn region_style(kind: RegionKind) -> LabelStyle {
     match kind {
         RegionKind::City => LabelStyle::City,
@@ -267,11 +345,13 @@ pub fn layout(
     }
     for d in &frame.markers.discs {
         placer.reserve(d.at[0], d.at[1], d.radius + 2.0);
-        let count: Arc<str> = d.members.len().to_string().into();
-        let (w, h) = LabelStyle::Count.size(&count, &scene.fonts);
+        let mut digits = [0u8; 20];
+        let count = decimal(d.members.len(), &mut digits);
+        let Measured { text, w, h } =
+            MeasureCache::get(LabelStyle::Count, &scene.fonts, count, None);
         placer.placed.push(Label {
             key: LabelKey::Count(scene.markers[d.members[0]].id),
-            text: count,
+            text,
             x: d.at[0] - w / 2.0,
             y: d.at[1] - h / 2.0,
             w,
@@ -299,22 +379,27 @@ pub fn layout(
         }
     }
     let was = |key| shown.is_some_and(|f| f.is_shown(key));
-    let mut regions: Vec<(u32, &crate::scene::MapRegion)> =
-        (0..).zip(scene.regions.iter()).collect();
-    regions.sort_by(|(i, a), (j, b)| {
+    // Only the names in their zoom band and in front of the camera are asked for, so only they
+    // are ranked.
+    let mut regions: Vec<(u32, bool, &crate::scene::MapRegion, [f64; 2])> = (0..)
+        .zip(scene.regions.iter())
+        .filter_map(|(i, r)| {
+            let (from, to) = r.kind.zoom_range();
+            if zoom < from || zoom > to {
+                return None;
+            }
+            let at = p.project(r.x, r.y, 0.0)?;
+            Some((i, was(LabelKey::Region(i)), r, at))
+        })
+        .collect();
+    regions.sort_by(|(_, a_was, a, _), (_, b_was, b, _)| {
         a.kind
             .cmp(&b.kind)
-            .then(was(LabelKey::Region(*j)).cmp(&was(LabelKey::Region(*i))))
+            .then(b_was.cmp(a_was))
             .then(b.importance.total_cmp(&a.importance))
     });
-    for (i, r) in regions {
-        let (from, to) = r.kind.zoom_range();
-        if zoom < from || zoom > to {
-            continue;
-        }
-        let Some(at) = p.project(r.x, r.y, 0.0) else {
-            continue;
-        };
+    for (i, _, r, at) in regions {
+        let (from, _) = r.kind.zoom_range();
         // A name fades in over the first quarter level past its zoom, then stands solid: never
         // a resting half-opacity name that reads as disabled.
         let alpha =
@@ -412,6 +497,8 @@ fn place_names(
 #[derive(Clone, Debug)]
 struct Fade {
     label: Label,
+    /// It was placed in the last update (it showed).
+    was: bool,
     /// How far it has faded in (0–1), and whether it is going in (1) or out (0).
     alpha: f32,
     target: f32,
@@ -427,12 +514,20 @@ pub struct LabelFades {
     last: Option<f64>,
     /// Labels have been placed before: from now on, new ones fade in.
     primed: bool,
+    /// Changes whenever the set of labels that showed changes (what placing reads of it).
+    generation: u64,
 }
 
 impl LabelFades {
     /// Whether the label showed (or was fading in) last frame.
     pub fn is_shown(&self, key: LabelKey) -> bool {
         self.fades.get(&key).is_some_and(|f| f.target > 0.5)
+    }
+
+    /// A number that changes whenever the labels that show change: placing with the same
+    /// inputs and the same generation places the same labels.
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// Whether any label is still fading.
@@ -444,9 +539,13 @@ impl LabelFades {
     /// current fade, plus labels fading out, re-projected through `camera` so they move with
     /// the map. The first labels ever placed show at once.
     pub fn update(&mut self, placed: Vec<Label>, camera: &Camera) -> Vec<Label> {
+        let mut shown_before = 0;
         for f in self.fades.values_mut() {
+            f.was = f.target > 0.5;
+            shown_before += usize::from(f.was);
             f.target = 0.0;
         }
+        let (mut shown_now, mut changed) = (0, false);
         let start = if self.primed { 0.0 } else { 1.0 };
         self.primed |= !placed.is_empty();
         let mut out = Vec::with_capacity(placed.len() + 8);
@@ -457,15 +556,21 @@ impl LabelFades {
             }
             let fade = self.fades.entry(label.key).or_insert_with(|| Fade {
                 label: label.clone(),
+                was: false,
                 alpha: start,
                 target: 1.0,
             });
+            changed |= !fade.was || fade.target > 0.5;
+            shown_now += 1;
             fade.target = 1.0;
             fade.label = label.clone();
             out.push(Label {
                 alpha: label.alpha * fade.alpha,
                 ..label
             });
+        }
+        if changed || shown_now != shown_before {
+            self.generation += 1;
         }
         let p = camera.projector();
         self.fades.retain(|_, f| {

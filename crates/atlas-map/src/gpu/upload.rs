@@ -139,6 +139,10 @@ pub struct PointsGpu {
     /// The instance slot of each scene point.
     slot_of: Vec<u32>,
     state_cpu: Vec<u32>,
+    /// What `state_cpu` was written from: the places' fade version and the results.
+    state_for: Option<(u64, Arc<[crate::scene::Marker]>)>,
+    /// The next state, built here so a frame allocates nothing.
+    state_next: Vec<u32>,
 }
 
 /// The scene's routes as line segments, `[ax, ay, bx, by]` from the origin, route after route.
@@ -497,6 +501,8 @@ fn points(
         count: pts.len() as u32,
         slot_of,
         state_cpu,
+        state_for: None,
+        state_next: Vec::new(),
     }
 }
 
@@ -635,28 +641,43 @@ impl SceneGpu {
         }
     }
 
+    /// Writes each place's state when it may have changed: a pan that leaves every mark as it
+    /// was writes nothing.
     fn write_state(&mut self, queue: &rune_gpu::Queue, model: &MapModel) {
         let Some((_, gpu)) = self.points.as_mut() else {
             return;
         };
-        let mut state = vec![0u32; gpu.state_cpu.len()];
-        for (i, &slot) in gpu.slot_of.iter().enumerate() {
-            let (mark, alpha) = model.place_state(i);
-            let alpha = (alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
-            if mark != PlaceMark::None && alpha > 0 {
-                state[slot as usize] = mark as u32 | alpha << 8;
-            }
-        }
+        let markers = &model.scene.markers;
         let index = model.index();
-        for m in model.scene.markers.iter() {
-            if let Some(slot) = index.of_id(m.id).and_then(|i| gpu.slot_of.get(i)) {
-                state[*slot as usize] |= 4;
+        model.with_place_states(|version, shown, alpha| {
+            if gpu.state_for.as_ref().is_some_and(|(v, held)| {
+                *v == version && (Arc::ptr_eq(held, markers) || **held == **markers)
+            }) {
+                return;
             }
-        }
-        if state != gpu.state_cpu && !state.is_empty() {
-            queue.write_buffer(&gpu.state, 0, bytemuck::cast_slice(&state));
-            gpu.state_cpu = state;
-        }
+            let mut state = std::mem::take(&mut gpu.state_next);
+            state.clear();
+            state.resize(gpu.state_cpu.len(), 0);
+            for (i, &slot) in gpu.slot_of.iter().enumerate() {
+                let mark = shown.get(i).copied().unwrap_or_default();
+                let alpha = alpha.get(i).copied().unwrap_or(0.0);
+                let alpha = (alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
+                if mark != PlaceMark::None && alpha > 0 {
+                    state[slot as usize] = mark as u32 | alpha << 8;
+                }
+            }
+            for m in markers.iter() {
+                if let Some(slot) = index.of_id(m.id).and_then(|i| gpu.slot_of.get(i)) {
+                    state[*slot as usize] |= 4;
+                }
+            }
+            if state != gpu.state_cpu && !state.is_empty() {
+                queue.write_buffer(&gpu.state, 0, bytemuck::cast_slice(&state));
+                std::mem::swap(&mut gpu.state_cpu, &mut state);
+            }
+            gpu.state_next = state;
+            gpu.state_for = Some((version, Arc::clone(markers)));
+        });
     }
 
     fn marks_for(

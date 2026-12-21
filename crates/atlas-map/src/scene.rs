@@ -183,10 +183,19 @@ impl MapScene {
     }
 }
 
-/// Points bucketed in a grid on the ground, for picking and labels near the view.
+/// Points bucketed in a grid on the ground, for picking, placing and labels near the view.
+///
+/// The occupied cells are kept sorted by column, then row, each with the run of its points in
+/// `members`: a query walks the columns it spans and finds its rows by binary search, with no
+/// hashing (it runs every frame the map moves).
 #[derive(Clone, Debug, Default)]
 pub struct PointIndex {
-    cells: HashMap<(i32, i32), Vec<u32>>,
+    /// Occupied cells, sorted.
+    keys: Vec<(i32, i32)>,
+    /// Where each cell's points start in `members` (and, last, where the final cell's end).
+    starts: Vec<u32>,
+    /// Point indices, cell by cell, in point order within a cell.
+    members: Vec<u32>,
     by_id: HashMap<u32, u32>,
     /// The points this index was built from (so a new list rebuilds it).
     source: Arc<[MapPoint]>,
@@ -201,17 +210,28 @@ fn cell(v: f64) -> i32 {
 
 impl PointIndex {
     pub fn new(points: &Arc<[MapPoint]>) -> PointIndex {
-        let mut cells: HashMap<(i32, i32), Vec<u32>> = HashMap::new();
+        let mut order: Vec<((i32, i32), u32)> = (0..)
+            .zip(points.iter())
+            .map(|(i, p)| ((cell(p.x), cell(p.y)), i))
+            .collect();
+        order.sort_unstable();
+        let mut keys: Vec<(i32, i32)> = Vec::new();
+        let mut starts = Vec::new();
+        for (n, (key, _)) in (0..).zip(&order) {
+            if keys.last() != Some(key) {
+                keys.push(*key);
+                starts.push(n);
+            }
+        }
+        starts.push(order.len() as u32);
         let mut by_id = HashMap::with_capacity(points.len());
-        for (i, p) in points.iter().enumerate() {
-            cells
-                .entry((cell(p.x), cell(p.y)))
-                .or_default()
-                .push(i as u32);
-            by_id.entry(p.id).or_insert(i as u32);
+        for (i, p) in (0..).zip(points.iter()) {
+            by_id.entry(p.id).or_insert(i);
         }
         PointIndex {
-            cells,
+            keys,
+            starts,
+            members: order.into_iter().map(|(_, i)| i).collect(),
             by_id,
             source: Arc::clone(points),
         }
@@ -222,6 +242,11 @@ impl PointIndex {
         Arc::ptr_eq(&self.source, points)
     }
 
+    /// Whether no two points share an id (so [`PointIndex::of_id`] finds every point by its id).
+    pub fn ids_unique(&self) -> bool {
+        self.by_id.len() == self.source.len()
+    }
+
     /// The index of the point with this id.
     pub fn of_id(&self, id: u32) -> Option<usize> {
         self.by_id.get(&id).map(|&i| i as usize)
@@ -229,17 +254,26 @@ impl PointIndex {
 
     /// Indices of the points in `b` (and a few just outside it); none when `b` spans too many cells.
     pub fn within(&self, b: &Bounds) -> impl Iterator<Item = u32> + '_ {
+        self.try_within(b).into_iter().flatten()
+    }
+
+    /// Indices of the points in `b` (and a few just outside it), or None when `b` spans too many
+    /// cells to look up one by one (the caller scans every point instead).
+    pub fn try_within(&self, b: &Bounds) -> Option<impl Iterator<Item = u32> + use<'_>> {
         let (x0, x1, y0, y1) = (cell(b.min_x), cell(b.max_x), cell(b.min_y), cell(b.max_y));
         let span = i64::from(x1 - x0 + 1) * i64::from(y1 - y0 + 1);
-        let (x1, y1) = if span > 4000 {
-            (x0 - 1, y0 - 1)
-        } else {
-            (x1, y1)
-        };
-        (x0..=x1)
-            .flat_map(move |x| (y0..=y1).filter_map(move |y| self.cells.get(&(x, y))))
-            .flatten()
-            .copied()
+        if span > 4000 {
+            return None;
+        }
+        let cells = (x0..=x1).flat_map(move |x| {
+            let from = self.keys.partition_point(|k| *k < (x, y0));
+            let to = self.keys.partition_point(|k| *k <= (x, y1));
+            from..to
+        });
+        Some(cells.flat_map(move |c| {
+            let (from, to) = (self.starts[c] as usize, self.starts[c + 1] as usize);
+            self.members[from..to].iter().copied()
+        }))
     }
 }
 

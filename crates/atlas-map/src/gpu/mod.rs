@@ -80,7 +80,7 @@ struct Drawn {
     dim: bool,
     palette: crate::palette::MapPalette,
     hovered: Option<crate::layout::Hit>,
-    layout: crate::layout::FrameLayout,
+    layout: std::rc::Rc<crate::layout::FrameLayout>,
 }
 
 impl Drawn {
@@ -89,7 +89,7 @@ impl Drawn {
         camera: crate::camera::Camera,
         slot: Slot,
         target: (u32, u32),
-        layout: crate::layout::FrameLayout,
+        layout: std::rc::Rc<crate::layout::FrameLayout>,
     ) -> Drawn {
         let s = &model.scene;
         Drawn {
@@ -132,8 +132,8 @@ impl Drawn {
             && self.dim == o.dim
             && self.palette == o.palette
             && self.hovered == o.hovered
-            && self.layout.marks == o.layout.marks
-            && self.layout.markers == o.layout.markers
+            && (std::rc::Rc::ptr_eq(&self.layout, &o.layout)
+                || (self.layout.marks == o.layout.marks && self.layout.markers == o.layout.markers))
     }
 }
 
@@ -191,7 +191,13 @@ impl MapRenderer {
             f64::from(slot.rect[3] / slot.scale),
         );
         let layout = model.layout();
-        let drawn = Drawn::of(model, camera, slot, target_size, layout.clone());
+        let drawn = Drawn::of(
+            model,
+            camera,
+            slot,
+            target_size,
+            std::rc::Rc::clone(&layout),
+        );
         let resting = !self.moving && !model.is_moving() && model.marks_settled();
         if resting && self.visible.is_some() && self.drawn.as_ref().is_some_and(|d| d.same(&drawn))
         {

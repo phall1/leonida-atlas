@@ -10,13 +10,13 @@
 //! showed keeps its room ahead of newcomers, so blips do not take turns while the map pans) and
 //! fades each mark in and out, a blip turning into a dot through nothing.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::Arc;
 
 use crate::camera::Camera;
 use crate::layout::MarkerLayout;
-use crate::scene::{MapPoint, MapScene};
+use crate::scene::{MapPoint, MapScene, PointIndex};
 use crate::style::{is_blip, point_radius, tier_zoom};
 
 /// How a place draws this view.
@@ -65,18 +65,32 @@ struct Taken {
 }
 
 impl Taken {
-    /// A grid of `cell`-px squares over a `w` × `h` view and `MARGIN` px round it.
-    fn new(cell: f64, w: f64, h: f64) -> Taken {
+    /// An empty grid; [`Taken::reset`] sizes it before use.
+    fn empty() -> Taken {
+        Taken {
+            cell: 1.0,
+            origin: [0.0; 2],
+            cols: 0,
+            rows: 0,
+            cells: Vec::new(),
+        }
+    }
+
+    /// Empties the grid and lays it out as `cell`-px squares over a `w` × `h` view and `MARGIN`
+    /// px round it, keeping the cells' allocations.
+    fn reset(&mut self, cell: f64, w: f64, h: f64) {
         const MARGIN: f64 = 32.0;
         let cols = (((w + 2.0 * MARGIN) / cell).ceil() as i64).clamp(1, 4096);
         let rows = (((h + 2.0 * MARGIN) / cell).ceil() as i64).clamp(1, 4096);
-        Taken {
+        *self = Taken {
             cell,
             origin: [-MARGIN, -MARGIN],
             cols,
             rows,
-            cells: vec![Vec::new(); (cols * rows) as usize],
-        }
+            cells: std::mem::take(&mut self.cells),
+        };
+        self.cells.resize_with((cols * rows) as usize, Vec::new);
+        self.cells.iter_mut().for_each(Vec::clear);
     }
 
     /// The cell under `at`, unclamped.
@@ -162,11 +176,39 @@ enum Class {
 }
 
 struct Candidate {
+    /// The order it is placed in: class, tier, layer and whether it showed last frame packed in
+    /// one word, then its distance from the centre (8 px steps), its id and its index.
+    rank: (u32, u32, u32, u32),
     i: usize,
     at: [f64; 2],
     zoom: f64,
     class: Class,
 }
+
+/// Placement's working memory, kept from one view to the next so that placing allocates
+/// nothing but the marks it returns.
+pub struct PlaceScratch {
+    candidates: Vec<Candidate>,
+    result_ids: HashSet<u32, CellHash>,
+    blips: Taken,
+    dots: Taken,
+    per_cell: HashMap<(i64, i64), usize, CellHash>,
+}
+
+impl Default for PlaceScratch {
+    fn default() -> Self {
+        PlaceScratch {
+            candidates: Vec::new(),
+            result_ids: HashSet::default(),
+            blips: Taken::empty(),
+            dots: Taken::empty(),
+            per_cell: HashMap::default(),
+        }
+    }
+}
+
+/// Places draw this far past the view's edges (CSS px), so they do not pop in at the edge.
+const SCREEN_MARGIN: f64 = 24.0;
 
 /// Decides every place's mark for this view; `last` is last frame's (empty for none). Results
 /// (`results`) keep their own marks clear.
@@ -176,22 +218,47 @@ pub fn place(
     results: &MarkerLayout,
     last: &[PlaceMark],
 ) -> Vec<PlaceMark> {
+    place_with(
+        &mut PlaceScratch::default(),
+        scene,
+        None,
+        camera,
+        results,
+        last,
+    )
+}
+
+/// [`place`], reusing `scratch` and looking places up in `index` (the grid of
+/// `scene.points`) instead of visiting every one: only places near the view can draw.
+pub fn place_with(
+    scratch: &mut PlaceScratch,
+    scene: &MapScene,
+    index: Option<&PointIndex>,
+    camera: &Camera,
+    results: &MarkerLayout,
+    last: &[PlaceMark],
+) -> Vec<PlaceMark> {
     let mut marks = vec![PlaceMark::None; scene.points.len()];
     let p = camera.projector();
     let (w, h) = (camera.width, camera.height);
-    let on_screen =
-        |s: [f64; 2]| s[0] > -24.0 && s[1] > -24.0 && s[0] < w + 24.0 && s[1] < h + 24.0;
-    let result_ids: std::collections::HashSet<u32, CellHash> =
-        scene.markers.iter().map(|m| m.id).collect();
-    let mut candidates: Vec<Candidate> = Vec::new();
-    for (i, pt) in scene.points.iter().enumerate() {
+    let was = |i: usize| last.get(i).copied().unwrap_or_default();
+    let PlaceScratch {
+        candidates,
+        result_ids,
+        blips,
+        dots,
+        per_cell,
+    } = scratch;
+    result_ids.clear();
+    result_ids.extend(scene.markers.iter().map(|m| m.id));
+    candidates.clear();
+    let (cx, cy) = (w / 2.0, h / 2.0);
+    let flat = camera.pitch <= 0.01;
+    let mut consider = |i: usize| {
+        let pt: &MapPoint = &scene.points[i];
         if !scene.shows_layer(pt.layer) {
-            continue;
+            return;
         }
-        let Some(at) = p.project(pt.x, pt.y, 0.0).filter(|s| on_screen(*s)) else {
-            continue;
-        };
-        let zoom = place_zoom(camera, &p, pt.x, pt.y);
         let class = if scene.selected == Some(pt.id) {
             Class::Selected
         } else if result_ids.contains(&pt.id) {
@@ -199,30 +266,70 @@ pub fn place(
         } else {
             Class::Place
         };
-        let shows = zoom >= tier_zoom(pt.priority, scene.is_early(pt.layer))
-            && zoom >= camera.zoom - HORIZON;
-        if class != Class::Place || shows {
-            candidates.push(Candidate { i, at, zoom, class });
+        let tier = tier_zoom(pt.priority, scene.is_early(pt.layer));
+        // Flat, every place is at the camera's zoom: a tier not yet shown needs no projecting.
+        if class == Class::Place && flat && camera.zoom < tier {
+            return;
         }
+        let Some(at) = p.project(pt.x, pt.y, 0.0).filter(|s| {
+            s[0] > -SCREEN_MARGIN
+                && s[1] > -SCREEN_MARGIN
+                && s[0] < w + SCREEN_MARGIN
+                && s[1] < h + SCREEN_MARGIN
+        }) else {
+            return;
+        };
+        let zoom = place_zoom(camera, &p, pt.x, pt.y);
+        let shows = zoom >= tier && zoom >= camera.zoom - HORIZON;
+        if class != Class::Place || shows {
+            // The selection and results, then highlights before detail, the layer list's order
+            // within a tier, what showed last frame ahead of newcomers, then the nearest the
+            // centre (and the id, then the index, so the order is total).
+            let head = (class as u32) << 24
+                | u32::from(pt.priority) << 16
+                | u32::from(pt.layer) << 8
+                | (255 - u32::from(was(i) as u8));
+            let near = (((at[0] - cx).powi(2) + (at[1] - cy).powi(2)).sqrt() / 8.0) as u32;
+            candidates.push(Candidate {
+                rank: (head, near, pt.id, i as u32),
+                i,
+                at,
+                zoom,
+                class,
+            });
+        }
+    };
+    let index = index.filter(|ix| ix.is_for(&scene.points));
+    // Flat and zoomed out past every tier, no place shows on its own: only the selection and
+    // the results can, and the index finds them by id.
+    let early_shown = scene.early & scene.layers != 0;
+    let first_tier = (0..=3)
+        .map(|t| tier_zoom(t, false))
+        .fold(f64::INFINITY, f64::min);
+    let forced_only = flat && !early_shown && camera.zoom < first_tier;
+    match index {
+        Some(ix) if forced_only && ix.ids_unique() => {
+            let mut wanted: Vec<usize> = scene
+                .selected
+                .into_iter()
+                .chain(scene.markers.iter().map(|m| m.id))
+                .filter_map(|id| ix.of_id(id))
+                .collect();
+            wanted.sort_unstable();
+            wanted.dedup();
+            wanted.into_iter().for_each(&mut consider);
+        }
+        // Only places in the view's footprint (and its margin) can be on screen.
+        Some(ix) => match ix.try_within(&camera.footprint(SCREEN_MARGIN + 8.0)) {
+            Some(cells) => cells.for_each(|i| consider(i as usize)),
+            None => (0..scene.points.len()).for_each(&mut consider),
+        },
+        None => (0..scene.points.len()).for_each(&mut consider),
     }
-    let was = |i: usize| last.get(i).copied().unwrap_or_default();
-    let (cx, cy) = (w / 2.0, h / 2.0);
-    // The selection and results, then highlights before detail, the layer list's order within
-    // a tier, what showed last frame ahead of newcomers, then the nearest the centre.
-    candidates.sort_by_cached_key(|c| {
-        let pt: &MapPoint = &scene.points[c.i];
-        (
-            c.class,
-            pt.priority,
-            pt.layer,
-            std::cmp::Reverse(was(c.i) as u8),
-            (((c.at[0] - cx).powi(2) + (c.at[1] - cy).powi(2)).sqrt() / 8.0) as u32,
-            pt.id,
-        )
-    });
-    let mut blips = Taken::new(32.0, w, h);
-    let mut dots = Taken::new(16.0, w, h);
-    let mut per_cell: HashMap<(i64, i64), usize, CellHash> = HashMap::default();
+    candidates.sort_unstable_by_key(|c| c.rank);
+    blips.reset(32.0, w, h);
+    dots.reset(16.0, w, h);
+    per_cell.clear();
     // The density grid is fixed to the ground (at the centre's scale), so a pan does not move
     // places from one cell to another and make blips take turns.
     let ground_cell = BLIP_CELL / camera.scale();
@@ -234,7 +341,7 @@ pub fn place(
         )
     };
     let mut reserved = false;
-    for c in &candidates {
+    for c in candidates.iter() {
         if c.class == Class::Place && !reserved {
             // Results' own marks: after the results' places, before everything else.
             reserved = true;
@@ -284,6 +391,11 @@ pub struct PlaceFades {
     alpha: Vec<f32>,
     last: Option<f64>,
     primed: bool,
+    /// Whether a mark is still fading (kept up to date by `update` and `advance`, so asking is
+    /// free every frame).
+    fading: bool,
+    /// Changes whenever what a place shows (its mark or its fade) may have changed.
+    version: u64,
 }
 
 impl PlaceFades {
@@ -307,6 +419,7 @@ impl PlaceFades {
             self.shown = vec![PlaceMark::None; marks.len()];
             self.alpha = vec![0.0; marks.len()];
             self.primed = false;
+            self.version += 1;
         }
         if !self.primed && marks.iter().any(|m| *m != PlaceMark::None) {
             self.primed = true;
@@ -315,8 +428,13 @@ impl PlaceFades {
                 .iter()
                 .map(|m| if *m == PlaceMark::None { 0.0 } else { 1.0 })
                 .collect();
+            self.version += 1;
         }
-        self.target = marks;
+        if self.target != marks {
+            self.target = marks;
+            self.version += 1;
+        }
+        self.fading = self.any_fading();
     }
 
     /// What place `i` draws as now and how far it has faded in.
@@ -327,8 +445,23 @@ impl PlaceFades {
         )
     }
 
+    /// What every place draws as now and how far each has faded in, by point index.
+    pub fn states(&self) -> (&[PlaceMark], &[f32]) {
+        (&self.shown, &self.alpha)
+    }
+
+    /// A number that changes whenever what a place draws may have changed: the same number,
+    /// the same [`PlaceFades::states`].
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
     /// Whether any mark is still fading.
     pub fn fading(&self) -> bool {
+        self.fading
+    }
+
+    fn any_fading(&self) -> bool {
         self.target
             .iter()
             .zip(&self.shown)
@@ -339,11 +472,15 @@ impl PlaceFades {
     /// Moves every mark toward its target to `now` (seconds); true while one is still fading.
     pub fn advance(&mut self, now: f64) -> bool {
         let last = self.last.replace(now).unwrap_or(now);
+        if !self.fading {
+            return false;
+        }
         let dt = match now - last {
             dt if dt > 0.1 => 1.0 / 60.0,
             dt => dt.max(0.0),
         };
         let step = (dt / FADE_SECONDS) as f32;
+        let mut fading = false;
         for ((t, s), a) in self
             .target
             .iter()
@@ -353,15 +490,19 @@ impl PlaceFades {
             if t == s {
                 if *t != PlaceMark::None {
                     *a = (*a + step).min(1.0);
+                    fading |= *a < 1.0;
                 }
             } else {
                 *a = (*a - step).max(0.0);
                 if *a <= 0.0 {
                     *s = *t;
                 }
+                fading |= *t != *s || (*t != PlaceMark::None && *a < 1.0);
             }
         }
-        self.fading()
+        self.fading = fading;
+        self.version += 1;
+        fading
     }
 }
 
@@ -509,6 +650,31 @@ mod tests {
         assert_eq!(at(12.4), vec![PlaceMark::Dot, PlaceMark::None]);
         assert_eq!(at(13.5)[0], PlaceMark::Blip);
         assert_eq!(at(14.6)[1], PlaceMark::Dot);
+    }
+
+    #[test]
+    fn the_fades_version_moves_only_when_a_mark_may_change() {
+        let pts: Arc<[MapPoint]> = vec![point(1, 0.0, 0.0, 0, 0), point(2, 9.0, 0.0, 0, 0)].into();
+        let mut f = PlaceFades::default();
+        f.update(&pts, vec![PlaceMark::Blip, PlaceMark::None]);
+        let v = f.version();
+        assert!(!f.fading(), "the first marks show at once");
+        // The same marks again (a pan that changes nothing), and time passing at rest.
+        f.update(&pts, vec![PlaceMark::Blip, PlaceMark::None]);
+        assert!(!f.advance(0.5));
+        assert_eq!(f.version(), v);
+        // A new mark fades in: the version moves while it does, then rests.
+        f.update(&pts, vec![PlaceMark::Blip, PlaceMark::Dot]);
+        assert!(f.fading());
+        assert_ne!(f.version(), v);
+        let mut t = 0.5;
+        while f.advance(t) {
+            t += 1.0 / 60.0;
+        }
+        assert_eq!(f.states().0, &[PlaceMark::Blip, PlaceMark::Dot]);
+        let rested = f.version();
+        assert!(!f.advance(t + 1.0));
+        assert_eq!(f.version(), rested);
     }
 
     #[test]

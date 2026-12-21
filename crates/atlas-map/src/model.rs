@@ -266,6 +266,10 @@ pub struct MapModel {
     places: RefCell<PlaceFades>,
     /// The last layout and what it was placed from.
     layout_memo: RefCell<Option<LayoutMemo>>,
+    /// Placement's buffers, kept between views.
+    place_scratch: RefCell<places::PlaceScratch>,
+    /// The last labels placed and what they were placed from.
+    labels_memo: RefCell<Option<LabelsMemo>>,
 }
 
 /// Everything [`MapModel::layout`] reads besides last frame's marks.
@@ -305,7 +309,39 @@ impl LayoutKey {
 #[derive(Clone, Debug)]
 struct LayoutMemo {
     key: LayoutKey,
-    layout: FrameLayout,
+    layout: Rc<FrameLayout>,
+}
+
+/// Everything [`labels::layout`] reads: the layout (which carries the camera, points and
+/// results it was placed for), the camera, the area names, the faces and what showed last.
+struct LabelsKey {
+    layout: Rc<FrameLayout>,
+    camera: Camera,
+    points: Arc<[crate::scene::MapPoint]>,
+    regions: Arc<[crate::scene::MapRegion]>,
+    dim: bool,
+    fonts: crate::fonts::MapFonts,
+    font_epoch: u64,
+    shown: u64,
+}
+
+impl LabelsKey {
+    fn same(&self, o: &LabelsKey) -> bool {
+        Rc::ptr_eq(&self.layout, &o.layout)
+            && self.camera == o.camera
+            && Arc::ptr_eq(&self.points, &o.points)
+            && Arc::ptr_eq(&self.regions, &o.regions)
+            && self.dim == o.dim
+            && self.fonts == o.fonts
+            && self.font_epoch == o.font_epoch
+            && self.shown == o.shown
+    }
+}
+
+/// Labels placed and what they were placed from.
+struct LabelsMemo {
+    key: LabelsKey,
+    placed: Vec<Label>,
 }
 
 impl Default for MapModel {
@@ -337,6 +373,8 @@ impl MapModel {
             labels: RefCell::default(),
             places: RefCell::default(),
             layout_memo: RefCell::default(),
+            place_scratch: RefCell::default(),
+            labels_memo: RefCell::default(),
         }
     }
 
@@ -369,26 +407,29 @@ impl MapModel {
     /// layout. Placing again from its own marks would let a crowd's blips trade places on every
     /// call (a newcomer needs more room than a blip that showed), and the marks would fade back
     /// and forth for as long as the map stood still.
-    pub fn layout(&self) -> FrameLayout {
+    pub fn layout(&self) -> Rc<FrameLayout> {
         let key = LayoutKey::of(&self.scene, &self.camera);
         if let Some(memo) = self.layout_memo.borrow().as_ref()
             && memo.key.same(&key)
         {
-            return memo.layout.clone();
+            return Rc::clone(&memo.layout);
         }
+        let index = self.index();
         let mut fades = self.places.borrow_mut();
         let markers = markers(&self.scene, &self.camera);
-        let marks = places::place(
+        let marks = places::place_with(
+            &mut self.place_scratch.borrow_mut(),
             &self.scene,
+            Some(&index),
             &self.camera,
             &markers,
             fades.targets(&self.scene.points),
         );
         fades.update(&self.scene.points, marks.clone());
-        let layout = FrameLayout { markers, marks };
+        let layout = Rc::new(FrameLayout { markers, marks });
         *self.layout_memo.borrow_mut() = Some(LayoutMemo {
             key,
-            layout: layout.clone(),
+            layout: Rc::clone(&layout),
         });
         layout
     }
@@ -403,17 +444,52 @@ impl MapModel {
         self.places.borrow().state(i)
     }
 
+    /// How every place draws now, by point index (`PlaceFades::states`), with a version that
+    /// changes whenever they may have.
+    pub fn with_place_states<R>(
+        &self,
+        f: impl FnOnce(u64, &[places::PlaceMark], &[f32]) -> R,
+    ) -> R {
+        let fades = self.places.borrow();
+        let (shown, alpha) = fades.states();
+        f(fades.version(), shown, alpha)
+    }
+
     /// The labels to draw this frame: placed (keeping last frame's where they still fit) and
     /// fading in or out.
-    pub fn labels(&self, layout: &FrameLayout) -> Vec<Label> {
+    ///
+    /// Placing is skipped when nothing it reads has changed since the last call (a typed key,
+    /// a hovered row or an idle redraw over a still map): the same inputs place the same labels.
+    pub fn labels(&self, layout: &Rc<FrameLayout>) -> Vec<Label> {
         let mut fades = self.labels.borrow_mut();
-        let placed = labels::layout(
-            &self.scene,
-            &self.index(),
-            &self.camera,
-            layout,
-            Some(&fades),
-        );
+        let key = LabelsKey {
+            layout: Rc::clone(layout),
+            camera: self.camera,
+            points: Arc::clone(&self.scene.points),
+            regions: Arc::clone(&self.scene.regions),
+            dim: self.scene.dim,
+            fonts: self.scene.fonts,
+            font_epoch: rune::text::font_epoch(),
+            shown: fades.generation(),
+        };
+        let mut memo = self.labels_memo.borrow_mut();
+        let placed = match memo.as_ref() {
+            Some(m) if m.key.same(&key) => m.placed.clone(),
+            _ => {
+                let placed = labels::layout(
+                    &self.scene,
+                    &self.index(),
+                    &self.camera,
+                    layout,
+                    Some(&fades),
+                );
+                *memo = Some(LabelsMemo {
+                    key,
+                    placed: placed.clone(),
+                });
+                placed
+            }
+        };
         fades.update(placed, &self.camera)
     }
 
