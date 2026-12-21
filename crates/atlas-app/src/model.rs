@@ -1543,7 +1543,10 @@ mod tests {
         }) else {
             return;
         };
-        let at = Point { x: -1191.0, y: 702.0 };
+        let at = Point {
+            x: -1191.0,
+            y: 702.0,
+        };
         s.see_in_3d(at);
         assert_eq!(s.mode, Mode::World);
         let url = s.url.clone().expect("a URL").0;

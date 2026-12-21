@@ -259,17 +259,24 @@ pub(super) fn chapter_tag(k: K, chapter: Option<u32>, status: &str) -> Option<El
 }
 
 /// The card's actions: the one primary and Share on the first line, the quiet ones under it.
+/// Without a primary, the quiet ones and Share share one line.
 fn actions(primary: Option<El>, share: El, secondary: Vec<El>) -> El {
-    let mut first = row().w_full().px(16.0).gap(8.0);
-    match primary {
-        Some(p) => first = first.child(p.grow(1.0)),
-        None => first = first.child(el().grow(1.0)),
-    }
-    first = first.child(share);
+    let line = || row().w_full().px(16.0).gap(8.0);
+    let Some(primary) = primary else {
+        let mut only = line();
+        if secondary.is_empty() {
+            only = only.child(el().grow(1.0));
+        }
+        for b in secondary {
+            only = only.child(b.grow(1.0));
+        }
+        return only.child(share);
+    };
+    let first = line().child(primary.grow(1.0)).child(share);
     if secondary.is_empty() {
         return first;
     }
-    let mut second = row().w_full().px(16.0).gap(8.0);
+    let mut second = line();
     for b in secondary {
         second = second.child(b.grow(1.0));
     }
@@ -740,6 +747,8 @@ pub(super) fn entity_card(s: &State, k: K, d: &EntityDetail) -> El {
             k,
             linked(d)
                 .into_iter()
+                // A record already listed as one of its places ("Andrew Node's Thrax") once.
+                .filter(|l| !places.iter().any(|p| p.name == l.name && p.name != e.name))
                 .map(|l| (l.id.clone(), l.name.clone(), l.kind.clone()))
                 .collect(),
         ),
@@ -749,7 +758,18 @@ pub(super) fn entity_card(s: &State, k: K, d: &EntityDetail) -> El {
     card(head, parts)
 }
 
-/// Where "See in 3D" frames an entity: its only place, else the middle of its places.
+/// Where "See in 3D" frames an entity: the middle of its biggest area of spawns (so it opens
+/// among buildings, not over the sea between two areas), else of its places.
+fn see_in_3d_at(name: &str, places: &[format::EntityPlace]) -> Option<Point> {
+    let (groups, _) = place_groups(name, places);
+    let biggest = groups.into_iter().max_by_key(|g| g.places.len());
+    match biggest {
+        Some(g) => centre_of(&g.places),
+        None => centre_of(places),
+    }
+}
+
+/// The middle of some places.
 fn centre_of(places: &[format::EntityPlace]) -> Option<Point> {
     if places.is_empty() {
         return None;
@@ -821,7 +841,7 @@ pub(super) fn entity_actions(
             .on_press(move |s: &mut State| s.toggle_pick(&id)),
         );
     }
-    if let Some(at) = centre_of(places) {
+    if let Some(at) = see_in_3d_at(&e.name, places) {
         quiet.push(see_in_3d(k, "entity", at));
     }
     actions(
