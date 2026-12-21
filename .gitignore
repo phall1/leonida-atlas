@@ -10,3 +10,5 @@ data/atlas.db
 public/downloads
 /target
 data/world/3d
+.wrangler
+crates/atlas-worker/build
