@@ -3,6 +3,11 @@
 # static/ files, the data bundle and basemap (dist/data, built when missing) and the 3D world
 # (dist/3d, copied from data/world/3d). Run from the repository root.
 #
+# The shell step (atlas-shell) names what the page loads by content hash (app.<hash>.js,
+# app_bg.<hash>.wasm, data/atlas.<hash>.bin, data/basemap.<hash>.bin), all cached for good, and
+# writes brotli-11 twins (<file>.br) of the wasm and the data packs that the Worker serves as is.
+# Brotli 11 takes a few minutes on the first build; unchanged files keep their twins.
+#
 #   crates/atlas-app/web.sh            release build, size preset
 #   crates/atlas-app/web.sh --dev      fast unoptimized build
 #   crates/atlas-app/web.sh --data     rebuild atlas.bin and basemap.bin too

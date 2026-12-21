@@ -433,6 +433,17 @@ fn fits_the_free_plan_and_cloudflare_limits() {
         text.contains("/app/snippets/*\n  Cache-Control: public, max-age=31536000, immutable\n"),
         "content-addressed app snippets are cached for good"
     );
+    for hashed in ["/app/app.*.js", "/app/app_bg.*.wasm", "/data/*.*.bin"] {
+        assert!(
+            text.contains(&format!(
+                "{hashed}\n  Cache-Control: public, max-age=31536000, immutable\n"
+            )),
+            "{hashed} is cached for good"
+        );
+    }
+    // Only the stable data URLs revalidate: a rule on `/data/*` would also match the hashed
+    // packs, and Cloudflare joins the values of a header set twice.
+    assert!(text.contains("/data/*\n  Access-Control-Allow-Origin: *\n\n"));
     for line in text
         .lines()
         .filter(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with('/'))
