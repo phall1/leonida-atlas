@@ -5,7 +5,7 @@ The whole product becomes static files and one stateless Worker.
 - **Client:** one Rust/Rune wasm app on WebGPU (`crates/atlas-app`). It does the 2D map, the 3D world, search, sheets, filters and the planner. All queries run in the browser against a compact data bundle.
 - **Agent surface:** a stateless Rust Worker (`crates/atlas-worker`, workers-rs) answers `/api/v1/*` and `/mcp` with the same query engine. It reads the bundle from the static assets (`env.ASSETS`). There is no Durable Object, no SQLite and no Alchemy. Everything else (HTML/Markdown pages, llms.txt, sitemaps, openapi.json, `/.well-known/*`, downloads) is prerendered at build time by `crates/atlas-site`.
 - **Hosting:** `wrangler.jsonc` serves a static assets directory, and the Worker runs only for `/api/*` and `/mcp*` (`run_worker_first` limited to those paths). Static requests are free and unmetered. The Worker fits the free tier.
-- **Data pipeline:** stays Bun/TypeScript under `pipeline/` (scrapers, knowledge, buildings, basemap, world tiles). It writes `data/`. Rust starts at `data/`.
+- **Data pipeline:** stays Bun/TypeScript under `pipeline/` (scrapers, knowledge, buildings, basemap, world tiles). It writes `data/`. Rust starts at `data/`. Outputs: `data/atlas.json`, `data/roads.json`, `data/basemap/*.geojson` + `meta.json`, `data/world/map/{lo,hi,ids}.*.bin` + `meta.json` (2D packs), and `data/world/3d/` (3D tiles, gitignored, made by `bun run world:build`). `bun run pipeline:check` validates it.
 
 ## Toolchain
 
