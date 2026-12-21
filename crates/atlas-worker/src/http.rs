@@ -15,7 +15,10 @@ pub struct Incoming {
 
 impl Incoming {
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+        self.headers
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
     }
 
     pub fn is_read(&self) -> bool {
@@ -36,7 +39,11 @@ pub const MARKDOWN: &str = "text/markdown; charset=utf-8";
 
 impl Reply {
     pub fn empty(status: u16) -> Reply {
-        Reply { status, headers: Vec::new(), body: String::new() }
+        Reply {
+            status,
+            headers: Vec::new(),
+            body: String::new(),
+        }
     }
 
     pub fn json(status: u16, body: String) -> Reply {
@@ -56,7 +63,10 @@ impl Reply {
     }
 
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+        self.headers
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
     }
 }
 
@@ -127,7 +137,9 @@ fn hex_pair(pair: Option<&[u8]>) -> Option<u8> {
 
 /// The TypeScript test: `/\btext\/markdown\b/` on the Accept header.
 pub fn wants_markdown(request: &Incoming) -> bool {
-    request.header("accept").is_some_and(|accept| accept.contains("text/markdown"))
+    request
+        .header("accept")
+        .is_some_and(|accept| accept.contains("text/markdown"))
 }
 
 /// Identifies the code that shapes responses. Set `ATLAS_WORKER_REVISION`
@@ -148,9 +160,14 @@ pub fn etag(bundle_sha256: &str, markdown: bool) -> String {
 
 /// `If-None-Match` with weak comparison: any listed tag, or `*`.
 pub fn not_modified(request: &Incoming, etag: &str) -> bool {
-    let Some(header) = request.header("if-none-match") else { return false };
+    let Some(header) = request.header("if-none-match") else {
+        return false;
+    };
     let wanted = opaque(etag);
-    header.split(',').map(str::trim).any(|tag| tag == "*" || opaque(tag) == wanted)
+    header
+        .split(',')
+        .map(str::trim)
+        .any(|tag| tag == "*" || opaque(tag) == wanted)
 }
 
 fn opaque(tag: &str) -> &str {
@@ -162,15 +179,33 @@ mod tests {
     use super::*;
 
     fn get(headers: &[(&str, &str)]) -> Incoming {
-        let headers = headers.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-        Incoming { method: "GET".into(), path: "/api/types".into(), headers, ..Incoming::default() }
+        let headers = headers
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        Incoming {
+            method: "GET".into(),
+            path: "/api/types".into(),
+            headers,
+            ..Incoming::default()
+        }
     }
 
     #[test]
     fn query_pairs_follow_url_search_params() {
         let pairs = query_pairs("q=sea+side&x=-1.5&&where=speed%3E%3D200&flag&bad=%zz&utf=%C3%A9");
-        let expect = [("q", "sea side"), ("x", "-1.5"), ("where", "speed>=200"), ("flag", ""), ("bad", "%zz"), ("utf", "é")];
-        let expect: Vec<(String, String)> = expect.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let expect = [
+            ("q", "sea side"),
+            ("x", "-1.5"),
+            ("where", "speed>=200"),
+            ("flag", ""),
+            ("bad", "%zz"),
+            ("utf", "é"),
+        ];
+        let expect: Vec<(String, String)> = expect
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
         assert_eq!(pairs, expect);
         assert_eq!(percent_decode("a%2Bb%"), "a+b%");
     }
@@ -181,7 +216,10 @@ mod tests {
         head.method = "HEAD".into();
         let reply = finish(&head, Reply::json(200, "{}".into()));
         assert_eq!(reply.header("access-control-allow-origin"), Some("*"));
-        assert_eq!(reply.header("access-control-allow-methods"), Some("GET, HEAD, POST, OPTIONS"));
+        assert_eq!(
+            reply.header("access-control-allow-methods"),
+            Some("GET, HEAD, POST, OPTIONS")
+        );
         assert!(reply.body.is_empty());
         assert_eq!(finish(&get(&[]), Reply::json(200, "{}".into())).body, "{}");
     }
@@ -193,15 +231,24 @@ mod tests {
         assert!(tag.starts_with("W/\"8846cf636ecb68dd-"));
         assert_ne!(tag, etag(sha, true));
         assert!(not_modified(&get(&[("if-none-match", &tag)]), &tag));
-        assert!(not_modified(&get(&[("if-none-match", &format!("\"x\", {}", &tag[2..]))]), &tag));
+        assert!(not_modified(
+            &get(&[("if-none-match", &format!("\"x\", {}", &tag[2..]))]),
+            &tag
+        ));
         assert!(not_modified(&get(&[("if-none-match", "*")]), &tag));
-        assert!(!not_modified(&get(&[("if-none-match", "W/\"other\"")]), &tag));
+        assert!(!not_modified(
+            &get(&[("if-none-match", "W/\"other\"")]),
+            &tag
+        ));
         assert!(!not_modified(&get(&[]), &tag));
     }
 
     #[test]
     fn markdown_is_negotiated_from_accept() {
-        assert!(wants_markdown(&get(&[("accept", "text/markdown, application/json;q=0.5")])));
+        assert!(wants_markdown(&get(&[(
+            "accept",
+            "text/markdown, application/json;q=0.5"
+        )])));
         assert!(!wants_markdown(&get(&[("accept", "application/json")])));
         assert!(!wants_markdown(&get(&[])));
     }

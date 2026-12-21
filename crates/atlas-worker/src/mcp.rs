@@ -14,9 +14,9 @@
 //! the handshake never decode the bundle.
 
 use crate::http::{Incoming, Reply};
-use atlas_core::tools::{self, Tool, ToolError};
 use atlas_core::Atlas;
-use serde_json::{json, Map, Value};
+use atlas_core::tools::{self, Tool, ToolError};
+use serde_json::{Map, Value, json};
 
 pub const MODERN: &str = "2026-07-28";
 /// Session protocols, newest first; `initialize` falls back to the first.
@@ -50,12 +50,23 @@ struct Failure {
 }
 
 fn fail(status: u16, code: i64, message: impl Into<String>) -> Failure {
-    Failure { status, code, message: message.into(), data: None }
+    Failure {
+        status,
+        code,
+        message: message.into(),
+        data: None,
+    }
 }
 
 fn unsupported(version: &str) -> Failure {
-    let message = format!("Unsupported protocol version '{version}'; supported versions: {}", SUPPORTED.join(", "));
-    Failure { data: Some(json!({ "supported": SUPPORTED, "requested": version })), ..fail(400, UNSUPPORTED_VERSION, message) }
+    let message = format!(
+        "Unsupported protocol version '{version}'; supported versions: {}",
+        SUPPORTED.join(", ")
+    );
+    Failure {
+        data: Some(json!({ "supported": SUPPORTED, "requested": version })),
+        ..fail(400, UNSUPPORTED_VERSION, message)
+    }
 }
 
 fn mismatch(message: &str) -> Failure {
@@ -101,8 +112,18 @@ fn post(request: &Incoming, atlas: Option<&Atlas>, nonce: &str) -> Outcome {
     };
     let object = match message {
         Value::Object(object) => object,
-        Value::Array(batch) => return Err(error_reply(rejected_batch(request, batch.is_empty()), Value::Null)),
-        _ => return Err(error_reply(fail(200, INVALID_REQUEST, "Invalid Request"), Value::Null)),
+        Value::Array(batch) => {
+            return Err(error_reply(
+                rejected_batch(request, batch.is_empty()),
+                Value::Null,
+            ));
+        }
+        _ => {
+            return Err(error_reply(
+                fail(200, INVALID_REQUEST, "Invalid Request"),
+                Value::Null,
+            ));
+        }
     };
     let id = request_id(&object);
     let mode = select(request, &object).map_err(|f| error_reply(f, id.clone()))?;
@@ -122,24 +143,52 @@ fn post(request: &Incoming, atlas: Option<&Atlas>, nonce: &str) -> Outcome {
 
 /// Content-Type and Accept, checked before the body is read.
 fn transport(request: &Incoming) -> Result<(), Failure> {
-    if media_types(request.header("content-type")).first().map(String::as_str) != Some("application/json") {
-        return Err(fail(415, INVALID_REQUEST, "Content-Type must be application/json"));
+    if media_types(request.header("content-type"))
+        .first()
+        .map(String::as_str)
+        != Some("application/json")
+    {
+        return Err(fail(
+            415,
+            INVALID_REQUEST,
+            "Content-Type must be application/json",
+        ));
     }
     let accepted = media_types(request.header("accept"));
-    if !accepted.iter().any(|t| t == "application/json") || !accepted.iter().any(|t| t == "text/event-stream") {
-        return Err(fail(406, INVALID_REQUEST, "Accept header must include both application/json and text/event-stream"));
+    if !accepted.iter().any(|t| t == "application/json")
+        || !accepted.iter().any(|t| t == "text/event-stream")
+    {
+        return Err(fail(
+            406,
+            INVALID_REQUEST,
+            "Accept header must include both application/json and text/event-stream",
+        ));
     }
     Ok(())
 }
 
 fn media_types(header: Option<&str>) -> Vec<String> {
-    let Some(header) = header else { return Vec::new() };
-    header.split(',').map(|part| part.split(';').next().unwrap_or("").trim().to_ascii_lowercase()).collect()
+    let Some(header) = header else {
+        return Vec::new();
+    };
+    header
+        .split(',')
+        .map(|part| {
+            part.split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase()
+        })
+        .collect()
 }
 
 /// A body that is not JSON: header errors win over the parse error.
 fn unparsable(request: &Incoming) -> Failure {
-    if let Some(version) = request.header("mcp-protocol-version").filter(|v| !SUPPORTED.contains(v)) {
+    if let Some(version) = request
+        .header("mcp-protocol-version")
+        .filter(|v| !SUPPORTED.contains(v))
+    {
         return unsupported(version);
     }
     if request.header("mcp-protocol-version") != Some(MODERN)
@@ -157,7 +206,11 @@ fn rejected_batch(request: &Incoming, empty: bool) -> Failure {
     if let Err(failure) = session(request).and_then(|s| legacy_version(request, s)) {
         return failure;
     }
-    fail(400, INVALID_REQUEST, "JSON-RPC batches are not supported; send each message in its own POST request")
+    fail(
+        400,
+        INVALID_REQUEST,
+        "JSON-RPC batches are not supported; send each message in its own POST request",
+    )
 }
 
 fn request_id(object: &Map<String, Value>) -> Value {
@@ -169,15 +222,27 @@ fn request_id(object: &Map<String, Value>) -> Value {
 
 /// The session's protocol from `MCP-Session-Id`: `Ok(None)` without one, 404 for one this server never issued.
 fn session(request: &Incoming) -> Result<Option<&'static str>, Failure> {
-    let Some(id) = request.header("mcp-session-id") else { return Ok(None) };
-    let version = id.split_once('.').filter(|(_, rest)| !rest.is_empty()).and_then(|(v, _)| LEGACY.iter().find(|l| **l == v));
+    let Some(id) = request.header("mcp-session-id") else {
+        return Ok(None);
+    };
+    let version = id
+        .split_once('.')
+        .filter(|(_, rest)| !rest.is_empty())
+        .and_then(|(v, _)| LEGACY.iter().find(|l| **l == v));
     let unknown = "Unknown or expired MCP-Session-Id; send initialize without an MCP-Session-Id header to start a new session";
-    version.map(|v| Some(*v)).ok_or_else(|| fail(404, INVALID_REQUEST, unknown))
+    version
+        .map(|v| Some(*v))
+        .ok_or_else(|| fail(404, INVALID_REQUEST, unknown))
 }
 
 /// Checks `MCP-Protocol-Version` against the session, as `selectHttpSession` did.
-fn legacy_version(request: &Incoming, session: Option<&'static str>) -> Result<Option<&'static str>, Failure> {
-    let Some(header) = request.header("mcp-protocol-version") else { return Ok(session) };
+fn legacy_version(
+    request: &Incoming,
+    session: Option<&'static str>,
+) -> Result<Option<&'static str>, Failure> {
+    let Some(header) = request.header("mcp-protocol-version") else {
+        return Ok(session);
+    };
     if !SUPPORTED.contains(&header) {
         return Err(unsupported(header));
     }
@@ -213,7 +278,11 @@ fn select(request: &Incoming, object: &Map<String, Value>) -> Result<Mode, Failu
     legacy_version(request, session).map(Mode::Session)
 }
 
-fn modern(request: &Incoming, object: &Map<String, Value>, claim: Option<&Value>) -> Result<(), Failure> {
+fn modern(
+    request: &Incoming,
+    object: &Map<String, Value>,
+    claim: Option<&Value>,
+) -> Result<(), Failure> {
     let Some(header) = request.header("mcp-protocol-version") else {
         return Err(mismatch("MCP-Protocol-Version header is required"));
     };
@@ -222,13 +291,27 @@ fn modern(request: &Incoming, object: &Map<String, Value>, claim: Option<&Value>
     let claimed = claim.is_some();
     let claim = claim.and_then(Value::as_str);
     if !cancellation && claim.is_none() {
-        return Err(fail(400, INVALID_PARAMS, "Required request metadata is missing"));
+        return Err(fail(
+            400,
+            INVALID_PARAMS,
+            "Required request metadata is missing",
+        ));
     }
     if (!cancellation || claimed) && claim != Some(header) {
-        return Err(mismatch("MCP-Protocol-Version header does not match request metadata"));
+        return Err(mismatch(
+            "MCP-Protocol-Version header does not match request metadata",
+        ));
     }
-    if !cancellation && !meta(object).and_then(|m| m.get(META_CAPABILITIES)).is_some_and(Value::is_object) {
-        return Err(fail(400, INVALID_PARAMS, format!("{META_CAPABILITIES} request metadata is required")));
+    if !cancellation
+        && !meta(object)
+            .and_then(|m| m.get(META_CAPABILITIES))
+            .is_some_and(Value::is_object)
+    {
+        return Err(fail(
+            400,
+            INVALID_PARAMS,
+            format!("{META_CAPABILITIES} request metadata is required"),
+        ));
     }
     if header != MODERN {
         return Err(unsupported(header));
@@ -236,17 +319,26 @@ fn modern(request: &Incoming, object: &Map<String, Value>, claim: Option<&Value>
     modern_headers(request, object, method)
 }
 
-fn modern_headers(request: &Incoming, object: &Map<String, Value>, method: Option<&str>) -> Result<(), Failure> {
+fn modern_headers(
+    request: &Incoming,
+    object: &Map<String, Value>,
+    method: Option<&str>,
+) -> Result<(), Failure> {
     if method.is_none() || request.header("mcp-method") != method {
         return Err(mismatch("Mcp-Method header does not match request method"));
     }
     if method != Some("tools/call") {
         return Ok(());
     }
-    let name = object.get("params").and_then(|p| p.get("name")).and_then(Value::as_str);
+    let name = object
+        .get("params")
+        .and_then(|p| p.get("name"))
+        .and_then(Value::as_str);
     match (name, request.header("mcp-name")) {
         (Some(name), Some(header)) if name == header => Ok(()),
-        _ => Err(mismatch("Mcp-Name header does not match request parameters")),
+        _ => Err(mismatch(
+            "Mcp-Name header does not match request parameters",
+        )),
     }
 }
 
@@ -268,7 +360,12 @@ fn is_call(object: &Map<String, Value>) -> bool {
     str_field(object, "method").is_some() && object.get("id").is_some()
 }
 
-const MODERN_METHODS: [&str; 4] = ["server/discover", "tools/list", "tools/call", "notifications/cancelled"];
+const MODERN_METHODS: [&str; 4] = [
+    "server/discover",
+    "tools/list",
+    "tools/call",
+    "notifications/cancelled",
+];
 
 /// The checks after the protocol is known (`admitHttp`).
 fn admit(request: &Incoming, object: &Map<String, Value>, mode: &Mode) -> Result<(), Failure> {
@@ -278,15 +375,25 @@ fn admit(request: &Incoming, object: &Map<String, Value>, mode: &Mode) -> Result
     let method = str_field(object, "method");
     let has_session = request.header("mcp-session-id").is_some();
     if method == Some("initialize") && has_session {
-        return Err(fail(400, INVALID_REQUEST, "initialize must not include an MCP-Session-Id header"));
+        return Err(fail(
+            400,
+            INVALID_REQUEST,
+            "initialize must not include an MCP-Session-Id header",
+        ));
     }
     if method != Some("initialize") && !has_session && *mode != Mode::Modern {
-        return Err(fail(400, INVALID_REQUEST, "MCP-Session-Id header is required; send initialize to start a session"));
+        return Err(fail(
+            400,
+            INVALID_REQUEST,
+            "MCP-Session-Id header is required; send initialize to start a session",
+        ));
     }
     match method {
-        Some(method) if *mode == Mode::Modern && !MODERN_METHODS.contains(&method) => {
-            Err(fail(404, METHOD_NOT_FOUND, format!("Method not found: {method}")))
-        }
+        Some(method) if *mode == Mode::Modern && !MODERN_METHODS.contains(&method) => Err(fail(
+            404,
+            METHOD_NOT_FOUND,
+            format!("Method not found: {method}"),
+        )),
         _ => Ok(()),
     }
 }
@@ -309,10 +416,19 @@ struct Answer {
 }
 
 fn answer(result: Map<String, Value>) -> Result<Answer, Failure> {
-    Ok(Answer { result, session: None })
+    Ok(Answer {
+        result,
+        session: None,
+    })
 }
 
-fn dispatch(method: &str, params: &Value, mode: &Mode, atlas: Option<&Atlas>, nonce: &str) -> Result<Answer, Failure> {
+fn dispatch(
+    method: &str,
+    params: &Value,
+    mode: &Mode,
+    atlas: Option<&Atlas>,
+    nonce: &str,
+) -> Result<Answer, Failure> {
     let version = match mode {
         Mode::Modern => MODERN,
         Mode::Session(session) => session.unwrap_or(LEGACY[0]),
@@ -323,7 +439,11 @@ fn dispatch(method: &str, params: &Value, mode: &Mode, atlas: Option<&Atlas>, no
         "ping" if *mode != Mode::Modern => answer(Map::new()),
         "tools/list" => answer(list(version)),
         "tools/call" => call(params, version, atlas).and_then(answer),
-        _ => Err(fail(if *mode == Mode::Modern { 404 } else { 200 }, METHOD_NOT_FOUND, format!("Method not found: {method}"))),
+        _ => Err(fail(
+            if *mode == Mode::Modern { 404 } else { 200 },
+            METHOD_NOT_FOUND,
+            format!("Method not found: {method}"),
+        )),
     }
 }
 
@@ -358,19 +478,29 @@ fn discover() -> Map<String, Value> {
 
 fn initialize(params: &Value, nonce: &str) -> Answer {
     let offered = params.get("protocolVersion").and_then(Value::as_str);
-    let version = LEGACY.iter().copied().find(|v| Some(*v) == offered).unwrap_or(LEGACY[0]);
+    let version = LEGACY
+        .iter()
+        .copied()
+        .find(|v| Some(*v) == offered)
+        .unwrap_or(LEGACY[0]);
     let result = object(json!({
         "protocolVersion": version,
         "capabilities": capabilities(),
         "serverInfo": server_info(version),
         "instructions": INSTRUCTIONS,
     }));
-    Answer { result, session: Some((format!("{version}.{nonce}"), version)) }
+    Answer {
+        result,
+        session: Some((format!("{version}.{nonce}"), version)),
+    }
 }
 
 /// The tools as a protocol revision describes them.
 fn list(version: &str) -> Map<String, Value> {
-    let tools: Vec<Value> = tools::tools().iter().map(|tool| describe(tool, version)).collect();
+    let tools: Vec<Value> = tools::tools()
+        .iter()
+        .map(|tool| describe(tool, version))
+        .collect();
     let mut result = Map::new();
     if version == MODERN {
         result.insert("ttlMs".into(), json!(0));
@@ -382,7 +512,8 @@ fn list(version: &str) -> Map<String, Value> {
 
 fn describe(tool: &Tool, version: &str) -> Value {
     if version < "2025-06-18" {
-        return json!({ "name": tool.name, "description": tool.description, "inputSchema": tool.input_schema, "annotations": tool.annotations });
+        let input = legacy_input_schema(&tool.input_schema);
+        return json!({ "name": tool.name, "description": tool.description, "inputSchema": input, "annotations": tool.annotations });
     }
     let mut value = object(serde_json::to_value(tool).unwrap_or(Value::Null));
     if version != MODERN && !is_object_schema(&tool.output_schema) {
@@ -391,29 +522,64 @@ fn describe(tool: &Tool, version: &str) -> Value {
     Value::Object(value)
 }
 
+/// The 2025-03-26 tool schema has only `type`, `properties` and `required` at its root.
+fn legacy_input_schema(schema: &Value) -> Value {
+    let keep = ["type", "properties", "required"];
+    let root = schema
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| keep.contains(&key.as_str()));
+    Value::Object(root.map(|(k, v)| (k.clone(), v.clone())).collect())
+}
+
 /// Before 2026-07-28, `outputSchema` and `structuredContent` must be objects.
 fn is_object_schema(schema: &Value) -> bool {
     schema.get("type").and_then(Value::as_str) == Some("object")
 }
 
-fn call(params: &Value, version: &str, atlas: Option<&Atlas>) -> Result<Map<String, Value>, Failure> {
-    let name = params.get("name").and_then(Value::as_str).ok_or_else(|| fail(200, INVALID_PARAMS, "Invalid params: name is missing"))?;
+fn call(
+    params: &Value,
+    version: &str,
+    atlas: Option<&Atlas>,
+) -> Result<Map<String, Value>, Failure> {
+    let name = params
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| fail(200, INVALID_PARAMS, "Invalid params: name is missing"))?;
     if !tools::tools().iter().any(|tool| tool.name == name) {
-        return Err(fail(200, INVALID_PARAMS, format!("Tool '{name}' not found")));
+        return Err(fail(
+            200,
+            INVALID_PARAMS,
+            format!("Tool '{name}' not found"),
+        ));
     }
-    let atlas = atlas.ok_or_else(|| fail(503, INTERNAL_ERROR, "The atlas is not available; retry shortly"))?;
+    let atlas = atlas.ok_or_else(|| {
+        fail(
+            503,
+            INTERNAL_ERROR,
+            "The atlas is not available; retry shortly",
+        )
+    })?;
     let arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
     match tools::call(atlas, name, arguments) {
         Ok(value) => Ok(success(value, version)),
         Err(ToolError::Failure(body)) => Ok(tool_error(&atlas_core::wire::to_js_json(&body))),
         Err(ToolError::InvalidArguments(message)) => invalid_arguments(name, &message, version),
-        Err(ToolError::UnknownTool(_)) => Err(fail(200, INVALID_PARAMS, format!("Tool '{name}' not found"))),
+        Err(ToolError::UnknownTool(_)) => Err(fail(
+            200,
+            INVALID_PARAMS,
+            format!("Tool '{name}' not found"),
+        )),
     }
 }
 
 fn success(value: Value, version: &str) -> Map<String, Value> {
     let mut result = Map::new();
-    result.insert("content".into(), json!([{ "type": "text", "text": atlas_core::wire::to_js_json(&value) }]));
+    result.insert(
+        "content".into(),
+        json!([{ "type": "text", "text": atlas_core::wire::to_js_json(&value) }]),
+    );
     let structured = version == MODERN || (version >= "2025-06-18" && value.is_object());
     if structured {
         result.insert("structuredContent".into(), value);
@@ -427,7 +593,11 @@ fn tool_error(text: &str) -> Map<String, Value> {
 }
 
 /// From 2025-11-25 a bad argument is a tool error the model can read; before, a JSON-RPC error.
-fn invalid_arguments(name: &str, message: &str, version: &str) -> Result<Map<String, Value>, Failure> {
+fn invalid_arguments(
+    name: &str,
+    message: &str,
+    version: &str,
+) -> Result<Map<String, Value>, Failure> {
     let text = format!("Invalid parameters for tool '{name}': {message}");
     if version >= "2025-11-25" {
         Ok(tool_error(&text))
@@ -446,7 +616,9 @@ fn result_reply(mode: &Mode, id: &Value, answer: Answer) -> Reply {
     let body = json!({ "jsonrpc": "2.0", "id": id, "result": result });
     let reply = Reply::json(200, atlas_core::wire::to_js_json(&body));
     match answer.session {
-        Some((session, version)) => reply.with("mcp-session-id", &session).with("mcp-protocol-version", version),
+        Some((session, version)) => reply
+            .with("mcp-session-id", &session)
+            .with("mcp-protocol-version", version),
         None => with_version(reply, mode),
     }
 }
@@ -456,7 +628,10 @@ fn error_reply(failure: Failure, id: Value) -> Reply {
     if let Some(data) = failure.data {
         error["data"] = data;
     }
-    Reply::json(failure.status, atlas_core::wire::to_js_json(&json!({ "jsonrpc": "2.0", "id": id, "error": error })))
+    Reply::json(
+        failure.status,
+        atlas_core::wire::to_js_json(&json!({ "jsonrpc": "2.0", "id": id, "error": error })),
+    )
 }
 
 #[cfg(test)]
@@ -474,7 +649,13 @@ mod tests {
             all.push((name.to_string(), value.to_string()));
         }
         let headers = all;
-        let request = Incoming { method: "POST".into(), path: "/mcp".into(), headers, body: body.to_string(), ..Incoming::default() };
+        let request = Incoming {
+            method: "POST".into(),
+            path: "/mcp".into(),
+            headers,
+            body: body.to_string(),
+            ..Incoming::default()
+        };
         handle(&request, None, "nonce")
     }
 
@@ -486,7 +667,10 @@ mod tests {
         });
         let mut all = vec![("mcp-protocol-version", MODERN), ("mcp-method", method)];
         all.extend_from_slice(headers);
-        post(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }), &all)
+        post(
+            json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }),
+            &all,
+        )
     }
 
     fn body(reply: &Reply) -> Value {
@@ -499,24 +683,46 @@ mod tests {
 
     #[test]
     fn transport_rules() {
-        let get = Incoming { method: "GET".into(), path: "/mcp".into(), ..Incoming::default() };
+        let get = Incoming {
+            method: "GET".into(),
+            path: "/mcp".into(),
+            ..Incoming::default()
+        };
         let reply = handle(&get, None, "n");
         assert_eq!((reply.status, reply.header("allow")), (405, Some("POST")));
         let wrong_accept = post(json!({}), &[("accept", "application/json")]);
-        assert_eq!((wrong_accept.status, error_code(&wrong_accept)), (406, INVALID_REQUEST));
+        assert_eq!(
+            (wrong_accept.status, error_code(&wrong_accept)),
+            (406, INVALID_REQUEST)
+        );
         let wrong_type = post(json!({}), &[("content-type", "text/plain")]);
         assert_eq!(wrong_type.status, 415);
-        let batch = post(json!([{ "jsonrpc": "2.0", "id": 1, "method": "ping" }]), &[]);
+        let batch = post(
+            json!([{ "jsonrpc": "2.0", "id": 1, "method": "ping" }]),
+            &[],
+        );
         assert_eq!((batch.status, error_code(&batch)), (400, INVALID_REQUEST));
     }
 
     #[test]
     fn parse_errors_have_a_null_id() {
-        let headers = [ACCEPT, JSON_BODY].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-        let request = Incoming { method: "POST".into(), path: "/mcp".into(), headers, body: "{bad".into(), ..Incoming::default() };
+        let headers = [ACCEPT, JSON_BODY]
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        let request = Incoming {
+            method: "POST".into(),
+            path: "/mcp".into(),
+            headers,
+            body: "{bad".into(),
+            ..Incoming::default()
+        };
         let reply = handle(&request, None, "n");
         assert_eq!(reply.status, 200);
-        assert_eq!(reply.body, r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}"#);
+        assert_eq!(
+            reply.body,
+            r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}"#
+        );
     }
 
     #[test]
@@ -528,48 +734,100 @@ mod tests {
         assert_eq!(result["resultType"], "complete");
         assert_eq!(result["_meta"][META_SERVER]["name"], NAME);
         assert_eq!(result["supportedVersions"], json!(SUPPORTED));
-        assert_eq!(result["capabilities"], json!({ "tools": { "listChanged": false } }));
+        assert_eq!(
+            result["capabilities"],
+            json!({ "tools": { "listChanged": false } })
+        );
         let list = body(&modern(json!(1), "tools/list", json!({}), &[]));
         let tools = list["result"]["tools"].as_array().expect("tools");
         assert_eq!(tools.len(), 17);
-        assert!(tools.iter().all(|t| t["annotations"]["readOnlyHint"] == true && t["inputSchema"]["type"] == "object"));
+        assert!(
+            tools
+                .iter()
+                .all(|t| t["annotations"]["readOnlyHint"] == true
+                    && t["inputSchema"]["type"] == "object")
+        );
         assert!(tools.iter().all(|t| t.get("outputSchema").is_some()));
     }
 
     #[test]
     fn modern_header_and_metadata_checks() {
-        let mismatch = modern(json!("h"), "tools/list", json!({}), &[("mcp-method", "server/discover")]);
-        assert_eq!((mismatch.status, error_code(&mismatch)), (400, HEADER_MISMATCH));
+        let mismatch = modern(
+            json!("h"),
+            "tools/list",
+            json!({}),
+            &[("mcp-method", "server/discover")],
+        );
+        assert_eq!(
+            (mismatch.status, error_code(&mismatch)),
+            (400, HEADER_MISMATCH)
+        );
         let unknown = modern(json!("u"), "conformance/unknown", json!({}), &[]);
-        assert_eq!((unknown.status, error_code(&unknown)), (404, METHOD_NOT_FOUND));
+        assert_eq!(
+            (unknown.status, error_code(&unknown)),
+            (404, METHOD_NOT_FOUND)
+        );
         let ping = modern(json!("p"), "ping", json!({}), &[]);
         assert_eq!(ping.status, 404);
         let no_name = modern(json!(1), "tools/call", json!({ "name": "nearby" }), &[]);
-        assert_eq!((no_name.status, error_code(&no_name)), (400, HEADER_MISMATCH));
+        assert_eq!(
+            (no_name.status, error_code(&no_name)),
+            (400, HEADER_MISMATCH)
+        );
         let no_meta = post(
             json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {} }),
-            &[("mcp-protocol-version", MODERN), ("mcp-method", "tools/list")],
+            &[
+                ("mcp-protocol-version", MODERN),
+                ("mcp-method", "tools/list"),
+            ],
         );
-        assert_eq!((no_meta.status, error_code(&no_meta)), (400, INVALID_PARAMS));
+        assert_eq!(
+            (no_meta.status, error_code(&no_meta)),
+            (400, INVALID_PARAMS)
+        );
     }
 
     #[test]
     fn unknown_tools_are_invalid_params_and_known_ones_wait_for_the_atlas() {
-        let unknown = modern(json!(5), "tools/call", json!({ "name": "nope" }), &[("mcp-name", "nope")]);
+        let unknown = modern(
+            json!(5),
+            "tools/call",
+            json!({ "name": "nope" }),
+            &[("mcp-name", "nope")],
+        );
         assert_eq!(unknown.status, 200);
-        assert_eq!(body(&unknown)["error"], json!({ "code": INVALID_PARAMS, "message": "Tool 'nope' not found" }));
-        let pending = modern(json!(6), "tools/call", json!({ "name": "overview" }), &[("mcp-name", "overview")]);
-        assert_eq!((pending.status, error_code(&pending)), (503, INTERNAL_ERROR));
+        assert_eq!(
+            body(&unknown)["error"],
+            json!({ "code": INVALID_PARAMS, "message": "Tool 'nope' not found" })
+        );
+        let pending = modern(
+            json!(6),
+            "tools/call",
+            json!({ "name": "overview" }),
+            &[("mcp-name", "overview")],
+        );
+        assert_eq!(
+            (pending.status, error_code(&pending)),
+            (503, INTERNAL_ERROR)
+        );
     }
 
     fn initialize(version: &str) -> Reply {
-        post(json!({ "jsonrpc": "2.0", "id": "init", "method": "initialize", "params": {
-            "protocolVersion": version, "clientInfo": { "name": "t", "version": "1" }, "capabilities": {} } }), &[])
+        post(
+            json!({ "jsonrpc": "2.0", "id": "init", "method": "initialize", "params": {
+            "protocolVersion": version, "clientInfo": { "name": "t", "version": "1" }, "capabilities": {} } }),
+            &[],
+        )
     }
 
     #[test]
     fn sessions_carry_the_negotiated_version() {
-        for (offered, negotiated) in [("2025-06-18", "2025-06-18"), ("2025-03-26", "2025-03-26"), ("1999-01-01", "2025-11-25"), (MODERN, "2025-11-25")] {
+        for (offered, negotiated) in [
+            ("2025-06-18", "2025-06-18"),
+            ("2025-03-26", "2025-03-26"),
+            ("1999-01-01", "2025-11-25"),
+            (MODERN, "2025-11-25"),
+        ] {
             let init = initialize(offered);
             assert_eq!(init.status, 200);
             let session = init.header("mcp-session-id").expect("a session").to_owned();
@@ -577,10 +835,26 @@ mod tests {
             assert_eq!(init.header("mcp-protocol-version"), Some(negotiated));
             let result = &body(&init)["result"];
             assert_eq!(result["protocolVersion"], negotiated);
-            assert_eq!(result["serverInfo"].get("description").is_some(), negotiated == "2025-11-25");
-            let ack = post(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &[("mcp-session-id", &session)]);
-            assert_eq!((ack.status, ack.body.as_str(), ack.header("mcp-protocol-version")), (202, "", Some(negotiated)));
-            let ping = post(json!({ "jsonrpc": "2.0", "id": "p", "method": "ping" }), &[("mcp-session-id", &session)]);
+            assert_eq!(
+                result["serverInfo"].get("description").is_some(),
+                negotiated == "2025-11-25"
+            );
+            let ack = post(
+                json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+                &[("mcp-session-id", &session)],
+            );
+            assert_eq!(
+                (
+                    ack.status,
+                    ack.body.as_str(),
+                    ack.header("mcp-protocol-version")
+                ),
+                (202, "", Some(negotiated))
+            );
+            let ping = post(
+                json!({ "jsonrpc": "2.0", "id": "p", "method": "ping" }),
+                &[("mcp-session-id", &session)],
+            );
             assert_eq!(ping.body, r#"{"jsonrpc":"2.0","id":"p","result":{}}"#);
         }
     }
@@ -589,52 +863,123 @@ mod tests {
     fn session_errors() {
         let list = json!({ "jsonrpc": "2.0", "id": "l", "method": "tools/list" });
         let missing = post(list.clone(), &[("mcp-protocol-version", "2025-06-18")]);
-        assert_eq!((missing.status, error_code(&missing)), (400, INVALID_REQUEST));
+        assert_eq!(
+            (missing.status, error_code(&missing)),
+            (400, INVALID_REQUEST)
+        );
         let bogus = post(list.clone(), &[("mcp-session-id", "bogus")]);
         assert_eq!((bogus.status, error_code(&bogus)), (404, INVALID_REQUEST));
         let session = ("mcp-session-id", "2025-06-18.x");
-        let mismatch = post(list.clone(), &[session, ("mcp-protocol-version", "2025-11-25")]);
-        assert_eq!((mismatch.status, error_code(&mismatch)), (400, HEADER_MISMATCH));
-        let old = post(list.clone(), &[session, ("mcp-protocol-version", "1999-01-01")]);
+        let mismatch = post(
+            list.clone(),
+            &[session, ("mcp-protocol-version", "2025-11-25")],
+        );
+        assert_eq!(
+            (mismatch.status, error_code(&mismatch)),
+            (400, HEADER_MISMATCH)
+        );
+        let old = post(
+            list.clone(),
+            &[session, ("mcp-protocol-version", "1999-01-01")],
+        );
         assert_eq!((old.status, error_code(&old)), (400, UNSUPPORTED_VERSION));
         assert_eq!(body(&old)["error"]["data"]["requested"], "1999-01-01");
-        let reinit = post(json!({ "jsonrpc": "2.0", "id": "i", "method": "initialize", "params": {} }), &[session]);
+        let reinit = post(
+            json!({ "jsonrpc": "2.0", "id": "i", "method": "initialize", "params": {} }),
+            &[session],
+        );
         assert_eq!(reinit.status, 400);
-        let unknown = post(json!({ "jsonrpc": "2.0", "id": "u", "method": "x/y" }), &[session]);
-        assert_eq!((unknown.status, error_code(&unknown), unknown.header("mcp-protocol-version")), (200, METHOD_NOT_FOUND, Some("2025-06-18")));
+        let unknown = post(
+            json!({ "jsonrpc": "2.0", "id": "u", "method": "x/y" }),
+            &[session],
+        );
+        assert_eq!(
+            (
+                unknown.status,
+                error_code(&unknown),
+                unknown.header("mcp-protocol-version")
+            ),
+            (200, METHOD_NOT_FOUND, Some("2025-06-18"))
+        );
     }
 
     #[test]
     fn tool_descriptions_follow_the_revision() {
-        let list = |session: &str| body(&post(json!({ "jsonrpc": "2.0", "id": "l", "method": "tools/list" }), &[("mcp-session-id", session)]));
+        let list = |session: &str| {
+            body(&post(
+                json!({ "jsonrpc": "2.0", "id": "l", "method": "tools/list" }),
+                &[("mcp-session-id", session)],
+            ))
+        };
         let old = list("2025-03-26.x");
         let first = old["result"]["tools"][0].as_object().expect("a tool");
-        assert_eq!(first.keys().collect::<Vec<_>>(), ["name", "description", "inputSchema", "annotations"]);
+        assert_eq!(
+            first.keys().collect::<Vec<_>>(),
+            ["name", "description", "inputSchema", "annotations"]
+        );
+        assert!(first["inputSchema"].get("additionalProperties").is_none());
         let june = list("2025-06-18.x");
-        let nearby = june["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "nearby").unwrap().clone();
-        assert!(nearby.get("outputSchema").is_none(), "array output schemas are dropped before 2026-07-28");
+        let nearby = june["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "nearby")
+            .unwrap()
+            .clone();
+        assert!(
+            nearby.get("outputSchema").is_none(),
+            "array output schemas are dropped before 2026-07-28"
+        );
         assert!(nearby.get("title").is_some());
     }
 
     #[test]
     fn results_and_tool_errors_by_revision() {
         let place = json!([{ "id": "p" }]);
-        assert!(success(place.clone(), "2025-06-18").get("structuredContent").is_none());
+        assert!(
+            success(place.clone(), "2025-06-18")
+                .get("structuredContent")
+                .is_none()
+        );
         assert_eq!(success(place.clone(), MODERN)["structuredContent"], place);
         let object = json!({ "entity": { "id": "vehicle:thrax", "n": 0.0000051 } });
         let result = success(object.clone(), "2025-11-25");
-        assert_eq!(result["content"][0]["text"], r#"{"entity":{"id":"vehicle:thrax","n":0.0000051}}"#);
+        assert_eq!(
+            result["content"][0]["text"],
+            r#"{"entity":{"id":"vehicle:thrax","n":0.0000051}}"#
+        );
         assert_eq!(result["structuredContent"], object);
-        assert!(success(object, "2025-03-26").get("structuredContent").is_none());
-        assert_eq!(invalid_arguments("nearby", "x", "2025-11-25").unwrap()["isError"], true);
-        assert_eq!(invalid_arguments("nearby", "x", "2025-06-18").unwrap_err().code, INVALID_PARAMS);
+        assert!(
+            success(object, "2025-03-26")
+                .get("structuredContent")
+                .is_none()
+        );
+        assert_eq!(
+            invalid_arguments("nearby", "x", "2025-11-25").unwrap()["isError"],
+            true
+        );
+        assert_eq!(
+            invalid_arguments("nearby", "x", "2025-06-18")
+                .unwrap_err()
+                .code,
+            INVALID_PARAMS
+        );
     }
 
     #[test]
     fn needs_atlas_only_for_tool_calls() {
-        let request = |body: &str| Incoming { method: "POST".into(), path: "/mcp".into(), body: body.into(), ..Incoming::default() };
-        assert!(needs_atlas(&request(r#"{"jsonrpc":"2.0","id":1,"method":"tools/call"}"#)));
-        assert!(!needs_atlas(&request(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)));
+        let request = |body: &str| Incoming {
+            method: "POST".into(),
+            path: "/mcp".into(),
+            body: body.into(),
+            ..Incoming::default()
+        };
+        assert!(needs_atlas(&request(
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call"}"#
+        )));
+        assert!(!needs_atlas(&request(
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#
+        )));
         assert!(!needs_atlas(&request("{bad")));
     }
 }

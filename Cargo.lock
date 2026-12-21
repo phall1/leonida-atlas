@@ -79,6 +79,7 @@ name = "atlas-worker"
 version = "0.1.0"
 dependencies = [
  "atlas-core",
+ "atlas-site",
  "serde_json",
  "worker",
 ]

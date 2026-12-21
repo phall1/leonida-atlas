@@ -6,9 +6,13 @@ use crate::api::{self, Step};
 use crate::http::{self, Incoming, Reply};
 use crate::mcp;
 use crate::route::{self, Target};
+use crate::site;
 use atlas_core::Atlas;
 use std::sync::OnceLock;
-use worker::{event, js_sys, wasm_bindgen::JsValue, Cache, Context, Env, Fetcher, Headers, Method, Request, Response, Result};
+use worker::{
+    Cache, Context, Env, Fetcher, Headers, Method, Request, Response, Result, event, js_sys,
+    wasm_bindgen::JsValue,
+};
 
 /// The decoded atlas, shared by every request this isolate serves.
 static ATLAS: OnceLock<Atlas> = OnceLock::new();
@@ -19,6 +23,34 @@ const ASSET_ORIGIN: &str = "https://assets.local";
 /// How long the colo cache keeps an answer. The key holds the ETag, so a new deploy never sees an old answer.
 const EDGE_CACHE: &str = "public, max-age=86400";
 
+/// With the `embedded` feature the bundle is compiled into the Worker
+/// (`ATLAS_BUNDLE_DIR` holds `atlas.bin` and `atlas-version.json`) and decoded
+/// while the isolate starts, which Cloudflare bounds by the 1 s startup limit
+/// instead of the per-request CPU limit. Without it, the first request that
+/// needs the atlas fetches and decodes it.
+#[cfg(feature = "embedded")]
+mod embedded {
+    pub const BUNDLE: &[u8] = include_bytes!(concat!(env!("ATLAS_BUNDLE_DIR"), "/atlas.bin"));
+    pub const VERSION: &str =
+        include_str!(concat!(env!("ATLAS_BUNDLE_DIR"), "/atlas-version.json"));
+}
+
+#[cfg(feature = "embedded")]
+#[event(start)]
+fn start() {
+    let version: serde_json::Value = serde_json::from_str(embedded::VERSION).unwrap_or_default();
+    let _ = BUNDLE_SHA.set(
+        version
+            .get("sha256")
+            .and_then(|s| s.as_str())
+            .map(str::to_owned),
+    );
+    match Atlas::from_bytes(embedded::BUNDLE) {
+        Ok(atlas) => drop(ATLAS.set(atlas)),
+        Err(error) => worker::console_error!("atlas.embedded_decode_failed {error}"),
+    }
+}
+
 #[event(fetch)]
 async fn fetch(mut req: Request, env: Env, ctx: Context) -> Result<Response> {
     let request = incoming(&mut req).await?;
@@ -27,6 +59,7 @@ async fn fetch(mut req: Request, env: Env, ctx: Context) -> Result<Response> {
         Target::Preflight => http::preflight(),
         Target::Mcp => answer_mcp(&request, &assets).await,
         Target::Api => return answer_api(req, &request, &assets, &ctx).await,
+        Target::Site => return answer_site(&request, &assets, &ctx).await,
         Target::Assets => return assets.fetch_request(req).await,
     };
     respond(http::finish(&request, reply))
@@ -34,23 +67,68 @@ async fn fetch(mut req: Request, env: Env, ctx: Context) -> Result<Response> {
 
 async fn incoming(req: &mut Request) -> Result<Incoming> {
     let url = req.url()?;
-    let headers = req.headers().entries().map(|(k, v)| (k.to_ascii_lowercase(), v)).collect();
+    let headers = req
+        .headers()
+        .entries()
+        .map(|(k, v)| (k.to_ascii_lowercase(), v))
+        .collect();
     let method = req.method().to_string();
-    let body = if req.method() == Method::Post { req.text().await? } else { String::new() };
-    Ok(Incoming { method, path: url.path().to_owned(), query: url.query().unwrap_or("").to_owned(), headers, body })
+    let body = if req.method() == Method::Post {
+        req.text().await?
+    } else {
+        String::new()
+    };
+    Ok(Incoming {
+        method,
+        path: url.path().to_owned(),
+        query: url.query().unwrap_or("").to_owned(),
+        headers,
+        body,
+    })
 }
 
 async fn answer_mcp(request: &Incoming, assets: &Fetcher) -> Reply {
-    let atlas = if mcp::needs_atlas(request) { atlas(assets).await.ok() } else { None };
+    let atlas = if mcp::needs_atlas(request) {
+        atlas(assets).await.ok()
+    } else {
+        None
+    };
     mcp::handle(request, atlas, &random_uuid())
 }
 
-async fn answer_api(req: Request, request: &Incoming, assets: &Fetcher, ctx: &Context) -> Result<Response> {
+async fn answer_api(
+    req: Request,
+    request: &Incoming,
+    assets: &Fetcher,
+    ctx: &Context,
+) -> Result<Response> {
     let sha = bundle_sha(assets).await;
     match api::step(request, sha) {
         Step::Done(reply) => respond(http::finish(request, reply)),
         Step::Assets => from_assets(req, request, assets).await,
-        Step::Engine => engine(request, assets, sha, ctx).await,
+        Step::Engine => {
+            let key = sha.map(|sha| api::variant_tag(request, sha));
+            engine(request, assets, key.as_deref(), ctx, |atlas| {
+                api::answer(atlas, request, sha)
+            })
+            .await
+        }
+    }
+}
+
+async fn answer_site(request: &Incoming, assets: &Fetcher, ctx: &Context) -> Result<Response> {
+    let sha = bundle_sha(assets).await;
+    match site::step(request, sha) {
+        Step::Done(reply) => respond(http::finish(request, reply)),
+        Step::Assets => respond(http::finish(request, api::not_found(request))),
+        Step::Engine => {
+            let key = sha.map(|sha| site::variant_tag(request, sha));
+            let nonce = random_uuid();
+            engine(request, assets, key.as_deref(), ctx, |atlas| {
+                site::answer(atlas, request, sha, &nonce)
+            })
+            .await
+        }
     }
 }
 
@@ -63,13 +141,20 @@ async fn from_assets(req: Request, request: &Incoming, assets: &Fetcher) -> Resu
     respond(http::finish(request, api::not_found(request)))
 }
 
-async fn engine(request: &Incoming, assets: &Fetcher, sha: Option<&str>, ctx: &Context) -> Result<Response> {
-    let key = cache_key(request, sha);
+/// Answers with the atlas, through the colo cache. `etag` names the representation.
+async fn engine(
+    request: &Incoming,
+    assets: &Fetcher,
+    etag: Option<&str>,
+    ctx: &Context,
+    answer: impl FnOnce(&Atlas) -> Reply,
+) -> Result<Response> {
+    let key = etag.and_then(|etag| cache_key(request, etag));
     if let Some(hit) = cached(key.as_deref()).await {
         return Ok(hit);
     }
     let reply = match atlas(assets).await {
-        Ok(atlas) => http::finish(request, api::answer(atlas, request, sha)),
+        Ok(atlas) => http::finish(request, answer(atlas)),
         Err(error) => http::finish(request, unavailable(&error)),
     };
     if let (Some(key), true) = (key, reply.status != 503) {
@@ -80,16 +165,23 @@ async fn engine(request: &Incoming, assets: &Fetcher, sha: Option<&str>, ctx: &C
 
 fn unavailable(error: &str) -> Reply {
     worker::console_error!("atlas.load_failed {error}");
-    let body = r#"{"_tag":"AtlasUnavailable","reason":"The atlas could not be loaded; retry shortly."}"#;
-    Reply::json(503, body.into()).with("cache-control", "no-store").with("retry-after", "5")
+    let body =
+        r#"{"_tag":"AtlasUnavailable","reason":"The atlas could not be loaded; retry shortly."}"#;
+    Reply::json(503, body.into())
+        .with("cache-control", "no-store")
+        .with("retry-after", "5")
 }
 
-/// GET answers are cached per data version, code revision and Markdown variant.
-fn cache_key(request: &Incoming, sha: Option<&str>) -> Option<String> {
-    let etag = http::etag(sha?, http::wants_markdown(request));
+/// GET answers are cached per representation (data version, code revision, Markdown variant).
+fn cache_key(request: &Incoming, etag: &str) -> Option<String> {
     let tag: String = etag.chars().filter(char::is_ascii_alphanumeric).collect();
-    let query = if request.query.is_empty() { String::new() } else { format!("?{}", request.query) };
-    (request.method == "GET").then(|| format!("https://atlas-cache.invalid/{tag}{}{query}", request.path))
+    let query = if request.query.is_empty() {
+        String::new()
+    } else {
+        format!("?{}", request.query)
+    };
+    (request.method == "GET")
+        .then(|| format!("https://atlas-cache.invalid/{tag}{}{query}", request.path))
 }
 
 async fn cached(key: Option<&str>) -> Option<Response> {
@@ -99,20 +191,36 @@ async fn cached(key: Option<&str>) -> Option<Response> {
 
 /// The colo cache keeps answers a day; clients still revalidate after 5 minutes.
 fn with_client_cache_control(hit: Response) -> Result<Response> {
-    let client = hit.headers().get("x-atlas-cache-control")?.unwrap_or_else(|| "public, max-age=300".into());
+    let client = hit
+        .headers()
+        .get("x-atlas-cache-control")?
+        .unwrap_or_else(|| "public, max-age=300".into());
     let headers = Headers::new();
-    for (name, value) in hit.headers().entries().filter(|(name, _)| name != "x-atlas-cache-control") {
+    for (name, value) in hit
+        .headers()
+        .entries()
+        .filter(|(name, _)| name != "x-atlas-cache-control")
+    {
         headers.set(&name, &value)?;
     }
     headers.set("cache-control", &client)?;
     let status = hit.status_code();
     let (_, body) = hit.into_parts();
-    Ok(Response::builder().with_status(status).with_headers(headers).body(body))
+    Ok(Response::builder()
+        .with_status(status)
+        .with_headers(headers)
+        .body(body))
 }
 
 fn store(ctx: &Context, key: String, reply: &Reply) {
-    let client = reply.header("cache-control").unwrap_or("no-store").to_owned();
-    let stored = reply.clone().with("x-atlas-cache-control", &client).with("cache-control", EDGE_CACHE);
+    let client = reply
+        .header("cache-control")
+        .unwrap_or("no-store")
+        .to_owned();
+    let stored = reply
+        .clone()
+        .with("x-atlas-cache-control", &client)
+        .with("cache-control", EDGE_CACHE);
     ctx.wait_until(async move {
         if let Ok(response) = respond(stored) {
             let _ = Cache::default().put(key.as_str(), response).await;
@@ -125,7 +233,9 @@ fn respond(reply: Reply) -> Result<Response> {
     for (name, value) in &reply.headers {
         headers.set(name, value)?;
     }
-    let builder = Response::builder().with_status(reply.status).with_headers(headers);
+    let builder = Response::builder()
+        .with_status(reply.status)
+        .with_headers(headers);
     match reply.status {
         204 | 304 => Ok(builder.empty()),
         _ => Ok(builder.fixed(reply.body.into_bytes())),
@@ -142,7 +252,10 @@ async fn bundle_sha(assets: &Fetcher) -> Option<&'static str> {
 }
 
 async fn read_sha(assets: &Fetcher) -> Option<String> {
-    let mut response = assets.fetch(format!("{ASSET_ORIGIN}/data/atlas-version.json"), None).await.ok()?;
+    let mut response = assets
+        .fetch(format!("{ASSET_ORIGIN}/data/atlas-version.json"), None)
+        .await
+        .ok()?;
     if response.status_code() != 200 {
         return None;
     }
@@ -166,7 +279,10 @@ async fn atlas(assets: &Fetcher) -> std::result::Result<&'static Atlas, String> 
 }
 
 async fn fetch_bytes(assets: &Fetcher, path: &str) -> std::result::Result<Vec<u8>, String> {
-    let mut response = assets.fetch(format!("{ASSET_ORIGIN}{path}"), None).await.map_err(|e| e.to_string())?;
+    let mut response = assets
+        .fetch(format!("{ASSET_ORIGIN}{path}"), None)
+        .await
+        .map_err(|e| e.to_string())?;
     if response.status_code() != 200 {
         return Err(format!("{path}: HTTP {}", response.status_code()));
     }

@@ -9,8 +9,13 @@ description = "Leonida Atlas Cloudflare Worker: /api and /mcp over atlas-core, s
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# Compile the bundle into the Worker and decode it at isolate startup (see README).
+embedded = []
+
 [dependencies]
 atlas-core = { path = "../atlas-core", default-features = false }
+atlas-site = { path = "../atlas-site" }
 serde_json = { version = "1", features = ["preserve_order"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
