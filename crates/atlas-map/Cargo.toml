@@ -1,0 +1,50 @@
+[package]
+name = "atlas-map"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Leonida Atlas 2D map renderer: a Rune compositor piece on WebGPU."
+
+[lib]
+crate-type = ["rlib"]
+
+[features]
+# The `atlas-map-basemap` build tool: GeoJSON in, pre-triangulated `basemap.bin` out.
+build = ["dep:serde_json", "dep:earcutr"]
+
+[dependencies]
+rune = { workspace = true, features = ["full-runtime", "text-full", "embedded-fonts", "web-browser"] }
+rune-gpu = { workspace = true }
+bytemuck = { workspace = true }
+serde_json = { version = "1", optional = true }
+earcutr = { version = "0.4", optional = true }
+
+# Our own WGSL needs Rune's shader compiler on native backends; browsers compile WGSL themselves.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rune = { workspace = true, features = ["wgsl-compiler", "metal-wgsl-compiler"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+rune = { workspace = true, features = ["metal-backend"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { workspace = true }
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Location", "Response", "Window", "console"] }
+
+[dev-dependencies]
+rune = { workspace = true, features = ["png", "headless"] }
+
+[[bin]]
+name = "atlas-map-basemap"
+path = "src/bin/basemap.rs"
+required-features = ["build"]
+
+[[example]]
+name = "map-demo"
+path = "examples/map-demo.rs"
+crate-type = ["cdylib"]
+
+[[test]]
+name = "headless"
+required-features = ["build"]
