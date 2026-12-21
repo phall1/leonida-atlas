@@ -7,7 +7,34 @@ use crate::wire::js_round;
 pub const METRES_PER_DEGREE: f64 = 111_319.490_793;
 
 pub fn distance(a: Point, b: Point) -> f64 {
-    (a.x - b.x).hypot(a.y - b.y)
+    hypot(a.x - b.x, a.y - b.y)
+}
+
+/// `Math.hypot(x, y)` exactly as V8 computes it: scale by the larger magnitude, Kahan-sum the
+/// squares, take the (correctly rounded) square root. Platform libm `hypot`s differ in the last
+/// bit between macOS, Linux and wasm; this gives the same bits everywhere, and the same bits
+/// as the JavaScript engine the API's answers were first defined by.
+pub fn hypot(x: f64, y: f64) -> f64 {
+    let (x, y) = (x.abs(), y.abs());
+    let max = x.max(y);
+    if max == f64::INFINITY {
+        return f64::INFINITY;
+    }
+    if x.is_nan() || y.is_nan() {
+        return f64::NAN;
+    }
+    if max == 0.0 {
+        return 0.0;
+    }
+    let (mut sum, mut compensation) = (0.0_f64, 0.0_f64);
+    for value in [x, y] {
+        let n = value / max;
+        let summand = n * n - compensation;
+        let preliminary = sum + summand;
+        compensation = (preliminary - sum) - summand;
+        sum = preliminary;
+    }
+    sum.sqrt() * max
 }
 
 /// Squared distance, as the store's SQL computed it for ordering.
@@ -17,7 +44,7 @@ pub fn distance_sq(a: Point, b: Point) -> f64 {
 
 /// Compass bearing from a to b in degrees, 0 = north.
 pub fn bearing(a: Point, b: Point) -> f64 {
-    ((b.x - a.x).atan2(b.y - a.y) * 180.0 / std::f64::consts::PI + 360.0) % 360.0
+    (libm::atan2(b.x - a.x, b.y - a.y) * 180.0 / std::f64::consts::PI + 360.0) % 360.0
 }
 
 const COMPASS: [&str; 8] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];

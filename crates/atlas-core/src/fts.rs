@@ -214,7 +214,7 @@ impl SearchIndex {
             }
         }
         let rows = self.doc_count() as f64;
-        let idf = ((rows - hits as f64 + 0.5) / (hits as f64 + 0.5)).ln();
+        let idf = libm::log((rows - hits as f64 + 0.5) / (hits as f64 + 0.5));
         Phrase {
             freq,
             idf: if idf <= 0.0 { 1e-6 } else { idf },

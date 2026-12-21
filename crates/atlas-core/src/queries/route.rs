@@ -66,7 +66,7 @@ fn samples(path: &[[f64; 2]]) -> Vec<Sample> {
                 y: pair[1][1],
             },
         );
-        let leg = (b.x - a.x).hypot(b.y - a.y);
+        let leg = crate::geo::hypot(b.x - a.x, b.y - a.y);
         travelled += leg;
         since += leg;
         if since < SAMPLE_EVERY {

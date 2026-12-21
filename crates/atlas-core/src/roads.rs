@@ -185,7 +185,7 @@ impl Roads {
             if !self.linked[node as usize] {
                 continue;
             }
-            let d = (self.x[node as usize] - px).hypot(self.y[node as usize] - py);
+            let d = crate::geo::hypot(self.x[node as usize] - px, self.y[node as usize] - py);
             if best.is_none_or(|(_, bd)| d < bd) {
                 *best = Some((node, d));
             }
@@ -226,7 +226,7 @@ impl Roads {
         let (gx, gy) = (self.x[goal], self.y[goal]);
         let mut heap = MinHeap::default();
         s.g[start] = 0.0;
-        s.h[start] = (self.x[start] - gx).hypot(self.y[start] - gy);
+        s.h[start] = crate::geo::hypot(self.x[start] - gx, self.y[start] - gy);
         s.prev[start] = -1;
         s.seen[start] = generation;
         heap.push(start as u32, s.h[start]);
@@ -260,7 +260,7 @@ impl Roads {
             let cost = gu + self.lengths[e];
             let first = s.seen[v] != generation;
             if first {
-                s.h[v] = (self.x[v] - goal.0).hypot(self.y[v] - goal.1);
+                s.h[v] = crate::geo::hypot(self.x[v] - goal.0, self.y[v] - goal.1);
             }
             if first || cost < s.g[v] {
                 s.seen[v] = generation;
@@ -316,7 +316,10 @@ fn edge_lengths(x: &[f64], y: &[f64], offsets: &[u32], targets: &[u32]) -> Vec<f
     let mut lengths = Vec::with_capacity(targets.len());
     for u in 0..offsets.len() - 1 {
         for &v in &targets[offsets[u] as usize..offsets[u + 1] as usize] {
-            lengths.push((x[u] - x[v as usize]).hypot(y[u] - y[v as usize]));
+            lengths.push(crate::geo::hypot(
+                x[u] - x[v as usize],
+                y[u] - y[v as usize],
+            ));
         }
     }
     lengths
@@ -373,7 +376,7 @@ pub fn simplify(points: &[[f64; 2]], tolerance: f64) -> Vec<[f64; 2]> {
 fn farthest(points: &[[f64; 2]], a: usize, b: usize) -> (usize, f64) {
     let [ax, ay] = points[a];
     let [bx, by] = points[b];
-    let len = (bx - ax).hypot(by - ay);
+    let len = crate::geo::hypot(bx - ax, by - ay);
     let len = if len == 0.0 { 1.0 } else { len };
     let mut max = 0.0;
     let mut index = 0;

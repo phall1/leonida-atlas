@@ -1,7 +1,11 @@
 //! Every request in `tests/fixtures/parity.json` serialises to the same
 //! bytes the TypeScript engine answered (sha256 of `JSON.stringify`, which
 //! `wire::to_js_json` reproduces).
-//! The fixture records the retired TypeScript engine's answers; it cannot be regenerated, so the test skips once the data changes.
+//! The fixture records the retired TypeScript engine's answers, except case #461 (a collectibles
+//! plan with straight-line metres): Bun took those from the platform `hypot`, whose last bit
+//! differs between macOS, Linux and wasm, so it is pinned to `geo::hypot`, which is the same
+//! everywhere.
+//! it cannot be regenerated, so the test skips once the data changes.
 
 use crate::{atlas, read};
 use atlas_core::{Atlas, QueryError};

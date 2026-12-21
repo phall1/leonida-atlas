@@ -24,6 +24,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 regex-lite = "0.1"
+# Pure-Rust fdlibm: the same bits on every target (platform libms differ in the last bit).
+libm = "0.2"
 sha2 = { version = "0.10", optional = true }
 flate2 = { version = "1", optional = true }
 
