@@ -679,6 +679,7 @@ impl State {
                 let plan = plan(&atlas, self.chapter);
                 self.panel = Panel::Home;
                 self.show(Panel::Plan(Box::new(plan)));
+                self.fit_markers();
             }
             Intent::BestCar => {
                 let ranking = crate::best::ranking(&atlas, self.chapter);

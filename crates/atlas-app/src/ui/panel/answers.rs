@@ -210,7 +210,14 @@ fn unlocked_line(s: &State, k: K) -> El {
     let Some(atlas) = &s.atlas else { return el() };
     let tallies = crate::unlocks::tally(atlas, s.chapter);
     if tallies.is_empty() {
-        return el();
+        return text(format!(
+            "No mapped robbery, property or business is dated to chapter {} or before.",
+            s.chapter
+        ))
+        .font(k.small())
+        .color(k.ui.muted)
+        .wrap()
+        .px(16.0);
     }
     let parts: Vec<String> = tallies.iter().map(crate::unlocks::tally_text).collect();
     text(format!(
