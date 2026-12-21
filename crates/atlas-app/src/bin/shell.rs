@@ -81,6 +81,22 @@ fn theme_css() -> String {
     css
 }
 
+/// The theme's faces, text then display, as (family, url): the family inside each file.
+fn faces() -> [(&'static str, &'static str); 2] {
+    let ty = Theme::fallback().typography();
+    [(ty.text_face(), atlas_app::FONTS[0]), (ty.display_face(), atlas_app::FONTS[1])]
+}
+
+/// The page fetches the faces alongside the wasm; Rune's `font_url` then reads them from cache.
+fn font_preloads() -> String {
+    atlas_app::FONTS.iter().map(|url| format!("<link rel=\"preload\" href=\"{url}\" as=\"font\" type=\"font/woff2\" crossorigin>\n")).collect()
+}
+
+/// `@font-face` rules under the theme's family names, for the first paint.
+fn font_faces() -> String {
+    faces().iter().map(|(family, url)| format!("@font-face{{font-family:\"{family}\";src:url({url}) format(\"woff2\");font-display:swap}}")).collect()
+}
+
 /// `Theme::pick` in the page, so the first paint is already in the app's theme.
 fn theme_script() -> String {
     let light = Theme::all().iter().find(|t| !t.is_dark()).map_or(String::new(), |t| t.id().to_owned());
@@ -100,16 +116,18 @@ fn shell_css() -> String {
     let r = t.radii();
     format!(
         "html,body{{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;touch-action:pinch-zoom;background:var(--sea)}}\
-#shell{{position:fixed;inset:0;font:15px/1.3 atlas-text,system-ui,sans-serif;pointer-events:none;transition:opacity .18s}}\
+#shell{{position:fixed;inset:0;font:15px/1.3 {text};pointer-events:none;transition:opacity .18s}}\
 #shell.gone{{opacity:0}}\
 .sp{{position:absolute;left:{m}px;top:{m}px;bottom:{m}px;width:{w}px;background:var(--sheet);border:1px solid var(--rule);border-radius:{panel}px;box-sizing:border-box;padding:12px}}\
-.wm{{display:flex;align-items:center;gap:9px;height:24px;padding:0 4px;color:var(--text);font:600 15px/1 atlas-display,system-ui,sans-serif;letter-spacing:1.2px}}\
+.wm{{display:flex;align-items:center;gap:9px;height:24px;padding:0 4px;color:var(--text);font:600 15px/1 {display};letter-spacing:1.2px}}\
 .wm i{{width:10px;height:10px;border-radius:5px;background:var(--signal)}}\
 .sf{{margin-top:14px;height:44px;border-radius:{plate}px;background:var(--raised);border:1px solid var(--rule);color:var(--muted);display:flex;align-items:center;padding-left:42px;box-sizing:border-box}}\
 .hd{{display:none}}\
 @media (max-width:{phone}px){{.sp{{left:0;right:0;top:auto;bottom:0;width:auto;height:calc({peek}px + env(safe-area-inset-bottom));border-radius:{sheet}px {sheet}px 0 0;border:0;padding:0 12px}}.wm{{display:none}}.hd{{display:block;width:36px;height:5px;border-radius:3px;background:var(--handle);margin:10px auto 11px}}.sf{{margin-top:0;height:48px}}}}\
 #atlas{{position:fixed;inset:0}}\
 noscript main{{position:relative;max-width:52rem;margin:0 auto;padding:2rem 1.25rem;color:var(--text);font:16px/1.55 system-ui,sans-serif}}noscript a{{color:var(--signal)}}",
+        text = t.typography().text,
+        display = t.typography().display,
         m = atlas_app::model::PANEL_MARGIN,
         w = atlas_app::model::PANEL_W,
         panel = r.panel,
@@ -155,12 +173,10 @@ fn page(js: &str, wasm: &str) -> String {
 <link rel="sitemap" type="application/xml" href="/sitemap.xml">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
-<link rel="preload" href="/fonts/atlas-text-1.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/fonts/atlas-display-1.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/app/app_bg.wasm?v={wasm}" as="fetch" type="application/wasm" crossorigin>
+{fonts}<link rel="preload" href="/app/app_bg.wasm?v={wasm}" as="fetch" type="application/wasm" crossorigin>
 <link rel="preload" href="/data/atlas-version.json" as="fetch" crossorigin>
 <link rel="modulepreload" href="/app/app.js?v={js}">
-<style>@font-face{{font-family:atlas-text;src:url(/fonts/atlas-text-1.woff2) format("woff2");font-display:swap}}@font-face{{font-family:atlas-display;src:url(/fonts/atlas-display-1.woff2) format("woff2");font-display:swap}}{themes}{shell}</style>
+<style>{faces}{themes}{shell}</style>
 <script>{pick}</script>
 </head>
 <body>
@@ -173,6 +189,8 @@ fn page(js: &str, wasm: &str) -> String {
 "#,
         default = night.id(),
         sea = linear_hex(night.map().water),
+        fonts = font_preloads(),
+        faces = font_faces(),
         themes = theme_css(),
         shell = shell_css(),
         pick = theme_script(),
@@ -196,5 +214,7 @@ mod tests {
         for t in Theme::all() {
             assert!(html.contains(&format!("html[data-theme=\"{}\"]", t.id())));
         }
+        assert!(html.contains(r#"@font-face{font-family:"Atlas Display";src:url(/fonts/atlas-display-2.woff2)"#));
+        assert!(html.contains(r#"<link rel="preload" href="/fonts/atlas-text-2.woff2""#));
     }
 }

@@ -12,11 +12,6 @@ pub fn spring(theme: &Theme) -> Spring {
     Spring::new(theme.motion().page_ms / 1000.0 + 0.1, 0.05)
 }
 
-/// The family name inside the theme's font files (`/fonts/atlas-*-1.woff2`, Archivo subsets).
-/// The theme names its faces as the CSS `@font-face` rules do ("Atlas Text", "Atlas Display"),
-/// which Rune can't see: it matches a face by the name in the file, so the app puts that first.
-pub const FACE: &str = "Archivo";
-
 /// The theme as the view reads it.
 #[derive(Clone, Copy)]
 pub struct K {
@@ -28,10 +23,8 @@ pub struct K {
 
 impl K {
     pub fn of(s: &State) -> K {
-        let ty = &s.theme.spec().typography;
-        let text = Family::intern(&format!("{FACE}, {}", ty.text));
-        let display = Family::intern(&format!("{FACE}, {}", ty.display));
-        K { t: s.theme, ui: s.theme.ui(), text, display }
+        let ty = s.theme.typography();
+        K { t: s.theme, ui: s.theme.ui(), text: ty.text_family(), display: ty.display_family() }
     }
 
     pub fn style(&self, step: usize, weight: Weight) -> TextStyle {
@@ -205,4 +198,21 @@ pub fn skeleton(k: K, rows: usize) -> El {
         ));
     }
     c
+}
+
+#[cfg(test)]
+mod tests {
+    use atlas_theme::Theme;
+
+    /// Rune registers each of the app's font files under the family the theme asks for.
+    #[test]
+    fn rune_registers_the_fonts_under_the_themes_faces() {
+        let ty = Theme::fallback().typography();
+        for (url, face) in crate::FONTS.iter().zip([ty.text_face(), ty.display_face()]) {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../static").join(url.trim_start_matches('/'));
+            let woff2 = std::fs::read(&path).expect("font file");
+            let sfnt = rune::text::decode_woff2(&woff2).expect("decodes");
+            assert_eq!(rune::text::add_font(sfnt), vec![face.to_owned()], "{url}");
+        }
+    }
 }
