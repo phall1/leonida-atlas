@@ -216,8 +216,8 @@ mod load {
         use crate::platform;
         let bytes = platform::fetch_bytes(url).await?;
         platform::mark("atlas-fetched");
-        // The bundle usually arrives before the GPU is up; decoding it then would hold the
-        // map's first frame back. The places land a moment after the island instead.
+        // The bundle can arrive before the first frame is up; decoding it then would hold that
+        // frame back. The places land a moment after the island instead.
         platform::first_frame().await;
         let atlas = atlas_core::Atlas::from_bytes(&bytes).map_err(|e| e.to_string())?;
         platform::mark("atlas-decoded");

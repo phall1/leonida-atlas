@@ -111,8 +111,8 @@ mod web {
         bytes_of(response(url).await?).await
     }
 
-    /// Waits for the shell page's `atlasFirstFrame` promise (the map's first GPU frame); returns
-    /// at once without a shell page.
+    /// Waits for the shell page's `atlasFirstFrame` promise (the app's first frame on screen);
+    /// returns at once without a shell page.
     pub async fn first_frame() {
         let global = js_sys::global();
         let Ok(promise) = js_sys::Reflect::get(&global, &JsValue::from_str("atlasFirstFrame"))

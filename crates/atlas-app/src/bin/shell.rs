@@ -377,6 +377,16 @@ const m=document.querySelector('meta[name=theme-color]');if(m)m.content=getCompu
     )
 }
 
+/// Asks for a WebGPU adapter while the page parses, in parallel with the wasm's download:
+/// `atlasGpu` resolves true for a hardware adapter (no adapter, a software one, an error or no
+/// answer within 2 s leave the app on Rune's CPU-first start). Rune requests its own adapter; a
+/// second request on a warm GPU process answers in milliseconds.
+fn gpu_probe_script() -> &'static str {
+    "globalThis.atlasGpu=(async()=>{try{const g=navigator.gpu;if(!g)return false;\
+const a=await Promise.race([g.requestAdapter(),new Promise(r=>setTimeout(r,2000))]);\
+return!!a&&!(a.info&&a.info.isFallbackAdapter)&&!a.isFallbackAdapter}catch(e){return false}})()"
+}
+
 /// The panel's resting shape, from the app's own constants (`model::PANEL_*`, `sheet::PEEK`,
 /// `ui::chrome::PLATE`), laid out as the app lays out its header (`ui::chrome::wordmark`,
 /// `ui::search_row`), and the island in the padded rectangle the map fits it to
@@ -506,22 +516,31 @@ else if(q.get('place')||q.get('compare')||seg[0]==='places'||(seg.length===2&&se
     )
 }
 
-/// Loads the app, then lifts the first paint: once the map has drawn the island (the basemap
-/// landed, `atlas-map`, and the GPU's first frame, Rune's `web.handover.drawn`), or as soon as
+/// Starts the app on the GPU where there is one, then lifts the first paint: once the map has
+/// drawn the island (the basemap landed, `atlas-map`, and the GPU's first frame), or as soon as
 /// the canvas is up where the page shows no island, and at the latest 4 s after the canvas.
 ///
+/// This page is the app's first paint, so the app skips Rune's own CPU first frame and starts on
+/// the GPU (`RUNE_CPU_FIRST = "off"`) when [`gpu_probe_script`] found a hardware adapter: the CPU
+/// frame repainted the frosted panel's backdrop blur in software for over a second before the GPU
+/// took over, and its map slot stayed empty anyway. Without one, Rune starts on the CPU canvas
+/// as before (the panel works; the map needs WebGPU), and its first frame is `web.first.presented`
+/// too; on the GPU path the map's first frame is that mark, on the CPU path the hand-over.
+///
 /// The atlas download starts the moment the wasm's has finished (its resource timing entry), and
-/// the app's own fetch picks it up. `atlasFirstFrame` resolves at the first GPU frame (or 2.5 s
-/// after the app starts): the app decodes the atlas, a few hundred milliseconds on a phone, only
-/// then, so the map comes first.
+/// the app's own fetch picks it up. `atlasFirstFrame` resolves at the first frame on screen (or
+/// 2.5 s after the app starts): the app decodes the atlas, a few hundred milliseconds on a phone,
+/// only then, so the first frame comes first.
 fn loader(a: &Assets) -> String {
     format!(
         "import init from '{js}';\
 performance.mark('atlas-shell');\
 const d=document.documentElement,seen=new Set();let drawn;globalThis.atlasFirstFrame=new Promise(r=>drawn=r);\
+const gpu=await globalThis.atlasGpu;if(gpu&&globalThis.RUNE_CPU_FIRST===undefined)globalThis.RUNE_CPU_FIRST='off';\
+const shown=globalThis.RUNE_CPU_FIRST==='off'?'web.first.presented':'web.handover.drawn';\
 const lift=()=>{{const s=document.getElementById('shell');if(!s||s.classList.contains('gone'))return;s.classList.add('gone');setTimeout(()=>s.remove(),220)}},\
 soon=()=>requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(lift,60)));\
-new PerformanceObserver(l=>{{for(const e of l.getEntries()){{seen.add(e.name);if(e.name==='atlas-start')setTimeout(drawn,2500)}}if(seen.has('web.handover.drawn')){{drawn();if(seen.has('atlas-map'))soon()}}}}).observe({{type:'mark',buffered:true}});\
+new PerformanceObserver(l=>{{for(const e of l.getEntries()){{seen.add(e.name);if(e.name==='atlas-start')setTimeout(drawn,2500)}}if(seen.has('web.first.presented'))drawn();if(seen.has(shown)&&seen.has('atlas-map'))soon()}}).observe({{type:'mark',buffered:true}});\
 new PerformanceObserver((l,o)=>{{if(l.getEntries().some(e=>e.name.endsWith('{wasm}'))){{o.disconnect();const p=document.createElement('link');p.rel='preload';p.as='fetch';p.crossOrigin='';p.href='{atlas}';document.head.append(p)}}}}).observe({{type:'resource',buffered:true}});\
 new MutationObserver((_,o)=>{{if(document.querySelector('canvas')){{o.disconnect();if('away'in d.dataset)soon();setTimeout(lift,4000)}}}}).observe(document.body,{{childList:true,subtree:true}});\
 try{{await init({{module_or_path:'{wasm}'}})}}catch(e){{drawn();console.error(e);const s=document.querySelector('#shell .sf');if(s)s.textContent='The atlas needs WebGPU or WebGL2: '+e}}",
@@ -571,7 +590,7 @@ fn page(assets: &Assets, island: &str) -> String {
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 {preloads}{fonts}<style>{faces}{themes}{shell}</style>
-<script>{pick}</script>
+<script>{pick};{gpu}</script>
 </head>
 <body>
 <div id="shell" aria-hidden="true">{island}{markup}</div>
@@ -592,6 +611,7 @@ fn page(assets: &Assets, island: &str) -> String {
         markup = shell_markup(),
         placeholder = placeholder_script(),
         pick = theme_script(),
+        gpu = gpu_probe_script(),
         atlas = assets.atlas,
         basemap = assets.basemap,
         load = loader(assets),
@@ -633,6 +653,12 @@ mod tests {
         // The first paint's header is the app's: the wordmark, the field and the position plate.
         assert!(html.contains("<span>Leonida Atlas</span>"));
         assert!(html.contains(r#"<div class="me"><svg"#));
+        // The adapter is asked for while the page parses, before the app starts, and a hardware
+        // one starts the app on the GPU instead of Rune's CPU first frame.
+        let probe = html.find("globalThis.atlasGpu=").expect("the GPU probe");
+        assert!(probe < html.find("</head>").unwrap());
+        assert!(html.contains("const gpu=await globalThis.atlasGpu;if(gpu&&globalThis.RUNE_CPU_FIRST===undefined)globalThis.RUNE_CPU_FIRST='off';"));
+        assert!(html.find("RUNE_CPU_FIRST='off'").unwrap() < html.find("await init(").unwrap());
         // Deep links name their list or answer before the app draws.
         assert!(html.contains(r#""vehicles":"Vehicles""#));
         assert!(html.contains(r#""plan":"Plan by chapter""#));
