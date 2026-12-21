@@ -4,13 +4,42 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
+description = "Leonida Atlas: the web app. Rune on WebGPU, every query local against atlas.bin."
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+# Writes `dist/index.html` (the shell page, themed from atlas-theme) and the app's static files.
+[[bin]]
+name = "atlas-shell"
+path = "src/bin/shell.rs"
+
 [dependencies]
-rune = { workspace = true, features = ["full-runtime", "text-full", "embedded-fonts", "web-browser"] }
+# The query engine, without the `bundle` binary's sha2/flate2.
+atlas-core = { path = "../atlas-core", default-features = false }
+atlas-map = { path = "../atlas-map" }
+atlas-theme = { path = "../atlas-theme" }
+atlas-world = { path = "../atlas-world" }
+# Only what the app uses: the runtime, text (with editing for the search field), the browser
+# platform, the accessibility tree (the DOM mirror screen readers and crawlers read) and the CPU
+# first frame, and WOFF2 for the theme's faces. `embedded-fonts` comes in through atlas-world.
+rune = { workspace = true, features = ["full-runtime", "text-full", "text-edit", "web-browser", "a11y-tree", "cpu-boot", "woff2"] }
 rune-gpu = { workspace = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+    "Window", "Document", "Element", "HtmlElement", "Location", "History", "Storage", "Navigator", "Clipboard",
+    "MediaQueryList", "Performance", "Response", "Request", "RequestInit", "Cache", "CacheStorage", "console",
+    "ShareData",
+] }
+
+[dev-dependencies]
+rune = { workspace = true, features = ["full-runtime", "text-full", "text-edit", "web-browser", "a11y-tree", "headless"] }
+
+# The headless render test draws on the Mac's GPU through Rune's Metal backend.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+rune = { workspace = true, features = ["metal-backend", "metal-wgsl-compiler"] }

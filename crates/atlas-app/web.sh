@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Builds the web app into dist/: the wasm app (dist/app), the shell page (dist/index.html), the
+# theme's fonts, the data bundle and basemap (dist/data, built when missing) and the 3D world
+# (dist/3d, a link to data/world/3d). Run from the repository root.
+#
+#   crates/atlas-app/web.sh            release build, size preset
+#   crates/atlas-app/web.sh --dev      fast unoptimized build
+#   crates/atlas-app/web.sh --data     rebuild atlas.bin and basemap.bin too
+set -euo pipefail
+
+dist=dist
+mode=(--size --opt)
+data=0
+for arg in "$@"; do
+  case $arg in
+    --dev) mode=(--dev) ;;
+    --data) data=1 ;;
+    *) echo "unknown option $arg" >&2; exit 2 ;;
+  esac
+done
+
+rune=$(cargo metadata --format-version 1 | python3 -c 'import json,sys; m=json.load(sys.stdin); print(next(p["manifest_path"] for p in m["packages"] if p["name"]=="rune"))')
+rune_root=$(cd "$(dirname "$rune")/../.." && pwd)
+
+mkdir -p "$dist/data"
+if [[ $data == 1 || ! -f $dist/data/atlas.bin ]]; then
+  cargo gc run --release -p atlas-core --bin bundle -- --data data --out "$dist/data"
+fi
+if [[ $data == 1 || ! -f $dist/data/basemap.bin ]]; then
+  cargo gc run --release -p atlas-map --features build --bin atlas-map-basemap -- --geojson data/basemap --out "$dist/data/basemap.bin"
+fi
+
+bash "$rune_root/scripts/web-build.sh" atlas-app "${mode[@]}" --out "$dist/app"
+rm -rf "$dist/fonts" && cp -R public/fonts "$dist/fonts"
+ln -sfn ../data/world/3d "$dist/3d"
+cargo gc run -q -p atlas-app --bin atlas-shell -- --dist "$dist"
