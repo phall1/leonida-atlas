@@ -53,6 +53,7 @@ dependencies = [
 name = "atlas-map"
 version = "0.1.0"
 dependencies = [
+ "atlas-world",
  "bytemuck",
  "earcutr",
  "js-sys",
