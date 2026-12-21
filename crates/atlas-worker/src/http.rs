@@ -84,6 +84,29 @@ pub fn preflight() -> Reply {
     Reply::empty(204)
 }
 
+/// 405 with the methods the path does accept.
+pub fn method_not_allowed(allow: &str) -> Reply {
+    Reply::empty(405).with("allow", allow)
+}
+
+/// The largest request body read (MCP, A2A, the planner). Real ones are a few KB.
+pub const MAX_BODY: usize = 64 * 1024;
+
+pub fn too_large() -> Reply {
+    let body = format!(r#"{{"_tag":"PayloadTooLarge","limit":{MAX_BODY}}}"#);
+    Reply::json(413, body)
+}
+
+/// 413 when `Content-Length` already says the body is over [`MAX_BODY`].
+pub fn oversized(request: &Incoming) -> Option<Reply> {
+    let declared = request
+        .header("content-length")?
+        .trim()
+        .parse::<u64>()
+        .ok()?;
+    (declared > MAX_BODY as u64).then(too_large)
+}
+
 /// Adds CORS and drops the body of a `HEAD` reply. Every reply passes here.
 pub fn finish(request: &Incoming, mut reply: Reply) -> Reply {
     for (name, value) in CORS {
@@ -158,7 +181,8 @@ pub fn etag(bundle_sha256: &str, markdown: bool) -> String {
     format!("W/\"{data}-{REVISION}{variant}\"")
 }
 
-/// `If-None-Match` with weak comparison: any listed tag, or `*`.
+/// `If-None-Match` with weak comparison against any listed tag. `*` never
+/// matches here: these checks run before anyone knows the resource exists.
 pub fn not_modified(request: &Incoming, etag: &str) -> bool {
     let Some(header) = request.header("if-none-match") else {
         return false;
@@ -167,7 +191,7 @@ pub fn not_modified(request: &Incoming, etag: &str) -> bool {
     header
         .split(',')
         .map(str::trim)
-        .any(|tag| tag == "*" || opaque(tag) == wanted)
+        .any(|tag| opaque(tag) == wanted)
 }
 
 fn opaque(tag: &str) -> &str {
@@ -235,12 +259,22 @@ mod tests {
             &get(&[("if-none-match", &format!("\"x\", {}", &tag[2..]))]),
             &tag
         ));
-        assert!(not_modified(&get(&[("if-none-match", "*")]), &tag));
+        assert!(!not_modified(&get(&[("if-none-match", "*")]), &tag));
         assert!(!not_modified(
             &get(&[("if-none-match", "W/\"other\"")]),
             &tag
         ));
         assert!(!not_modified(&get(&[]), &tag));
+    }
+
+    #[test]
+    fn bodies_over_the_limit_are_refused_by_declared_length() {
+        let with_length = |n: usize| get(&[("content-length", &n.to_string())]);
+        assert_eq!(oversized(&with_length(MAX_BODY)), None);
+        assert_eq!(oversized(&get(&[])), None);
+        let reply = oversized(&with_length(MAX_BODY + 1)).expect("413");
+        assert_eq!(reply.status, 413);
+        assert!(reply.body.contains("PayloadTooLarge"));
     }
 
     #[test]

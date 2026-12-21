@@ -8,9 +8,10 @@ use crate::mcp;
 use crate::route::{self, Target};
 use crate::site;
 use atlas_core::Atlas;
+use futures_util::StreamExt;
 use std::sync::OnceLock;
 use worker::{
-    Cache, Context, Env, Fetcher, Headers, Method, Request, Response, Result, event, js_sys,
+    Cache, Context, Env, Fetcher, Headers, Request, Response, Result, event, js_sys,
     wasm_bindgen::JsValue,
 };
 
@@ -53,7 +54,13 @@ fn start() {
 
 #[event(fetch)]
 async fn fetch(mut req: Request, env: Env, ctx: Context) -> Result<Response> {
-    let request = incoming(&mut req).await?;
+    let mut request = incoming(&req)?;
+    if route::reads_body(&request) {
+        match body(&mut req, &request).await? {
+            Ok(body) => request.body = body,
+            Err(reply) => return respond(http::finish(&request, reply)),
+        }
+    }
     let assets = env.assets("ASSETS")?;
     let reply = match route::target(&request) {
         Target::Preflight => http::preflight(),
@@ -61,39 +68,54 @@ async fn fetch(mut req: Request, env: Env, ctx: Context) -> Result<Response> {
         Target::Api => return answer_api(req, &request, &assets, &ctx).await,
         Target::Site => return answer_site(&request, &assets, &ctx).await,
         Target::Assets => return assets.fetch_request(req).await,
+        Target::WrongMethod => http::method_not_allowed("GET, HEAD, OPTIONS"),
     };
     respond(http::finish(&request, reply))
 }
 
-async fn incoming(req: &mut Request) -> Result<Incoming> {
+/// The request without its body: only [`route::reads_body`] targets read it.
+fn incoming(req: &Request) -> Result<Incoming> {
     let url = req.url()?;
     let headers = req
         .headers()
         .entries()
         .map(|(k, v)| (k.to_ascii_lowercase(), v))
         .collect();
-    let method = req.method().to_string();
-    let body = if req.method() == Method::Post {
-        req.text().await?
-    } else {
-        String::new()
-    };
     Ok(Incoming {
-        method,
+        method: req.method().to_string(),
         path: url.path().to_owned(),
         query: url.query().unwrap_or("").to_owned(),
         headers,
-        body,
+        body: String::new(),
     })
 }
 
+/// The body as text, or a 413 once it passes [`http::MAX_BODY`] (declared or streamed).
+async fn body(req: &mut Request, request: &Incoming) -> Result<std::result::Result<String, Reply>> {
+    if let Some(reply) = http::oversized(request) {
+        return Ok(Err(reply));
+    }
+    let Ok(mut stream) = req.stream() else {
+        return Ok(Ok(String::new()));
+    };
+    let mut bytes = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        bytes.extend_from_slice(&chunk?);
+        if bytes.len() > http::MAX_BODY {
+            return Ok(Err(http::too_large()));
+        }
+    }
+    Ok(Ok(String::from_utf8_lossy(&bytes).into_owned()))
+}
+
 async fn answer_mcp(request: &Incoming, assets: &Fetcher) -> Reply {
-    let atlas = if mcp::needs_atlas(request) {
+    let parsed = mcp::parse(request);
+    let atlas = if parsed.needs_atlas() {
         atlas(assets).await.ok()
     } else {
         None
     };
-    mcp::handle(request, atlas, &random_uuid())
+    mcp::handle(request, parsed, atlas, &random_uuid())
 }
 
 async fn answer_api(
@@ -157,10 +179,16 @@ async fn engine(
         Ok(atlas) => http::finish(request, answer(atlas)),
         Err(error) => http::finish(request, unavailable(&error)),
     };
-    if let (Some(key), true) = (key, reply.status != 503) {
-        store(ctx, key, &reply);
+    let key = key.filter(|_| reply.status != 503);
+    let client = reply
+        .header("cache-control")
+        .unwrap_or("no-store")
+        .to_owned();
+    let mut response = respond(reply)?;
+    if let Some(key) = key {
+        store(ctx, key, &mut response, &client)?;
     }
-    respond(reply)
+    Ok(response)
 }
 
 fn unavailable(error: &str) -> Reply {
@@ -212,20 +240,17 @@ fn with_client_cache_control(hit: Response) -> Result<Response> {
         .body(body))
 }
 
-fn store(ctx: &Context, key: String, reply: &Reply) {
-    let client = reply
-        .header("cache-control")
-        .unwrap_or("no-store")
-        .to_owned();
-    let stored = reply
-        .clone()
-        .with("x-atlas-cache-control", &client)
-        .with("cache-control", EDGE_CACHE);
+/// Puts a copy in the colo cache. `cloned` moves the body out of wasm memory into
+/// a JS stream that both copies share, so a large answer is never held twice.
+fn store(ctx: &Context, key: String, response: &mut Response, client: &str) -> Result<()> {
+    let mut stored = response.cloned()?;
+    let headers = stored.headers_mut();
+    headers.set("x-atlas-cache-control", client)?;
+    headers.set("cache-control", EDGE_CACHE)?;
     ctx.wait_until(async move {
-        if let Ok(response) = respond(stored) {
-            let _ = Cache::default().put(key.as_str(), response).await;
-        }
+        let _ = Cache::default().put(key.as_str(), stored).await;
     });
+    Ok(())
 }
 
 fn respond(reply: Reply) -> Result<Response> {

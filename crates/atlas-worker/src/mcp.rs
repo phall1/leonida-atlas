@@ -10,8 +10,9 @@
 //!   session id carries the negotiated version (`<version>.<random>`) and any
 //!   well-formed one is accepted. Every tool only reads, so nothing is lost.
 //!
-//! Only `tools/call` needs the atlas ([`needs_atlas`]); discovery, listing and
-//! the handshake never decode the bundle.
+//! Only `tools/call` needs the atlas ([`Parsed::needs_atlas`]); discovery,
+//! listing and the handshake never decode the bundle. The body is parsed once
+//! ([`parse`]) for both that check and the answer.
 
 use crate::http::{Incoming, Reply};
 use atlas_core::Atlas;
@@ -82,33 +83,41 @@ enum Mode {
     Session(Option<&'static str>),
 }
 
-/// True when the request is a `tools/call`, the only one that reads the atlas.
-pub fn needs_atlas(request: &Incoming) -> bool {
-    request.method == "POST" && method_of(&request.body).as_deref() == Some("tools/call")
+/// A POST body parsed as JSON, once; `None` when it is not JSON (or not a POST).
+pub struct Parsed(Option<Value>);
+
+pub fn parse(request: &Incoming) -> Parsed {
+    let post = request.method == "POST";
+    Parsed(
+        post.then(|| serde_json::from_str(&request.body).ok())
+            .flatten(),
+    )
 }
 
-fn method_of(body: &str) -> Option<String> {
-    let value: Value = serde_json::from_str(body).ok()?;
-    value.get("method")?.as_str().map(str::to_owned)
-}
-
-/// Answers a request to `/mcp`. `atlas` is needed only for `tools/call`;
-/// `nonce` makes new session ids unique.
-pub fn handle(request: &Incoming, atlas: Option<&Atlas>, nonce: &str) -> Reply {
-    if request.method != "POST" {
-        return Reply::empty(405).with("allow", "POST");
+impl Parsed {
+    /// True for a `tools/call`, the only message that reads the atlas.
+    pub fn needs_atlas(&self) -> bool {
+        let method = self.0.as_ref().and_then(|message| message.get("method"));
+        method.and_then(Value::as_str) == Some("tools/call")
     }
-    post(request, atlas, nonce).unwrap_or_else(|reply| reply)
+}
+
+/// Answers a request to `/mcp` from its [`parse`]d body. `atlas` is needed
+/// only for `tools/call`; `nonce` makes new session ids unique.
+pub fn handle(request: &Incoming, parsed: Parsed, atlas: Option<&Atlas>, nonce: &str) -> Reply {
+    if request.method != "POST" {
+        return crate::http::method_not_allowed("POST");
+    }
+    post(request, parsed, atlas, nonce).unwrap_or_else(|reply| reply)
 }
 
 /// `Err` is an error reply, sent as is.
 type Outcome = Result<Reply, Reply>;
 
-fn post(request: &Incoming, atlas: Option<&Atlas>, nonce: &str) -> Outcome {
+fn post(request: &Incoming, parsed: Parsed, atlas: Option<&Atlas>, nonce: &str) -> Outcome {
     transport(request).map_err(|f| error_reply(f, Value::Null))?;
-    let message = match serde_json::from_str::<Value>(&request.body) {
-        Ok(message) => message,
-        Err(_) => return Err(error_reply(unparsable(request), Value::Null)),
+    let Some(message) = parsed.0 else {
+        return Err(error_reply(unparsable(request), Value::Null));
     };
     let object = match message {
         Value::Object(object) => object,
@@ -656,7 +665,7 @@ mod tests {
             body: body.to_string(),
             ..Incoming::default()
         };
-        handle(&request, None, "nonce")
+        handle(&request, parse(&request), None, "nonce")
     }
 
     fn modern(id: Value, method: &str, mut params: Value, headers: &[(&str, &str)]) -> Reply {
@@ -688,7 +697,7 @@ mod tests {
             path: "/mcp".into(),
             ..Incoming::default()
         };
-        let reply = handle(&get, None, "n");
+        let reply = handle(&get, parse(&get), None, "n");
         assert_eq!((reply.status, reply.header("allow")), (405, Some("POST")));
         let wrong_accept = post(json!({}), &[("accept", "application/json")]);
         assert_eq!(
@@ -717,7 +726,7 @@ mod tests {
             body: "{bad".into(),
             ..Incoming::default()
         };
-        let reply = handle(&request, None, "n");
+        let reply = handle(&request, parse(&request), None, "n");
         assert_eq!(reply.status, 200);
         assert_eq!(
             reply.body,
@@ -974,12 +983,13 @@ mod tests {
             body: body.into(),
             ..Incoming::default()
         };
-        assert!(needs_atlas(&request(
+        let needs_atlas = |body: &str| parse(&request(body)).needs_atlas();
+        assert!(needs_atlas(
             r#"{"jsonrpc":"2.0","id":1,"method":"tools/call"}"#
-        )));
-        assert!(!needs_atlas(&request(
+        ));
+        assert!(!needs_atlas(
             r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#
-        )));
-        assert!(!needs_atlas(&request("{bad")));
+        ));
+        assert!(!needs_atlas("{bad"));
     }
 }

@@ -29,7 +29,7 @@ pub fn step(request: &Incoming, bundle_sha256: Option<&str>) -> Step {
         ("/a2a", "POST") => {
             a2a_query(request).map_or_else(|reply| Step::Done(*reply), |_| Step::Engine)
         }
-        ("/a2a", _) => Step::Done(Reply::empty(405).with("allow", "GET, HEAD, POST")),
+        ("/a2a", _) => Step::Done(http::method_not_allowed("GET, HEAD, POST")),
         (_, "GET" | "HEAD")
             if search_query(request).is_none() && request.path == "/.well-known/search" =>
         {
@@ -38,7 +38,7 @@ pub fn step(request: &Incoming, bundle_sha256: Option<&str>) -> Step {
         (_, "GET" | "HEAD") => bundle_sha256
             .and_then(|sha| api::revalidate(request, &variant_tag(request, sha)))
             .map_or(Step::Engine, Step::Done),
-        _ => Step::Done(Reply::empty(405).with("allow", "GET, HEAD")),
+        _ => Step::Done(http::method_not_allowed("GET, HEAD")),
     }
 }
 
@@ -393,6 +393,10 @@ mod tests {
             step(&cached, Some(sha)),
             Step::Done(Reply { status: 304, .. })
         ));
+        // `*` is not a match: the place may not exist, and only the atlas knows.
+        let mut any = request("GET", "/places/nope", "", "");
+        any.headers.push(("if-none-match".into(), "*".into()));
+        assert_eq!(step(&any, Some(sha)), Step::Engine);
         assert_eq!(token_estimate("abcde"), 2);
     }
 }

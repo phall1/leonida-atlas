@@ -107,7 +107,10 @@ pub fn answer(atlas: &Atlas, request: &Incoming, bundle_sha256: Option<&str>) ->
     }
     let reply = negotiate(request, Reply::json(response.status, response.body_text()));
     match (request.is_read(), bundle_sha256) {
-        (true, Some(sha)) => validators(reply.clone(), &variant_tag(request, sha), reply.status),
+        (true, Some(sha)) => {
+            let status = reply.status;
+            validators(reply, &variant_tag(request, sha), status)
+        }
         _ => reply,
     }
 }
@@ -246,6 +249,13 @@ mod tests {
         assert_eq!(reply.status, 304);
         assert_eq!(reply.header("etag"), Some(tag.as_str()));
         assert!(reply.body.is_empty());
+        assert_eq!(
+            step(
+                &request("GET", "/api/places/nope", &[("if-none-match", "*")]),
+                Some(SHA)
+            ),
+            Step::Engine
+        );
         // The Markdown variant has its own tag; POST never revalidates; unknown data version never matches.
         assert_eq!(
             step(
