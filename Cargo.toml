@@ -1,0 +1,24 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+# Rune has no releases; pin a `dev` revision (dev is fast-forward only).
+rune = { git = "https://github.com/anomalyco/rune", rev = "07413d80d420eb4005d8f75caa33b8aee96d1d9e", default-features = false }
+rune-gpu = { git = "https://github.com/anomalyco/rune", rev = "07413d80d420eb4005d8f75caa33b8aee96d1d9e" }
+wasm-bindgen = "0.2"
+bytemuck = { version = "1", features = ["derive"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
