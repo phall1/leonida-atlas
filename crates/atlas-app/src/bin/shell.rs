@@ -82,14 +82,22 @@ fn run(dist: &Path, compress: bool) -> Result<(), String> {
         .ok()
         .and_then(|bytes| Basemap::from_bytes(&bytes).ok())
         .map(|map| island_svg(&map));
-    let page = page(&assets, island.as_deref().unwrap_or(""));
-    let out = dist.join("index.html");
-    std::fs::write(&out, page).map_err(|e| format!("{}: {e}", out.display()))?;
+    for (rel, view) in [("index.html", View::Map), ("3d/index.html", View::World)] {
+        let out = dist.join(rel);
+        if let Some(folder) = out.parent() {
+            std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+        }
+        let html = page(&assets, island.as_deref().unwrap_or(""), view);
+        std::fs::write(&out, html).map_err(|e| format!("{}: {e}", out.display()))?;
+    }
     let worker = dist.join("sw.js");
     std::fs::write(&worker, SERVICE_WORKER).map_err(|e| format!("{}: {e}", worker.display()))?;
     // The build's own page would shadow nothing, but keep one entry point.
     let _ = std::fs::remove_file(dist.join("app/index.html"));
-    println!("atlas-shell: wrote {}", out.display());
+    println!(
+        "atlas-shell: wrote {}/index.html and 3d/index.html",
+        dist.display()
+    );
     Ok(())
 }
 
@@ -583,18 +591,34 @@ try{{await init({{module_or_path:'{wasm}'}})}}catch(e){{drawn();console.error(e)
     )
 }
 
-/// What the first view needs starts at once: the wasm and the basemap. The atlas is not needed
-/// for the map's first frame, so it waits for the wasm (see [`loader`]) instead of taking a
+/// Which view a page opens: the map (`/`) or the 3D world (`/3d/`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum View {
+    Map,
+    World,
+}
+
+/// What the first view needs starts at once: the wasm, and the basemap for the map or the
+/// world's manifest for the 3D world (which fetches the basemap once it has drawn). The atlas is
+/// not needed for the first frame, so it waits for the wasm (see [`loader`]) instead of taking a
 /// share of the bandwidth the wasm needs: on a 4G phone that brings the map seconds earlier,
 /// and the places arrive no later.
-fn preloads(a: &Assets) -> String {
+fn preloads(a: &Assets, view: View) -> String {
+    let first = match view {
+        View::Map => format!(
+            "<link rel=\"preload\" href=\"{}\" as=\"fetch\" crossorigin fetchpriority=\"high\">\n",
+            a.basemap
+        ),
+        View::World => format!(
+            "<link rel=\"preload\" href=\"{}/world.json\" as=\"fetch\" crossorigin fetchpriority=\"high\">\n",
+            atlas_app::WORLD_BASE
+        ),
+    };
     format!(
         "<link rel=\"modulepreload\" href=\"{js}\">\n\
-<link rel=\"preload\" href=\"{wasm}\" as=\"fetch\" type=\"application/wasm\" crossorigin fetchpriority=\"high\">\n\
-<link rel=\"preload\" href=\"{basemap}\" as=\"fetch\" crossorigin fetchpriority=\"high\">\n",
+<link rel=\"preload\" href=\"{wasm}\" as=\"fetch\" type=\"application/wasm\" crossorigin fetchpriority=\"high\">\n{first}",
         js = a.js,
         wasm = a.wasm,
-        basemap = a.basemap,
     )
 }
 
@@ -606,8 +630,10 @@ fn snippet_list(a: &Assets) -> String {
     format!("<!-- snippets: {} -->\n", a.snippets.join(" "))
 }
 
-fn page(assets: &Assets, island: &str) -> String {
+/// The page for `view`. The world's page leaves out the island, which it never shows.
+fn page(assets: &Assets, island: &str, view: View) -> String {
     let night = Theme::fallback();
+    let island = if view == View::World { "" } else { island };
     format!(
         r#"<!doctype html>
 <html lang="en" data-theme="{default}">
@@ -644,7 +670,7 @@ fn page(assets: &Assets, island: &str) -> String {
 "#,
         default = night.id(),
         sea = linear_hex(night.map().water),
-        preloads = preloads(assets),
+        preloads = preloads(assets, view),
         snippets = snippet_list(assets),
         fonts = font_preloads(),
         faces = font_faces(),
@@ -676,7 +702,7 @@ mod tests {
 
     #[test]
     fn the_page_mounts_the_app_with_its_hashed_assets() {
-        let html = page(&assets(), "<svg id=\"isl\"></svg>");
+        let html = page(&assets(), "<svg id=\"isl\"></svg>", View::Map);
         assert!(html.contains(r#"<div id="atlas" data-route="" data-atlas="/data/atlas.0123456789abcdef.bin" data-basemap="/data/basemap.fedcba9876543210.bin"></div>"#));
         assert!(html.contains("import init from '/app/app.84fa2b1d00000000.js'"));
         assert!(html.contains(r#"<link rel="preload" href="/app/app_bg.e5169eb700000000.wasm" as="fetch" type="application/wasm" crossorigin fetchpriority="high">"#));
@@ -702,6 +728,12 @@ mod tests {
         assert!(probe < html.find("</head>").unwrap());
         assert!(html.contains("const gpu=await globalThis.atlasGpu;if(gpu&&globalThis.RUNE_CPU_FIRST===undefined)globalThis.RUNE_CPU_FIRST='off';"));
         assert!(html.find("RUNE_CPU_FIRST='off'").unwrap() < html.find("await init(").unwrap());
+        // The world's page preloads its manifest instead of the basemap, and has no island.
+        let world = page(&assets(), "<svg id=\"isl\"></svg>", View::World);
+        assert!(world.contains(r#"<link rel="preload" href="/3d/world.json" as="fetch" crossorigin fetchpriority="high">"#));
+        assert!(!world.contains(r#"<link rel="preload" href="/data/basemap."#));
+        assert!(!world.contains(r#"<svg id="isl">"#));
+        assert!(world.contains(r#"data-basemap="/data/basemap.fedcba9876543210.bin""#));
         // Deep links name their list or answer before the app draws.
         assert!(html.contains(r#""vehicles":"Vehicles""#));
         assert!(html.contains(r#""plan":"Plan by chapter""#));
@@ -747,7 +779,7 @@ mod tests {
                 "/app/snippets/rune-gpu-31d0099a100a2399/hot.js",
             ]
         );
-        let html = page(&assets(), "");
+        let html = page(&assets(), "", View::Map);
         assert!(html.contains(
             "<!-- snippets: /app/snippets/rune-ec7d7e57e0c90cfe/src/platform/web/bridge.js -->"
         ));

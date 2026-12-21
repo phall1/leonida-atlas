@@ -186,7 +186,11 @@ mod load {
         let basemap_url =
             platform::mount_data("basemap").unwrap_or_else(|| crate::BASEMAP_URL.into());
         let bundle_url = platform::mount_data("atlas").unwrap_or_else(|| crate::BUNDLE_URL.into());
-        js_sys::futures::spawn_local(async move {
+        let world = matches!(
+            crate::first_route(&platform::href()),
+            crate::route::Route::World { .. }
+        );
+        let basemap = async move {
             match platform::fetch_bytes(&basemap_url).await {
                 Ok(bytes) => {
                     platform::mark("basemap-fetched");
@@ -198,7 +202,15 @@ mod load {
                 }
                 Err(e) => platform::log(&format!("basemap: {e}")),
             }
-        });
+        };
+        // The 3D world's first view draws no map: its tiles and the places go first, and the
+        // basemap (for the way back to the map) follows them.
+        let later = if world {
+            Some(basemap)
+        } else {
+            js_sys::futures::spawn_local(basemap);
+            None
+        };
         js_sys::futures::spawn_local(async move {
             match bundle(&bundle_url).await {
                 Ok(atlas) => {
@@ -217,6 +229,9 @@ mod load {
                     });
                 }
                 Err(e) => handle.update(move |s: &mut State, _| s.fail(e)),
+            }
+            if let Some(basemap) = later {
+                basemap.await;
             }
             platform::drop_legacy_cache();
         });

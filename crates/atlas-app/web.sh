@@ -45,7 +45,7 @@ fi
 bash "$rune_root/scripts/web-build.sh" atlas-app "${mode[@]}" --out "$dist/app"
 # Hand-made static files (fonts, icons, manifest, about) go in as they are.
 cp -R static/. "$dist/"
-# The 3D world: its tiles, and the shell page at /3d/ so the app opens there.
+# The 3D world: its tiles (atlas-shell writes its page, /3d/).
 rm -rf "$dist/3d" && cp -R data/world/3d "$dist/3d"
+# atlas-shell writes the map's page (index.html) and the world's (3d/index.html).
 cargo gc run -q -p atlas-app --bin atlas-shell -- --dist "$dist" ${shell[@]+"${shell[@]}"}
-cp "$dist/index.html" "$dist/3d/index.html"
