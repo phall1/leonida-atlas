@@ -301,12 +301,10 @@ impl LayoutKey {
     }
 }
 
-/// A layout and its inputs; `settled` when last frame's marks were already its marks, so
-/// placing again from the same inputs gives the same answer.
+/// A layout and what it was placed from.
 #[derive(Clone, Debug)]
 struct LayoutMemo {
     key: LayoutKey,
-    settled: bool,
     layout: FrameLayout,
 }
 
@@ -365,29 +363,31 @@ impl MapModel {
     /// This view's results discs and each place's mark (blip, dot or none), placed keeping
     /// last frame's blips where they still fit; the marks then fade toward it.
     ///
-    /// The view, the renderer and picking all ask for it, often several times a frame, and most
-    /// frames (a hovered row, a typed key, an idle redraw) leave the map as it was: a layout whose
-    /// inputs and last frame's marks are unchanged, and which had settled, is answered from the
-    /// last one instead of placing every place again.
+    /// Places are placed once per view: the view, the renderer and picking all ask for the
+    /// layout, often several times a frame, and most frames (a hovered row, a typed key, an idle
+    /// redraw) leave the map as it was. Asking again with the same inputs answers the same
+    /// layout. Placing again from its own marks would let a crowd's blips trade places on every
+    /// call (a newcomer needs more room than a blip that showed), and the marks would fade back
+    /// and forth for as long as the map stood still.
     pub fn layout(&self) -> FrameLayout {
         let key = LayoutKey::of(&self.scene, &self.camera);
-        let mut fades = self.places.borrow_mut();
-        let last = fades.targets(&self.scene.points);
         if let Some(memo) = self.layout_memo.borrow().as_ref()
             && memo.key.same(&key)
-            && memo.settled
-            && last == memo.layout.marks.as_slice()
         {
             return memo.layout.clone();
         }
+        let mut fades = self.places.borrow_mut();
         let markers = markers(&self.scene, &self.camera);
-        let marks = places::place(&self.scene, &self.camera, &markers, last);
-        let settled = last == marks.as_slice();
+        let marks = places::place(
+            &self.scene,
+            &self.camera,
+            &markers,
+            fades.targets(&self.scene.points),
+        );
         fades.update(&self.scene.points, marks.clone());
         let layout = FrameLayout { markers, marks };
         *self.layout_memo.borrow_mut() = Some(LayoutMemo {
             key,
-            settled,
             layout: layout.clone(),
         });
         layout
@@ -1347,7 +1347,7 @@ mod tests {
     }
 
     #[test]
-    fn a_settled_layout_is_reused_until_its_inputs_change() {
+    fn a_layout_is_placed_once_per_view_and_its_marks_settle() {
         let mut m = model();
         // A crowd, so last frame's marks matter (blips keep their room ahead of newcomers).
         m.scene.points = (0..400)
@@ -1363,21 +1363,18 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .into();
-        let fresh = |m: &MapModel| {
-            let markers = markers(&m.scene, &m.camera);
-            let last = m.places.borrow().targets(&m.scene.points).to_vec();
-            places::place(&m.scene, &m.camera, &markers, &last)
-        };
-        for _ in 0..3 {
-            m.layout();
+        let first = m.layout();
+        let mut t = 0.0;
+        for _ in 0..60 {
+            assert_eq!(
+                m.layout().marks,
+                first.marks,
+                "the same view, the same marks"
+            );
+            t += 1.0 / 60.0;
+            m.step(t);
         }
-        let settled = m.layout();
-        assert_eq!(
-            settled.marks,
-            fresh(&m),
-            "the reused layout is the one placing gives"
-        );
-        assert!(m.layout_memo.borrow().as_ref().is_some_and(|l| l.settled));
+        assert!(m.marks_settled(), "a still map's marks finish fading");
         // A move places again.
         m.camera.x += 7.0;
         let moved = m.layout();
