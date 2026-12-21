@@ -269,12 +269,26 @@ impl Plan {
             }
         }
         let st = style::COAST;
-        self.line(map, LineClass::Coast, pal.coast, st.appear(zoom), st.width(zoom) * dpr, 0.0);
+        self.line(
+            map,
+            LineClass::Coast,
+            pal.coast,
+            st.appear(zoom),
+            st.width(zoom) * dpr,
+            0.0,
+        );
         for (class, st, color) in [
             (LineClass::Path, style::PATH, pal.path),
             (LineClass::Track, style::TRACK, pal.track),
         ] {
-            self.line(map, class, color, st.appear(zoom), st.width(zoom) * dpr, st.dash * dpr);
+            self.line(
+                map,
+                class,
+                color,
+                st.appear(zoom),
+                st.width(zoom) * dpr,
+                st.dash * dpr,
+            );
         }
         for (class, st, paint) in [
             (LineClass::Minor, style::MINOR, pal.minor),
@@ -305,15 +319,27 @@ impl Plan {
             return;
         }
         let (width, appear) = (st.width(zoom), st.appear(zoom));
-        let color = paint.color.over(style::road_strength(class, zoom) as f32, pal.land);
+        let color = paint
+            .color
+            .over(style::road_strength(class, zoom) as f32, pal.land);
         if let Some((extra, _)) = st.casing {
             let fade = st.casing_fade(zoom);
-            self.line(map, class, paint.casing, fade * appear, (width + extra * fade) * dpr, 0.0);
+            self.line(
+                map,
+                class,
+                paint.casing,
+                fade * appear,
+                (width + extra * fade) * dpr,
+                0.0,
+            );
         }
         if let Some((factor, from)) = st.glow
             && pal.major_glow > 0.0
         {
-            let glow = f64::from(pal.major_glow) * appear * style::smoothstep(from, from + 1.0, zoom);
+            let glow = f64::from(pal.major_glow)
+                * appear
+                * style::smoothstep(from, from + 1.0, zoom)
+                * (1.0 - style::smoothstep(14.0, 15.0, zoom));
             self.line(map, class, color, glow, width * factor * dpr, 0.0);
         }
         self.line(map, class, color, appear, width * dpr, st.dash * dpr);
@@ -386,18 +412,23 @@ impl Plan {
             let width = st.width(zoom);
             let appear = st.appear(zoom) * show;
             let casing = width + 1.2 + width * 0.18;
-            let shadow = pal.shadow.with_alpha(0.55 * appear as f32).premultiplied();
-            self.push(
-                Cmd::Lines { first, count },
-                DrawUniform {
-                    color: shadow,
-                    width: ((casing + soft) * dpr) as f32,
-                    offset: [(offset * 0.6 * dpr) as f32, (offset * dpr) as f32],
-                    more: [(soft * dpr) as f32, 0.0, 0.0, 0.0],
-                    ..Default::default()
-                },
-            );
-            let color = paint.color.over(style::road_strength(class, zoom) as f32, pal.land);
+            // Tracks lift only a little: no shadow, or a footbridge reads as a flyover.
+            let shadow = pal.shadow.with_alpha(0.5 * appear as f32).premultiplied();
+            if class != LineClass::TrackBridge {
+                self.push(
+                    Cmd::Lines { first, count },
+                    DrawUniform {
+                        color: shadow,
+                        width: ((casing + soft) * dpr) as f32,
+                        offset: [(offset * 0.6 * dpr) as f32, (offset * dpr) as f32],
+                        more: [(soft * dpr) as f32, 0.0, 0.0, 0.0],
+                        ..Default::default()
+                    },
+                );
+            }
+            let color = paint
+                .color
+                .over(style::road_strength(class, zoom) as f32, pal.land);
             self.line(map, class, paint.casing, appear, casing * dpr, 0.0);
             self.line(map, class, color, appear, width * dpr, 0.0);
         }

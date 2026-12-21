@@ -130,49 +130,48 @@ impl Engine {
             bind_group_layouts: &[Some(&frame_layout), Some(&draw_layout)],
             immediate_size: 0,
         });
-        let pipeline = |entry: &str,
-                        buffers: &[Option<rune_gpu::VertexBufferLayout<'_>>],
-                        depth: bool| {
-            let (vs, fs) = (format!("{entry}_vs"), format!("{entry}_fs"));
-            device.create_render_pipeline(&rune_gpu::RenderPipelineDescriptor {
-                label: Some(entry),
-                layout: Some(&layout),
-                vertex: rune_gpu::VertexState {
-                    module: &module,
-                    entry_point: Some(&vs),
-                    compilation_options: Default::default(),
-                    buffers,
-                },
-                fragment: Some(rune_gpu::FragmentState {
-                    module: &module,
-                    entry_point: Some(&fs),
-                    compilation_options: Default::default(),
-                    targets: &[Some(rune_gpu::ColorTargetState {
-                        format: OFFSCREEN_FORMAT,
-                        blend: Some(PREMULTIPLIED),
-                        write_mask: rune_gpu::ColorWrites::ALL,
-                    })],
-                }),
-                primitive: rune_gpu::PrimitiveState::default(),
-                depth_stencil: Some(rune_gpu::DepthStencilState {
-                    format: DEPTH_FORMAT,
-                    depth_write_enabled: Some(depth),
-                    depth_compare: Some(if depth {
-                        rune_gpu::CompareFunction::LessEqual
-                    } else {
-                        rune_gpu::CompareFunction::Always
+        let pipeline =
+            |entry: &str, buffers: &[Option<rune_gpu::VertexBufferLayout<'_>>], depth: bool| {
+                let (vs, fs) = (format!("{entry}_vs"), format!("{entry}_fs"));
+                device.create_render_pipeline(&rune_gpu::RenderPipelineDescriptor {
+                    label: Some(entry),
+                    layout: Some(&layout),
+                    vertex: rune_gpu::VertexState {
+                        module: &module,
+                        entry_point: Some(&vs),
+                        compilation_options: Default::default(),
+                        buffers,
+                    },
+                    fragment: Some(rune_gpu::FragmentState {
+                        module: &module,
+                        entry_point: Some(&fs),
+                        compilation_options: Default::default(),
+                        targets: &[Some(rune_gpu::ColorTargetState {
+                            format: OFFSCREEN_FORMAT,
+                            blend: Some(PREMULTIPLIED),
+                            write_mask: rune_gpu::ColorWrites::ALL,
+                        })],
                     }),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: rune_gpu::MultisampleState {
-                    count: SAMPLES,
-                    ..Default::default()
-                },
-                multiview_mask: None,
-                cache: None,
-            })
-        };
+                    primitive: rune_gpu::PrimitiveState::default(),
+                    depth_stencil: Some(rune_gpu::DepthStencilState {
+                        format: DEPTH_FORMAT,
+                        depth_write_enabled: Some(depth),
+                        depth_compare: Some(if depth {
+                            rune_gpu::CompareFunction::LessEqual
+                        } else {
+                            rune_gpu::CompareFunction::Always
+                        }),
+                        stencil: Default::default(),
+                        bias: Default::default(),
+                    }),
+                    multisample: rune_gpu::MultisampleState {
+                        count: SAMPLES,
+                        ..Default::default()
+                    },
+                    multiview_mask: None,
+                    cache: None,
+                })
+            };
         use rune_gpu::VertexFormat as F;
         let instance = rune_gpu::VertexStepMode::Instance;
         let fill_attrs = [attr(F::Float32x2, 0, 0)];

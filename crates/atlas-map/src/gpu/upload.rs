@@ -64,11 +64,16 @@ pub fn building_mesh(b: &Buildings) -> (Vec<BuildingVertex>, Vec<u32>) {
     for (ring, h) in b.iter() {
         heights.extend(std::iter::repeat_n(h, ring.len()));
     }
-    vertices.extend(b.points.iter().zip(&heights).map(|(&pos, &z)| BuildingVertex {
-        pos,
-        z,
-        normal: [0.0, 0.0],
-    }));
+    vertices.extend(
+        b.points
+            .iter()
+            .zip(&heights)
+            .map(|(&pos, &z)| BuildingVertex {
+                pos,
+                z,
+                normal: [0.0, 0.0],
+            }),
+    );
     indices.extend_from_slice(&b.roofs);
     for (ring, h) in b.iter() {
         // Rings are counter-clockwise, so the outward normal is the edge turned clockwise.
@@ -272,10 +277,28 @@ fn basemap(device: &rune_gpu::Device, queue: &rune_gpu::Queue, map: &Basemap) ->
         let (vertices, indices) = building_mesh(&map.buildings);
         let outlines = building_outlines(&map.buildings);
         BuildingsGpu {
-            vertices: upload(device, queue, "atlas-map buildings", B::VERTEX, bytemuck::cast_slice(&vertices)),
-            indices: upload(device, queue, "atlas-map building indices", B::INDEX, bytemuck::cast_slice(&indices)),
+            vertices: upload(
+                device,
+                queue,
+                "atlas-map buildings",
+                B::VERTEX,
+                bytemuck::cast_slice(&vertices),
+            ),
+            indices: upload(
+                device,
+                queue,
+                "atlas-map building indices",
+                B::INDEX,
+                bytemuck::cast_slice(&indices),
+            ),
             count: indices.len() as u32,
-            outlines: upload(device, queue, "atlas-map outlines", B::VERTEX, bytemuck::cast_slice(&outlines)),
+            outlines: upload(
+                device,
+                queue,
+                "atlas-map outlines",
+                B::VERTEX,
+                bytemuck::cast_slice(&outlines),
+            ),
             outline_count: outlines.len() as u32,
         }
     });
@@ -349,7 +372,11 @@ fn texture(
 }
 
 /// The glyphs' coverage in one texture, `GLYPH_CELL` square cells in rows.
-fn glyphs(device: &rune_gpu::Device, queue: &rune_gpu::Queue, icons: &[&'static rune::Icon]) -> GlyphsGpu {
+fn glyphs(
+    device: &rune_gpu::Device,
+    queue: &rune_gpu::Queue,
+    icons: &[&'static rune::Icon],
+) -> GlyphsGpu {
     let (cols, rows) = glyph_grid(icons.len());
     let (w, h) = (cols * GLYPH_CELL, rows * GLYPH_CELL);
     let mut texels = vec![0u8; (w * h) as usize];
@@ -358,15 +385,26 @@ fn glyphs(device: &rune_gpu::Device, queue: &rune_gpu::Queue, icons: &[&'static 
         if cov.len() != (GLYPH_CELL * GLYPH_CELL) as usize {
             continue;
         }
-        let (cx, cy) = ((i as u32 % cols) * GLYPH_CELL, (i as u32 / cols) * GLYPH_CELL);
+        let (cx, cy) = (
+            (i as u32 % cols) * GLYPH_CELL,
+            (i as u32 / cols) * GLYPH_CELL,
+        );
         for row in 0..GLYPH_CELL {
             let from = (row * GLYPH_CELL) as usize;
             let to = ((cy + row) * w + cx) as usize;
-            texels[to..to + GLYPH_CELL as usize].copy_from_slice(&cov[from..from + GLYPH_CELL as usize]);
+            texels[to..to + GLYPH_CELL as usize]
+                .copy_from_slice(&cov[from..from + GLYPH_CELL as usize]);
         }
     }
     GlyphsGpu {
-        view: texture(device, queue, "atlas-map glyphs", rune_gpu::TextureFormat::R8Unorm, [w, h], &texels),
+        view: texture(
+            device,
+            queue,
+            "atlas-map glyphs",
+            rune_gpu::TextureFormat::R8Unorm,
+            [w, h],
+            &texels,
+        ),
         cols,
         rows,
     }
@@ -471,7 +509,9 @@ impl SceneGpu {
 
     /// The glyph atlas's columns and rows (zero before there are glyphs).
     pub fn glyph_grid(&self) -> (u32, u32) {
-        self.glyphs.as_ref().map_or((0, 0), |(_, g)| (g.cols, g.rows))
+        self.glyphs
+            .as_ref()
+            .map_or((0, 0), |(_, g)| (g.cols, g.rows))
     }
 
     /// Counts glyph uploads, so the engine rebinds the atlas.
@@ -530,8 +570,12 @@ impl SceneGpu {
             .as_ref()
             .is_some_and(|(held, _)| Arc::ptr_eq(held, &scene.glyphs))
         {
-            self.glyphs = (!scene.glyphs.is_empty())
-                .then(|| (Arc::clone(&scene.glyphs), glyphs(device, queue, &scene.glyphs)));
+            self.glyphs = (!scene.glyphs.is_empty()).then(|| {
+                (
+                    Arc::clone(&scene.glyphs),
+                    glyphs(device, queue, &scene.glyphs),
+                )
+            });
             self.glyph_generation += 1;
             // Glyph indices are baked into the point instances.
             self.points = None;
@@ -638,7 +682,11 @@ impl SceneGpu {
         }
         let frame = self.motion.step(&scene.markers, layout, now);
         let color = |i: usize, alpha: f64| {
-            let c = scene.markers.get(i).and_then(|m| m.color).unwrap_or(pal.signal);
+            let c = scene
+                .markers
+                .get(i)
+                .and_then(|m| m.color)
+                .unwrap_or(pal.signal);
             c.with_alpha(c.a * alpha as f32).premultiplied()
         };
         for g in &frame.ghosts {

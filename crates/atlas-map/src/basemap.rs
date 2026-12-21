@@ -10,7 +10,8 @@
 //! pairs) and, per [`LineClass`], `u32` polyline count and each polyline's `u32` length, the
 //! polylines following each other in the pool in class order.
 //!
-//! Version 2 adds the three bridge classes to the line pool and then, from the 3D world's
+//! Version 2 stores every point pool as `i16` steps from the point before (wrapping), adds the
+//! three bridge classes to the line pool and then, from the 3D world's
 //! tiles: the recorded buildings ([`Buildings`]: `u32` building count, each ring's `u32`
 //! length and `u16` height in decimetres, then the rings' points as a pool of `i16` pairs; the
 //! roofs are ear-cut when the file is read) and the relief ([`Relief`]: `f32`
@@ -169,14 +170,11 @@ impl Buildings {
     /// Each building's ring and height.
     pub fn iter(&self) -> impl Iterator<Item = (&[[f32; 2]], f32)> {
         let mut at = 0usize;
-        self.lengths
-            .iter()
-            .zip(&self.heights)
-            .map(move |(&n, &h)| {
-                let ring = &self.points[at..at + n as usize];
-                at += n as usize;
-                (ring, h)
-            })
+        self.lengths.iter().zip(&self.heights).map(move |(&n, &h)| {
+            let ring = &self.points[at..at + n as usize];
+            at += n as usize;
+            (ring, h)
+        })
     }
 }
 
@@ -247,7 +245,11 @@ impl Basemap {
 
     /// Decodes `basemap.bin`.
     pub fn from_bytes(bytes: &[u8]) -> Result<Basemap, BasemapError> {
-        let mut r = Reader { bytes, at: 0 };
+        let mut r = Reader {
+            bytes,
+            at: 0,
+            delta: false,
+        };
         if r.take(4)? != MAGIC {
             return Err(BasemapError("not a basemap (bad magic)".into()));
         }
@@ -257,6 +259,7 @@ impl Basemap {
                 "version {version}, expected {VERSION}"
             )));
         }
+        r.delta = version >= 2;
         let origin = (r.f64()?, r.f64()?);
         let quant = r.f32()?;
         let bounds = Bounds::new(r.f64()?, r.f64()?, r.f64()?, r.f64()?);
@@ -359,7 +362,7 @@ impl Basemap {
         let ring_points: u64 = b.lengths.iter().map(|&n| u64::from(n)).sum();
         if b.heights.len() != b.lengths.len()
             || ring_points != b.points.len() as u64
-            || b.roofs.len() % 3 != 0
+            || !b.roofs.len().is_multiple_of(3)
             || b.roofs.iter().any(|&i| i as usize >= b.points.len())
         {
             return Err(BasemapError("buildings don't add up".into()));
@@ -375,6 +378,8 @@ impl Basemap {
 struct Reader<'a> {
     bytes: &'a [u8],
     at: usize,
+    /// Version 2 stores points as steps from the one before.
+    delta: bool,
 }
 
 impl Reader<'_> {
@@ -407,16 +412,26 @@ impl Reader<'_> {
 
     fn points(&mut self, quant: f32) -> Result<Vec<[f32; 2]>, BasemapError> {
         let n = self.u32()? as usize;
+        let delta = self.delta;
         let raw = self.take(
             n.checked_mul(4)
                 .ok_or_else(|| BasemapError("too many points".into()))?,
         )?;
-        let unit = |b: &[u8]| f32::from(i16::from_le_bytes([b[0], b[1]])) * quant;
+        let unit = |b: &[u8]| i16::from_le_bytes([b[0], b[1]]);
+        let mut at = [0i16; 2];
         Ok(raw
             .as_chunks::<4>()
             .0
             .iter()
-            .map(|c| [unit(&c[..2]), unit(&c[2..])])
+            .map(|c| {
+                let (x, y) = (unit(&c[..2]), unit(&c[2..]));
+                at = if delta {
+                    [at[0].wrapping_add(x), at[1].wrapping_add(y)]
+                } else {
+                    [x, y]
+                };
+                [f32::from(at[0]) * quant, f32::from(at[1]) * quant]
+            })
             .collect())
     }
 
@@ -521,7 +536,6 @@ impl Writer {
             self.out.extend_from_slice(&dm.to_le_bytes());
         }
         self.points(&b.points)
-
     }
 
     fn relief(&mut self, r: &Relief) {
@@ -544,12 +558,17 @@ impl Writer {
         Ok(q as i16)
     }
 
+    /// Points as steps from the one before (wrapping), which compress far better than
+    /// positions: neighbours in a ring or a road are a few metres apart.
     fn points(&mut self, points: &[[f32; 2]]) -> Result<(), BasemapError> {
         self.u32(points.len() as u32);
+        let mut at = [0i16; 2];
         for &[x, y] in points {
             let (x, y) = (self.unit(x)?, self.unit(y)?);
-            self.out.extend_from_slice(&x.to_le_bytes());
-            self.out.extend_from_slice(&y.to_le_bytes());
+            let step = [x.wrapping_sub(at[0]), y.wrapping_sub(at[1])];
+            at = [x, y];
+            self.out.extend_from_slice(&step[0].to_le_bytes());
+            self.out.extend_from_slice(&step[1].to_le_bytes());
         }
         Ok(())
     }
@@ -615,6 +634,33 @@ mod tests {
                 shade: vec![128, 140, 100, 128, 128, 255],
             },
         }
+    }
+
+    #[test]
+    fn a_version_1_file_still_reads_without_buildings_or_relief() {
+        let mut v1 = Vec::from(*MAGIC);
+        v1.extend(1u32.to_le_bytes());
+        for v in [5.0f64, 6.0] {
+            v1.extend(v.to_le_bytes());
+        }
+        v1.extend(0.5f32.to_le_bytes());
+        for v in [0.0f64, 0.0, 10.0, 10.0] {
+            v1.extend(v.to_le_bytes());
+        }
+        // Two empty meshes, four cover ranges, one line of two absolute points.
+        v1.extend([0u8; 16]);
+        v1.extend([0u8; 32]);
+        v1.extend(2u32.to_le_bytes());
+        for q in [4i16, 2, 4, 6] {
+            v1.extend(q.to_le_bytes());
+        }
+        v1.extend(1u32.to_le_bytes());
+        v1.extend(2u32.to_le_bytes());
+        v1.extend([0u8; 16]);
+        let map = Basemap::from_bytes(&v1).unwrap();
+        assert_eq!(map.line_points, vec![[2.0, 1.0], [2.0, 3.0]]);
+        assert!(map.buildings.is_empty() && map.relief.is_empty());
+        assert!(map.line_lengths[LineClass::MajorBridge.index()].is_empty());
     }
 
     #[test]

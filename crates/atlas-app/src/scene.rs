@@ -90,6 +90,8 @@ pub fn tone_rgba(theme: &Theme, tone: &str) -> Rgba {
 pub struct MapData {
     pub points: Arc<[MapPoint]>,
     pub regions: Arc<[MapRegion]>,
+    /// The category glyphs the points name (`MapScene::glyphs`).
+    pub glyphs: Arc<[&'static rune::Icon]>,
     /// Layer id → its bit in `MapScene::layers`.
     pub layer_bits: HashMap<String, u8>,
     /// Place id → its index.
@@ -115,6 +117,18 @@ impl MapData {
             .iter()
             .map(|c| (c.id.as_str(), c.layer.as_str()))
             .collect();
+        let mut glyphs: Vec<&'static rune::Icon> = Vec::new();
+        let mut glyph_of = |category: &str, layer: &str| -> u16 {
+            let icon = crate::icons::glyph_for(category, layer);
+            let at = glyphs
+                .iter()
+                .position(|g| g.name == icon.name)
+                .unwrap_or_else(|| {
+                    glyphs.push(icon);
+                    glyphs.len() - 1
+                });
+            u16::try_from(at).unwrap_or(atlas_map::NO_GLYPH)
+        };
         let points: Vec<MapPoint> = data
             .places
             .iter()
@@ -132,6 +146,7 @@ impl MapData {
                     layer: *layer_bits.get(layer)?,
                     priority: tier(&p.category, layer),
                     label: Arc::from(p.name.as_str()),
+                    glyph: glyph_of(&p.category, layer),
                 })
             })
             .collect();
@@ -157,6 +172,7 @@ impl MapData {
         MapData {
             points: points.into(),
             regions: regions.into(),
+            glyphs: glyphs.into(),
             layer_bits,
             index,
         }

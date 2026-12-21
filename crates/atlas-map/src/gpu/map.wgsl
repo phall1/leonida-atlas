@@ -150,9 +150,9 @@ fn texture_at(world: vec2<f32>, kind: f32) -> f32 {
     var t = 0.0;
     if kind > 0.5 && kind < 1.5 {
         // Canopy: clumps of trees, then single crowns.
-        t = (noise(world / 90.0) - 0.5) * 0.9 * visible(90.0)
-          + (noise(world / 22.0) - 0.5) * 0.8 * visible(22.0)
-          + (noise(world / 7.0) - 0.5) * 0.5 * visible(7.0);
+        t = (noise(world / 140.0) - 0.5) * 0.45 * visible(140.0)
+          + (noise(world / 26.0) - 0.5) * 0.35 * visible(26.0)
+          + (noise(world / 8.0) - 0.5) * 0.25 * visible(8.0);
     } else if kind > 1.5 && kind < 2.5 {
         // Sand: long soft dunes and a fine grain.
         t = (noise(world * vec2<f32>(1.0 / 140.0, 1.0 / 55.0)) - 0.5) * 0.6 * visible(55.0)

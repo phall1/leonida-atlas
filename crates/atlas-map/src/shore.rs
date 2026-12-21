@@ -122,7 +122,11 @@ fn box_blur(src: &[f32], dir: [usize; 2]) -> Vec<f32> {
     for line in 0..SIZE {
         let at = |i: i32| {
             let i = i.clamp(0, last) as usize;
-            if dir[0] == 1 { line * SIZE + i } else { i * SIZE + line }
+            if dir[0] == 1 {
+                line * SIZE + i
+            } else {
+                i * SIZE + line
+            }
         };
         let mut sum: f32 = (-SHELF..=SHELF).map(|i| src[at(i)]).sum();
         for i in 0..SIZE as i32 {

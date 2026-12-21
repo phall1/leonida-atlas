@@ -84,15 +84,22 @@ fn run() -> Result<(), String> {
             a.world.display(),
             tiles.len(),
             map.buildings.len(),
-            [LineClass::MajorBridge, LineClass::MinorBridge, LineClass::TrackBridge]
-                .map(|c| map.line_lengths[c.index()].len())
-                .iter()
-                .sum::<usize>(),
+            [
+                LineClass::MajorBridge,
+                LineClass::MinorBridge,
+                LineClass::TrackBridge
+            ]
+            .map(|c| map.line_lengths[c.index()].len())
+            .iter()
+            .sum::<usize>(),
             map.relief.width,
             map.relief.height
         );
     } else {
-        eprintln!("{}: no world tiles; no buildings, bridges or relief", a.world.display());
+        eprintln!(
+            "{}: no world tiles; no buildings, bridges or relief",
+            a.world.display()
+        );
     }
     let bytes = map.to_bytes().map_err(|e| e.to_string())?;
     Basemap::from_bytes(&bytes).map_err(|e| e.to_string())?;

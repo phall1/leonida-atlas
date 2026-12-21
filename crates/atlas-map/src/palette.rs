@@ -216,15 +216,15 @@ impl MapPalette {
     /// Fills `building` and `building_edge` from the urban cover and the minor roads, so a
     /// theme needs no colour of its own for them: at night a roof is a step lighter than the
     /// block it stands on (toward the street's asphalt), by day a step darker (toward the
-    /// street's kerb), and its outline a step further.
+    /// street's kerb); its outline and walls lean toward the street's casing.
     pub fn with_buildings(mut self) -> MapPalette {
-        let toward = if self.dark {
-            self.minor.color
+        let (toward, roof) = if self.dark {
+            (self.minor.color, 0.62)
         } else {
-            self.minor.casing
+            (self.minor.casing, 0.5)
         };
-        self.building = toward.over(0.42, self.urban);
-        self.building_edge = toward.over(0.85, self.urban);
+        self.building = toward.over(roof, self.urban);
+        self.building_edge = self.minor.casing.over(0.55, self.building);
         self
     }
 

@@ -95,17 +95,18 @@ pub const MAJOR: LineStyle = LineStyle {
         (11.0, 0.6),
         (12.0, 0.8),
         (13.0, 1.2),
-        (14.0, 2.0),
-        (15.0, 3.4),
-        (16.0, 6.0),
-        (17.0, 11.0),
+        (14.0, 1.8),
+        (15.0, 2.8),
+        (16.0, 5.2),
+        (17.0, 10.0),
         (18.0, 19.0),
         (19.5, 50.0),
     ],
     min_zoom: 0.0,
     dash: 0.0,
     casing: Some((1.8, 13.6)),
-    glow: Some((2.6, 13.0)),
+    // A faint sodium glow under main roads at a district's view, gone by the street's.
+    glow: Some((2.2, 12.0)),
 };
 
 /// How much of its full colour a road class shows at a zoom: majors start muted toward the

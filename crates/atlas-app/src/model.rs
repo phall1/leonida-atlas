@@ -203,6 +203,7 @@ impl State {
     pub fn land(&mut self, atlas: Atlas) {
         let data = MapData::new(&atlas, self.theme);
         self.map.scene.points = Arc::clone(&data.points);
+        self.map.scene.glyphs = Arc::clone(&data.glyphs);
         self.map.scene.regions = Arc::clone(&data.regions);
         self.map.scene.layers = data.layer_mask(&self.hidden);
         self.map.scene.early = self.early_mask();
@@ -735,6 +736,7 @@ impl State {
         if let Some(atlas) = &self.atlas {
             let data = MapData::new(atlas, theme);
             self.map.scene.points = Arc::clone(&data.points);
+            self.map.scene.glyphs = Arc::clone(&data.glyphs);
             self.map_data = Some(Arc::new(data));
         }
     }

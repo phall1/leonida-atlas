@@ -25,7 +25,7 @@ pub mod shore;
 pub mod style;
 pub mod view;
 
-pub use basemap::{Basemap, BasemapError, Cover, LineClass};
+pub use basemap::{Basemap, BasemapError, Buildings, Cover, LineClass, Relief};
 pub use camera::{Bounds, Camera, Padding, Projector};
 pub use color::Rgba;
 pub use compositor::{MapCompositor, encode_map};
@@ -34,5 +34,5 @@ pub use gpu::{FrameStats, MapRenderer, Slot};
 pub use layout::{FrameLayout, Hit};
 pub use model::{MapEvent, MapModel};
 pub use palette::MapPalette;
-pub use scene::{MapLine, MapPoint, MapRegion, MapScene, Marker, RegionKind};
+pub use scene::{MapLine, MapPoint, MapRegion, MapScene, Marker, NO_GLYPH, RegionKind};
 pub use view::{SLOT_KEY, map_view};

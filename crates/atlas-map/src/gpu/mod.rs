@@ -200,7 +200,8 @@ fn make_target(device: &rune_gpu::Device, engine: &Engine, size: [u32; 2]) -> Ta
     };
     let msaa =
         texture(SAMPLES, T::RENDER_ATTACHMENT, OFFSCREEN_FORMAT).create_view(&Default::default());
-    let depth = texture(SAMPLES, T::RENDER_ATTACHMENT, DEPTH_FORMAT).create_view(&Default::default());
+    let depth =
+        texture(SAMPLES, T::RENDER_ATTACHMENT, DEPTH_FORMAT).create_view(&Default::default());
     let resolved = texture(
         1,
         T::RENDER_ATTACHMENT | T::TEXTURE_BINDING | T::COPY_SRC,

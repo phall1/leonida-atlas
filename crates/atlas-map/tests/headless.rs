@@ -196,6 +196,7 @@ fn land_and_water_differ_and_places_draw() {
     );
 
     route_draws_over_the_roads(&mut rig, &map, w, h);
+    buildings_rise_when_tilted(&mut rig, &map, w, h);
 
     // Frame cost with every place and road at the street zoom where most of them show.
     rig.rt.state.map.jump(atlas_map::Camera::new(
@@ -236,6 +237,62 @@ fn land_and_water_differ_and_places_draw() {
         stats.draws,
         times[times.len() - 1]
     );
+}
+
+/// A test block (one 40 m square, 30 m tall) in the middle of the view: flat it draws a roof,
+/// tilted its walls stand up, so the frame changes further than the roof alone; and the frame
+/// with buildings costs about what one without does.
+fn buildings_rise_when_tilted(rig: &mut Rig, map: &Basemap, w: u32, h: u32) {
+    let (cx, cy) = (-1200.0, 1500.0);
+    let (lx, ly) = ((cx - map.origin.0) as f32, (cy - map.origin.1) as f32);
+    let mut with = map.clone();
+    with.buildings = atlas_map::Buildings {
+        points: vec![
+            [lx - 20.0, ly - 20.0],
+            [lx + 20.0, ly - 20.0],
+            [lx + 20.0, ly + 20.0],
+            [lx - 20.0, ly + 20.0],
+        ],
+        lengths: vec![4],
+        heights: vec![30.0],
+        roofs: Vec::new(),
+    };
+    with.buildings.cut_roofs();
+    let points = std::mem::take(&mut rig.rt.state.map.scene.points);
+    let mut shot = |basemap: &Basemap, pitch: f64| {
+        rig.rt.state.map.set_basemap(Arc::new(basemap.clone()));
+        let mut cam = atlas_map::Camera::new(cx, cy, 17.5, f64::from(w), f64::from(h));
+        cam.pitch = pitch;
+        rig.rt.state.map.jump(cam);
+        rig.rt.invalidate();
+        for _ in 0..3 {
+            rig.frame(1.0 / 60.0);
+        }
+        rig.frame(1.0 / 60.0)
+    };
+    let changed = |a: &[u8], b: &[u8]| {
+        a.chunks(4)
+            .zip(b.chunks(4))
+            .filter(|(p, q)| p.iter().zip(q.iter()).any(|(x, y)| x.abs_diff(*y) > 6))
+            .count()
+    };
+    let (bare_flat, block_flat) = (shot(map, 0.0), shot(&with, 0.0));
+    let (bare_tilt, block_tilt) = (shot(map, 0.9), shot(&with, 0.9));
+    let flat = changed(&bare_flat, &block_flat);
+    let tilted = changed(&bare_tilt, &block_tilt);
+    eprintln!("a block changes {flat} px flat and {tilted} px tilted");
+    assert!(flat > 1000, "the roof draws ({flat} px)");
+    assert!(
+        tilted > flat,
+        "its walls stand up when tilted ({tilted} vs {flat} px)"
+    );
+    std::fs::write(
+        std::env::temp_dir().join("atlas-map-headless-building.png"),
+        rune::image::encode_png_rgba8(w, h, &block_tilt).expect("png"),
+    )
+    .expect("write png");
+    rig.rt.state.map.set_basemap(Arc::new(map.clone()));
+    rig.rt.state.map.scene.points = points;
 }
 
 /// A route along the longest major road, framed: its fill shows in the route colour along it,

@@ -61,21 +61,35 @@ using a viewport and a uv uniform (browsers have no push constants). Every GPU r
 rebuilt when `f.device_key()` changes.
 
 Geometry is uploaded once per `Arc`, and each frame writes only uniforms and a few small
-buffers. A frame is about 14 draws (two more per route):
+buffers. A frame is about 30 draws (two more per route), with a depth buffer only the buildings
+write:
 
-- water;
-- land, then four landcover classes;
-- the coast;
-- road casings, then paths, tracks, minor roads, the major-road glow and major roads;
-- each route's casing, then each route's fill (above the roads, below the places);
-- every place in one instanced draw;
-- result, disc and ring marks.
+- water: abyss, open water and shallows from the shore field's three bands, a glow at the
+  shoreline;
+- land, then the four landcover classes, each with a procedural texture (paving, canopy, sand
+  ripples, marsh) and lit by the hillshade (`MapPalette::relief`);
+- the coast, paths and tracks;
+- each road class, least important first: its casing, then its fill. Widths come from the zoom
+  (`style.rs`): at the street view a road is about its real width. `style::road_strength`
+  mutes a class toward the land where it would be noise (main roads below zoom 14, streets
+  below 15.5), and the major-road glow fades out by the street's view;
+- buildings, from zoom 15 (`style::building_fade`): roofs and an outline seen from above, and
+  walls extruded to their recorded height as the map tilts (`style::building_rise`), shaded by
+  a light from the north-west;
+- bridges and overpasses, from zoom 12.8: a soft shadow cast to the south-east (none under
+  tracks), a casing, then the road again;
+- each route's casing, then its fill (above the roads, below the places);
+- every place in one instanced draw: a dot at a region's view, and from zoom 13 a glyph blip
+  (a plate, a thin rim in the category's tone and the category's line glyph from an atlas built
+  from `MapScene::glyphs` with `rune::text::icon_coverage_scaled`);
+- result, disc and ring marks. `gpu/motion.rs` animates them: a cluster disc splitting flies
+  its places out from it, places gathering fly into the new disc, a vanished disc shrinks away,
+  and the selection settles in and pulses in the signal colour for a few seconds.
 
-Lines are instanced segments, widened in screen space with round caps, AA and dashes. Their
-width comes from the zoom (`style.rs`, with the stops from `mapStyle.ts`). A route uses the same
-line pipeline with its own segment buffer (uploaded once per `Arc`): `style::ROUTE` keeps it wider
-than a major road at every zoom, and its casing is 3 px wider. `MapScene::route_bounds` gives the
-box to frame with `MapModel::fit`. Places fade in by
+Lines are instanced segments, widened in screen space with round caps, AA, soft edges (shadows)
+and dashes. A route uses the same line pipeline with its own segment buffer (uploaded once per
+`Arc`): `style::ROUTE` keeps it wider than a major road at every zoom, and its casing is 3 px
+wider. `MapScene::route_bounds` gives the box to frame with `MapModel::fit`. Places fade in by
 tier in the shader. The water uses a blurred land-mask "shore field" (`shore.rs`), as `gl.ts`
 does, but it is baked on the CPU once per basemap rather than on the GPU.
 
@@ -102,13 +116,23 @@ names (`LabelKey`). The roads carry no names, so there are no street labels.
 
 ## Data
 
-`basemap.bin` (format "LMAP" v1, described in `basemap.rs`) is pre-triangulated with earcut at
-build time:
+`basemap.bin` (format "LMAP" v2, described in `basemap.rs`; v1 files still read) is
+pre-triangulated with earcut at build time:
 
 ```sh
 cargo run -p atlas-map --features build --bin atlas-map-basemap -- \
-  --geojson data/basemap --out basemap.bin [--sample data/atlas.json sample.bin]
+  --geojson data/basemap --out basemap.bin [--world data/world/3d] [--sample data/atlas.json sample.bin]
 ```
+
+From the 3D world's tiles (`--world`, `atlas-world`'s format) it adds only what they record:
+
+- every building footprint with its height (deduplicated across levels; roofs are cut with
+  earcut when the file loads, not stored);
+- bridges and overpasses: stretches of the level-2 roads that stand more than 3.5 m above the
+  highest ground within 14 m, at least 24 m long, by class;
+- a hillshade of the terrain at 24 m, lit from the north-west, one byte a cell.
+
+Points are stored as steps from the point before, which compress about a fifth smaller.
 
 `sample.bin` holds every place and area name from `atlas.json` for the demo, with tiers and
 tones as `scripts/build-world.ts` sets them.
@@ -122,7 +146,8 @@ are flattened over the land. Replace them with `atlas-theme` once it exists.
 
 ```sh
 bash <rune>/scripts/web-build.sh atlas-map --example map_demo --out <dir>   # then put basemap.bin and sample.bin in <dir>
-#   query parameters: ?at=x,y,zoom,bearing,pitch  &results=<layer>  &sel=<id>  &bench=1
+#   and the faces in <dir>/fonts (cp static/fonts/*.woff2)
+#   query parameters: ?at=x,y,zoom,bearing,pitch  &results=<layer>  &sel=<id>  &bench=1  &theme=day
 cargo gc test -p atlas-map --features build                    # unit tests, plus a headless render
 cargo gc test --release -p atlas-map --features build --test headless -- --nocapture   # frame times
 cargo gc clippy -p atlas-map --all-targets --features build -- -D warnings

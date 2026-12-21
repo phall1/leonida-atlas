@@ -79,7 +79,9 @@ impl MarkMotion {
         !self.flights.is_empty()
             || !self.born.is_empty()
             || !self.ghosts.is_empty()
-            || self.selected.is_some_and(|(_, since)| now - since < PULSE_FOR)
+            || self
+                .selected
+                .is_some_and(|(_, since)| now - since < PULSE_FOR)
     }
 
     /// The selection's steady ring scale (0..1, settling in) and its pulse: a ring's growth
@@ -148,7 +150,10 @@ impl MarkMotion {
             let at = match self.flights.get(&i) {
                 Some(&(from, start)) => {
                     let k = ease_out((now - start) / SPLIT);
-                    [from[0] + (target[0] - from[0]) * k, from[1] + (target[1] - from[1]) * k]
+                    [
+                        from[0] + (target[0] - from[0]) * k,
+                        from[1] + (target[1] - from[1]) * k,
+                    ]
                 }
                 None => target,
             };
@@ -209,7 +214,8 @@ impl MarkMotion {
                 }
             }
         }
-        self.flights.retain(|_, &mut (_, start)| now - start < SPLIT);
+        self.flights
+            .retain(|_, &mut (_, start)| now - start < SPLIT);
         self.born.retain(|_, &mut start| now - start < SPLIT);
         self.ghosts.retain(|g| now - g.start < SPLIT);
         frame.ghosts = self
@@ -218,7 +224,10 @@ impl MarkMotion {
             .map(|g| {
                 let k = ease_out((now - g.start) / SPLIT);
                 Placed {
-                    at: [g.from[0] + (g.to[0] - g.from[0]) * k, g.from[1] + (g.to[1] - g.from[1]) * k],
+                    at: [
+                        g.from[0] + (g.to[0] - g.from[0]) * k,
+                        g.from[1] + (g.to[1] - g.from[1]) * k,
+                    ],
                     radius: g.radius * (1.0 - 0.6 * k),
                     alpha: 1.0 - k,
                     marker: g.marker,
