@@ -12,7 +12,7 @@ cargo gc run --release -p atlas-core --bin bundle -- --data data --out dist/data
 
 This reads `data/atlas.json` and `data/roads.json` and writes two files:
 
-- `atlas.bin`: the 4-byte magic `ATLS`, then `FORMAT_VERSION` as a little-endian u32, then one postcard-encoded `Bundle`. The bundle holds the dataset, the road graph (CSR, decimetres), the FTS index and the places sorted by id. The FTS index is stored as postings with delta-coded document numbers. Building the index happens at bundle time, so decoding is just reading plus cheap lookups.
+- `atlas.bin`: the 4-byte magic `ATLS`, then `FORMAT_VERSION` as a little-endian u32, then one postcard-encoded bundle. The bundle holds the dataset, the road graph (CSR, decimetres), the FTS index and the places sorted by id. Building the index happens at bundle time, so decoding is just reading plus cheap lookups. Format 2 codes for brotli on the wire: positions in whole centimetres as zigzag varints (exactly the recorded values; anything finer falls back to raw `f64`), road nodes as coordinate deltas with per-node degrees and edge targets relative to their source, and the FTS postings with delta-coded document numbers and term offsets as list lengths. That is 27% smaller than format 1 at the edge's brotli quality and 14% smaller at quality 11.
 - `atlas-version.json`: `{format, dataVersion, builtAt, sha256, bytes, gzipBytes}`. Use `sha256` as the cache key.
 
 Output is deterministic: the same data gives the same bytes. Bump `FORMAT_VERSION` in `src/bundle.rs` whenever any bundled type changes shape. A bundle of another version fails with `BundleError::UnsupportedFormat`.
@@ -21,7 +21,7 @@ Current figures (Apple M-series, release profile with opt-level z):
 
 | | |
 |---|---|
-| `atlas.bin` | 12.5 MB raw, 2.3 MB gzip |
+| `atlas.bin` | 11.7 MB raw, 1.37 MB brotli 11, 1.6 MB brotli 4 |
 | `Atlas::from_bytes` | 50 to 60 ms native |
 | Peak RSS (decode plus 5 searches) | about 80 MB |
 | Release cdylib wasm that uses the whole API, no `wasm-opt` | 924 KB raw, 280 KB gzip |
