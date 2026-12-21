@@ -8,6 +8,8 @@ pub mod keys {
     pub const CHAPTER: &str = "leonida-atlas:chapter";
     pub const RECENT: &str = "leonida-atlas:recent";
     pub const HIDDEN: &str = "leonida-atlas:hidden";
+    /// The command palette's recent items: (title, sub, action key).
+    pub const PALETTE: &str = "leonida-atlas:palette-recent";
     pub use atlas_theme::THEME_KEY as THEME;
 }
 

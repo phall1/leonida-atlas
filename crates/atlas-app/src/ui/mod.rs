@@ -1,7 +1,10 @@
 //! The view: the map (or the world) under everything, the panel (a side panel on desktop, a
 //! bottom sheet on phones), the HUD buttons and the toast.
 
+pub mod compare;
 pub mod kit;
+pub mod list;
+pub mod palette;
 pub mod panel;
 
 use atlas_map::map_view;
@@ -18,6 +21,10 @@ pub const MAP_MARK: u32 = 0x2D;
 pub const WORLD_MARK: u32 = 0x3D;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    kit::set_prefs(
+        cx.is_reduced_motion(),
+        cx.blur_allowed() && !cx.system_reduced_transparency(),
+    );
     let k = K::of(s);
     let (w, h) = cx.window_size();
     let desktop = w >= crate::model::DESKTOP_MIN_WIDTH;
@@ -37,12 +44,30 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     } else {
         bottom_sheet(s, k, h)
     });
-    root = root.child(hud(s, k));
+    if desktop
+        && s.filters_open
+        && let Panel::List(v) = &s.panel
+    {
+        root = root.child(list::filters_aside(s, k, v, h));
+    }
+    root = root.child(hud(s, k, desktop));
+    if !s.picked.is_empty() && !matches!(s.panel, Panel::Compare(_)) && s.mode == Mode::Map {
+        let bottom = if desktop {
+            h - 52.0 - 20.0
+        } else {
+            let shown = sheet::visible(s.sheet, h, sheet::PEEK);
+            h - shown - 52.0 - 10.0
+        };
+        root = root.child(list::tray(s, k, desktop, w, bottom));
+    }
     if s.picking_me {
         root = root.child(pill(k, "Tap where you are", desktop, w));
     }
     if let Some((toast, _)) = &s.toast {
         root = root.child(toast_el(k, toast, desktop));
+    }
+    if let Some(p) = &s.palette {
+        root = root.child(palette::palette(s, k, p, w, h, desktop));
     }
     root
 }
@@ -294,7 +319,7 @@ fn content(s: &State, k: K) -> El {
         .key(panel_key(&s.panel))
         .w_full()
         .child(panel::body(s))
-        .transition(rune::Transition::offset(0.0, 10.0));
+        .transition(panel_transition(k));
     c.child(body).child(fine_print(k))
 }
 
@@ -307,6 +332,8 @@ fn panel_key(p: &Panel) -> String {
         Panel::Ranking(r) => format!("panel/ranking/{}", r.intent.id()),
         Panel::Plan(_) => "panel/plan".into(),
         Panel::Hunt => "panel/hunt".into(),
+        Panel::List(l) => format!("panel/list/{}", l.query.kind),
+        Panel::Compare(_) => "panel/compare".into(),
     }
 }
 
@@ -316,17 +343,49 @@ fn fine_print(k: K) -> El {
     )
 }
 
+/// The panel's body below the search: a list fills it with its own header and rows; anything
+/// else scrolls.
+fn body_region(s: &State, k: K, desktop: bool, bottom_pad: f32) -> El {
+    if let (Panel::List(v), Load::Ready) = (&s.panel, &s.load) {
+        let inline = !desktop && s.filters_open;
+        return el()
+            .key(panel_key(&s.panel))
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .transition(panel_transition(k))
+            .child(list::list_body(s, k, v, desktop, inline).pb(bottom_pad));
+    }
+    col()
+        .key(if desktop { "panel/scroll" } else { "sheet/scroll" })
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .pb(bottom_pad)
+        .child(content(s, k))
+}
+
+/// How a panel's body arrives: a short rise and fade (a fade alone when movement is off).
+fn panel_transition(k: K) -> rune::Transition {
+    if k.still {
+        rune::Transition::opacity()
+    } else {
+        rune::Transition::asymmetric(
+            rune::Transition::offset(0.0, 12.0).combined(rune::Transition::opacity()),
+            rune::Transition::opacity(),
+        )
+    }
+}
+
 fn side_panel(s: &State, k: K, h: f32) -> El {
     let r = k.radii().panel;
-    col()
+    let panel = col()
         .key("panel")
         .absolute(PANEL_MARGIN, PANEL_MARGIN)
-        .w(PANEL_W)
+        .w(s.panel_width())
         .h(h - 2.0 * PANEL_MARGIN)
-        .radius(r)
-        .fill(k.ui.sheet)
-        .border(1.0, k.ui.rule)
-        .shadow(18.0, 48.0, k.ui.shadow)
+        .motion(k.spring())
         .clip_rounded(r)
         .role("complementary")
         .label("Search and places")
@@ -339,16 +398,9 @@ fn side_panel(s: &State, k: K, h: f32) -> El {
                 .child(search_row(s, k, true)),
         )
         .child(el().w_full().h(1.0).fill(k.ui.rule_soft))
-        .child(
-            col()
-                .key("panel/scroll")
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec::default())
-                .child(content(s, k)),
-        )
-        .child(live_status(s))
+        .child(body_region(s, k, true, 0.0))
+        .child(live_status(s));
+    kit::glass(panel, k, r)
 }
 
 fn live_status(s: &State) -> El {
@@ -397,25 +449,28 @@ fn bottom_sheet(s: &State, k: K, h: f32) -> El {
         .absolute(0.0, sheet::TOP_GAP + y)
         .w_full()
         .h(full)
-        .fill(k.ui.sheet)
         .corners([r, r, 0.0, 0.0])
-        .shadow(-6.0, 30.0, k.ui.shadow_strong)
         .role("complementary")
         .label("Search and places")
         .child(top)
-        .child(
-            col()
-                .key("sheet/scroll")
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll(ScrollSpec::default())
-                .pb(sheet::offset(s.sheet, h, sheet::PEEK))
-                .child(content(s, k)),
-        )
+        .child(body_region(s, k, false, sheet::offset(s.sheet, h, sheet::PEEK)))
         .child(live_status(s));
+    sheet_el = if k.blur {
+        sheet_el
+            .backdrop_blur(rune::BackdropBlur::new(26.0).saturate(1.35))
+            .fill(k.ui.sheet.alpha(0.86))
+    } else {
+        sheet_el.fill(k.ui.sheet)
+    }
+    .border_gradient(1.0, k.ui.rule_strong, k.ui.rule_soft)
+    .shadow(-6.0, 30.0, k.ui.shadow_strong);
     if s.sheet_drag.is_none() {
-        sheet_el = sheet_el.motion(rune::Spring::new(0.44, 0.08));
+        // A thrown sheet keeps its speed into the spring that settles it.
+        sheet_el = sheet_el.motion(if k.still {
+            rune::Spring::NONE
+        } else {
+            rune::Spring::new(0.42, 0.06)
+        });
     }
     sheet_el
 }
@@ -437,7 +492,7 @@ fn drag_sheet(s: &mut State, d: &Drag, tx: &mut Tx, h: f32) {
 }
 
 /// The buttons over the map: 2D/3D, and in 3D the drone and the hour.
-fn hud(s: &State, k: K) -> El {
+fn hud(s: &State, k: K, desktop: bool) -> El {
     let (label, glyph_icon, aria) = match s.mode {
         Mode::Map => ("3D", &icons::CUBE, "Fly over it in 3D"),
         Mode::World => ("Map", &icons::MAP, "Back to the map"),
@@ -448,8 +503,15 @@ fn hud(s: &State, k: K) -> El {
         .key("hud")
         .pin(None, Some(12.0), Some(12.0), None)
         .gap(8.0)
-        .items_end()
-        .child(toggle);
+        .items_end();
+    if desktop {
+        c = c.child(
+            hud_button(k, "hud/palette", &icons::COMMAND, "Search everything  ⌘K", "Command palette (Command K)")
+                .help_keys(["⌘", "K"])
+                .on_press(|s: &mut State| s.toggle_palette()),
+        );
+    }
+    c = c.child(toggle);
     if s.mode == Mode::World {
         let drone = if s.world.drone() { "Orbit" } else { "Drone" };
         c = c.child(
@@ -468,18 +530,18 @@ fn hud(s: &State, k: K) -> El {
 }
 
 fn hud_button(k: K, key: &str, i: &'static rune::Icon, label: &str, aria: &str) -> El {
-    row()
-        .key(key.to_owned())
-        .h(40.0)
-        .px(14.0)
-        .gap(8.0)
-        .items_center()
-        .radius(20.0)
-        .fill(k.ui.sheet.alpha(0.92))
-        .hover_fill(k.ui.raised)
-        .border(1.0, k.ui.rule)
-        .shadow(6.0, 18.0, k.ui.shadow)
-        .press_scale(0.96)
+    kit::glass_plate(
+        row()
+            .key(key.to_owned())
+            .h(40.0)
+            .px(14.0)
+            .gap(8.0)
+            .items_center(),
+        k,
+        20.0,
+    )
+    .hover_fill(k.ui.raised)
+    .press_scale(0.96)
         .role("button")
         .label(aria.to_owned())
         .focusable(true)

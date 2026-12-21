@@ -140,6 +140,23 @@ glyph!(
     "M6 18.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 9.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM8 16.5h6.5a3 3 0 0 0 0-6h-5a3 3 0 0 1 0-6H16"
 );
 glyph!(CHECK, "check", "M5 12.5l4.5 4.5L19 7.5");
+glyph!(FILTER, "filter", "M4 7h16M7 12h10M10 17h4");
+glyph!(PLUS, "plus", "M12 5.5v13M5.5 12h13");
+glyph!(
+    COMPARE,
+    "compare",
+    "M4.5 5h6v14h-6zM13.5 5h6v14h-6zM6.5 9h2M15.5 9h2M6.5 12.5h2M15.5 12.5h2"
+);
+glyph!(
+    LIST,
+    "list",
+    "M8.5 6.5h11M8.5 12h11M8.5 17.5h11M4.5 6.5h.5M4.5 12h.5M4.5 17.5h.5"
+);
+glyph!(
+    COMMAND,
+    "command",
+    "M9 9V6.5A2.5 2.5 0 1 0 6.5 9H9zm0 0h6m-6 0v6m6-6V6.5A2.5 2.5 0 1 1 17.5 9H15zm0 0v6m0 0h2.5a2.5 2.5 0 1 1-2.5 2.5V15zm0 0H9m0 0v2.5A2.5 2.5 0 1 1 6.5 15H9z"
+);
 glyph!(
     LAYERS,
     "layers",

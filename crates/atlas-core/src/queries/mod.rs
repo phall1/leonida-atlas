@@ -5,6 +5,7 @@
 pub mod area;
 pub mod catalog;
 pub mod entities;
+pub mod facets;
 pub mod places;
 pub mod route;
 pub mod search;
