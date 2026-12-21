@@ -124,6 +124,38 @@ mod web {
         }
     }
 
+    /// Resolves in a later task: whatever input or frame is waiting runs first.
+    pub async fn next_task() {
+        let promise = js_sys::Promise::new(&mut |resolve, _| {
+            if let Some(w) = web_sys::window() {
+                let _ = w.set_timeout_with_callback(&resolve);
+            }
+        });
+        let _ = JsFuture::from(promise).await;
+    }
+
+    /// Resolves when the browser is idle (`requestIdleCallback`, at most 2 s away), or after
+    /// half a second where there is no such call (Safari).
+    pub async fn idle() {
+        let promise = js_sys::Promise::new(&mut |resolve, _| {
+            let Some(w) = web_sys::window() else {
+                return;
+            };
+            let ric = js_sys::Reflect::get(&w, &JsValue::from_str("requestIdleCallback"))
+                .ok()
+                .and_then(|f| f.dyn_into::<js_sys::Function>().ok());
+            let called = ric.is_some_and(|ric| {
+                let options = js_sys::Object::new();
+                let _ = js_sys::Reflect::set(&options, &"timeout".into(), &2000.into());
+                ric.call2(&w, &resolve, &options).is_ok()
+            });
+            if !called {
+                let _ = w.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 500);
+            }
+        });
+        let _ = JsFuture::from(promise).await;
+    }
+
     /// Deletes the Cache API store earlier versions kept the bundle in (12 MB per visitor); the
     /// HTTP cache holds the content-hashed bundle now.
     pub fn drop_legacy_cache() {

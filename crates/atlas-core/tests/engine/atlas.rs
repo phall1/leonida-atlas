@@ -1,6 +1,6 @@
 //! Ported from test/atlas.test.ts ("Atlas").
 
-use crate::atlas;
+use crate::{atlas, json};
 use atlas_core::QueryError;
 use atlas_core::model::Point;
 use atlas_core::queries::places::NearbyParams;
@@ -102,6 +102,24 @@ fn a_route_follows_the_road_network() {
     assert!(route.distance > route.straight);
     assert!((route.distance as f64) < route.straight as f64 * 1.6);
     assert!(route.path.len() > 10);
+}
+
+#[test]
+fn a_deferred_road_index_routes_the_same() {
+    let (data, roads) = crate::load_data();
+    let bytes = atlas_core::Bundle::new(data, roads).encode();
+    let params = RouteParams {
+        from: VICE_BEACH,
+        to: Point {
+            x: -6500.0,
+            y: 3967.0,
+        },
+    };
+    let deferred = atlas_core::Atlas::from_bytes_deferred(&bytes).expect("bundle decodes");
+    let first = json(&deferred.route(&params).expect("route"));
+    deferred.warm();
+    assert_eq!(first, json(&deferred.route(&params).expect("route")));
+    assert_eq!(first, json(&atlas().route(&params).expect("route")));
 }
 
 #[test]

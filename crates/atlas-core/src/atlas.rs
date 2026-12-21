@@ -8,6 +8,7 @@ use crate::model::{AtlasData, Category, Place, Point, RoadGraphData};
 use crate::roads::Roads;
 use crate::text::{stem, tokenize};
 use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 /// Spatial grid cell size in metres.
 const GRID: f64 = 500.0;
@@ -56,12 +57,51 @@ pub(crate) struct PlaceIndex {
 /// The atlas, ready to answer every query.
 pub struct Atlas {
     pub(crate) data: AtlasData,
-    pub(crate) roads: Roads,
+    pub(crate) roads: RoadIndex,
     pub(crate) search: SearchIndex,
     pub(crate) places_by_id: Vec<u32>,
     pub(crate) lookup: Lookup,
     pub(crate) places: PlaceIndex,
     pub(crate) knowledge: Knowledge,
+}
+
+/// The road index routes and tours read: built at load, or from the graph on first use for an
+/// atlas loaded with [`Atlas::from_bytes_deferred`].
+pub(crate) struct RoadIndex {
+    graph: Mutex<Option<RoadGraphData>>,
+    built: OnceLock<Roads>,
+}
+
+impl RoadIndex {
+    fn new(graph: RoadGraphData, defer: bool) -> RoadIndex {
+        let index = RoadIndex {
+            graph: Mutex::new(Some(graph)),
+            built: OnceLock::new(),
+        };
+        if !defer {
+            index.get();
+        }
+        index
+    }
+
+    pub(crate) fn get(&self) -> &Roads {
+        self.built.get_or_init(|| {
+            let graph = self
+                .graph
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+                .unwrap_or_default();
+            Roads::new(&graph)
+        })
+    }
+}
+
+impl std::ops::Deref for RoadIndex {
+    type Target = Roads;
+    fn deref(&self) -> &Roads {
+        self.get()
+    }
 }
 
 impl Atlas {
@@ -70,12 +110,33 @@ impl Atlas {
         Ok(Atlas::from_bundle(Bundle::decode(bytes)?))
     }
 
+    /// [`Atlas::from_bytes`] for a page waiting on it: the road index, which only routes and
+    /// tours read, is built on their first call (or by [`Atlas::warm`]) instead of now.
+    pub fn from_bytes_deferred(bytes: &[u8]) -> Result<Atlas, BundleError> {
+        Ok(Atlas::from_bundle_deferred(Bundle::decode(bytes)?))
+    }
+
+    /// [`Atlas::from_bundle`], leaving the road index for later as [`Atlas::from_bytes_deferred`]
+    /// does.
+    pub fn from_bundle_deferred(bundle: Bundle) -> Atlas {
+        Atlas::build(bundle, true)
+    }
+
+    /// Builds whatever [`Atlas::from_bytes_deferred`] left for later.
+    pub fn warm(&self) {
+        self.roads.get();
+    }
+
     /// Builds an atlas straight from the JSON data (bundling on the fly).
     pub fn from_data(data: AtlasData, roads: RoadGraphData) -> Atlas {
         Atlas::from_bundle(Bundle::new(data, roads))
     }
 
     pub fn from_bundle(bundle: Bundle) -> Atlas {
+        Atlas::build(bundle, false)
+    }
+
+    fn build(bundle: Bundle, defer: bool) -> Atlas {
         let Bundle {
             data,
             roads,
@@ -85,7 +146,7 @@ impl Atlas {
         let lookup = build_lookup(&data);
         let places = build_place_index(&data, &lookup);
         let knowledge = Knowledge::new(&data.entities);
-        let roads = Roads::new(&roads);
+        let roads = RoadIndex::new(roads, defer);
         Atlas {
             data,
             roads,
