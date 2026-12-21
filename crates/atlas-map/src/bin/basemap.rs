@@ -3,23 +3,27 @@
 //!
 //! ```text
 //! cargo run -p atlas-map --features build --bin atlas-map-basemap -- \
-//!     --geojson data/basemap --out dist/basemap.bin [--sample data/atlas.json sample.bin]
+//!     --geojson data/basemap --out dist/basemap.bin [--world data/world/3d] \
+//!     [--sample data/atlas.json sample.bin]
 //! ```
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use atlas_map::basemap::Basemap;
+use atlas_map::basemap::{Basemap, LineClass};
 use atlas_map::build::{Sources, basemap};
 
 struct Args {
     geojson: PathBuf,
+    /// The 3D world's tiles (buildings, bridges, relief); skipped when the folder is missing.
+    world: PathBuf,
     out: PathBuf,
     sample: Option<(PathBuf, PathBuf)>,
 }
 
 fn args() -> Result<Args, String> {
     let mut it = std::env::args().skip(1);
+    let mut world = PathBuf::from("data/world/3d");
     let (mut geojson, mut out, mut sample) = (
         PathBuf::from("data/basemap"),
         PathBuf::from("basemap.bin"),
@@ -34,12 +38,14 @@ fn args() -> Result<Args, String> {
         match arg.as_str() {
             "--geojson" => geojson = next()?,
             "--out" => out = next()?,
+            "--world" => world = next()?,
             "--sample" => sample = Some((next()?, next()?)),
             other => return Err(format!("unknown argument {other}")),
         }
     }
     Ok(Args {
         geojson,
+        world,
         out,
         sample,
     })
@@ -62,7 +68,7 @@ fn run() -> Result<(), String> {
     .map(|n| read(&a.geojson, n));
     let [meta, land, landcover, roads, paths] = texts;
     let (meta, land, landcover, roads, paths) = (meta?, land?, landcover?, roads?, paths?);
-    let map = basemap(&Sources {
+    let mut map = basemap(&Sources {
         meta: &meta,
         land: &land,
         landcover: &landcover,
@@ -70,6 +76,31 @@ fn run() -> Result<(), String> {
         paths: &paths,
     })
     .map_err(|e| e.to_string())?;
+    if a.world.is_dir() {
+        let tiles = atlas_map::build::read_world(&a.world).map_err(|e| e.to_string())?;
+        atlas_map::build::add_world(&mut map, &tiles).map_err(|e| e.to_string())?;
+        println!(
+            "{}: {} tiles, {} buildings, {} bridges, relief {}x{}",
+            a.world.display(),
+            tiles.len(),
+            map.buildings.len(),
+            [
+                LineClass::MajorBridge,
+                LineClass::MinorBridge,
+                LineClass::TrackBridge
+            ]
+            .map(|c| map.line_lengths[c.index()].len())
+            .iter()
+            .sum::<usize>(),
+            map.relief.width,
+            map.relief.height
+        );
+    } else {
+        eprintln!(
+            "{}: no world tiles; no buildings, bridges or relief",
+            a.world.display()
+        );
+    }
     let bytes = map.to_bytes().map_err(|e| e.to_string())?;
     Basemap::from_bytes(&bytes).map_err(|e| e.to_string())?;
     std::fs::write(&a.out, &bytes).map_err(|e| format!("{}: {e}", a.out.display()))?;

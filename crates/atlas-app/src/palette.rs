@@ -1,6 +1,7 @@
 //! The renderers' palettes from the theme: atlas-theme is the one source of colour, and the
 //! renderer crates take their own input types (they do not depend on atlas-theme).
 
+use atlas_map::MapFonts;
 use atlas_map::color::Rgba as MapRgba;
 use atlas_map::palette::{LabelPaint, LabelPalette, MapPalette, RoadPaint};
 use atlas_theme::{Theme, linear_to_srgb};
@@ -31,6 +32,9 @@ pub fn map_palette(theme: &Theme) -> MapPalette {
         sand: srgb(m.cover.sand),
         wetland: srgb(m.cover.wetland),
         coast: srgb(m.coast),
+        relief: if theme.is_dark() { 0.9 } else { 0.7 },
+        building: MapRgba::hex(0),
+        building_edge: MapRgba::hex(0),
         major: RoadPaint {
             color: srgb(m.roads.major.fill),
             casing: srgb(m.roads.major.casing),
@@ -60,6 +64,16 @@ pub fn map_palette(theme: &Theme) -> MapPalette {
         selection: srgb(m.places.selection),
         signal: srgb(m.signal),
         on_signal: srgb(m.on_signal),
+    }
+    .with_buildings()
+}
+
+/// The faces the 2D map's labels are set in, from the theme's typography.
+pub fn map_fonts(theme: &Theme) -> MapFonts {
+    let ty = theme.typography();
+    MapFonts {
+        text: ty.text_family(),
+        display: ty.display_family(),
     }
 }
 

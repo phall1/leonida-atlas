@@ -215,6 +215,7 @@ mod tests {
             layer: 0,
             priority,
             label: Arc::from(format!("p{id}")),
+            glyph: crate::scene::NO_GLYPH,
         }
     }
 

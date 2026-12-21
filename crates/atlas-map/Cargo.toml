@@ -11,7 +11,9 @@ crate-type = ["rlib"]
 
 [features]
 # The `atlas-map-basemap` build tool: GeoJSON in, pre-triangulated `basemap.bin` out.
-build = ["dep:serde_json", "dep:earcutr"]
+# With the 3D world's tiles (`--world`), it also bakes the recorded buildings, the bridges and the
+# terrain's relief into the basemap.
+build = ["dep:serde_json", "dep:atlas-world"]
 
 [dependencies]
 # Labels use Rune's default sans (Inter, `embedded-sans`). Nothing draws monospace, so IBM Plex
@@ -20,7 +22,9 @@ rune = { workspace = true, features = ["full-runtime", "text-full", "embedded-sa
 rune-gpu = { workspace = true }
 bytemuck = { workspace = true }
 serde_json = { version = "1", optional = true }
-earcutr = { version = "0.4", optional = true }
+# Ear-cuts roofs when a basemap is read (and every polygon at build time).
+earcutr = "0.4"
+atlas-world = { path = "../atlas-world", optional = true }
 
 # Our own WGSL needs Rune's shader compiler on native backends; browsers compile WGSL themselves.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
@@ -35,7 +39,8 @@ js-sys = "0.3"
 web-sys = { version = "0.3", features = ["Location", "Response", "Window", "console"] }
 
 [dev-dependencies]
-rune = { workspace = true, features = ["png", "headless"] }
+# woff2: the tests and the demo load the theme's faces (`static/fonts`), as the app does.
+rune = { workspace = true, features = ["png", "headless", "woff2"] }
 
 [[bin]]
 name = "atlas-map-basemap"
@@ -49,4 +54,8 @@ crate-type = ["cdylib"]
 
 [[test]]
 name = "headless"
+required-features = ["build"]
+
+[[test]]
+name = "labels"
 required-features = ["build"]

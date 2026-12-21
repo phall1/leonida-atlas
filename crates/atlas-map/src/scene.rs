@@ -7,6 +7,7 @@ use std::sync::Arc;
 use crate::basemap::Basemap;
 use crate::camera::Bounds;
 use crate::color::Rgba;
+use crate::fonts::MapFonts;
 use crate::palette::{MapPalette, RoadPaint};
 
 /// A place on the map.
@@ -24,7 +25,13 @@ pub struct MapPoint {
     /// 0 is what a player wants first (it shows earliest and labels first); 3 is dense detail.
     pub priority: u8,
     pub label: Arc<str>,
+    /// Its category's glyph, an index into `MapScene::glyphs` ([`NO_GLYPH`] for none: the
+    /// blip shows a dot of its tone instead).
+    pub glyph: u16,
 }
+
+/// A point without a glyph.
+pub const NO_GLYPH: u16 = u16::MAX;
 
 /// What kind of area a name covers, biggest first; it sets when the name shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -126,6 +133,10 @@ pub struct MapScene {
     /// Places dim behind a sheet or a route.
     pub dim: bool,
     pub palette: MapPalette,
+    /// The category glyphs points name by index (`MapPoint::glyph`), drawn on their blips.
+    pub glyphs: Arc<[&'static rune::Icon]>,
+    /// The faces labels are set in (the theme's typography).
+    pub fonts: MapFonts,
 }
 
 impl Default for MapScene {
@@ -141,6 +152,8 @@ impl Default for MapScene {
             early: 0,
             dim: false,
             palette: MapPalette::default(),
+            glyphs: Arc::from([]),
+            fonts: MapFonts::default(),
         }
     }
 }
