@@ -44,6 +44,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "atlas-site"
+version = "0.1.0"
+dependencies = [
+ "atlas-core",
+ "regex-lite",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "atlas-theme"
 version = "0.1.0"
 dependencies = [

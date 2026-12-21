@@ -1,0 +1,62 @@
+{
+  "protocolVersion": "0.3.0",
+  "name": "Leonida Atlas",
+  "description": "Open, read-only GTA VI data for agents: every known place in Leonida plus vehicles, robbery targets, missions, chapters, properties and characters, each fact with its source and verification status. HTTP API, MCP server and plain pages; no key, no JS. The A2A interface is deterministic search, not a language model: send words, get matching records with their URLs.",
+  "version": "1.1.0",
+  "url": "https://gta.phall.io/a2a",
+  "preferredTransport": "JSONRPC",
+  "supportedInterfaces": [
+    {
+      "url": "https://gta.phall.io/a2a",
+      "protocolBinding": "JSONRPC",
+      "protocolVersion": "1.0"
+    }
+  ],
+  "provider": {
+    "organization": "Leonida Atlas",
+    "url": "https://gta.phall.io"
+  },
+  "documentationUrl": "https://gta.phall.io/llms.txt",
+  "capabilities": {
+    "streaming": false,
+    "pushNotifications": false,
+    "stateTransitionHistory": false
+  },
+  "defaultInputModes": [
+    "text/plain"
+  ],
+  "defaultOutputModes": [
+    "text/plain",
+    "application/json"
+  ],
+  "securitySchemes": {},
+  "security": [],
+  "skills": [
+    {
+      "id": "search-atlas",
+      "name": "Search GTA VI data",
+      "description": "Finds entities (vehicles, robbery targets, missions, properties, characters...) and places matching the words sent, with provenance and canonical URLs.",
+      "tags": [
+        "gta6",
+        "gta vi",
+        "search",
+        "vehicles",
+        "missions",
+        "map"
+      ],
+      "examples": [
+        "Granforma Zorrusso",
+        "big bank",
+        "chapter 3",
+        "garage"
+      ],
+      "inputModes": [
+        "text/plain"
+      ],
+      "outputModes": [
+        "text/plain",
+        "application/json"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,65 @@
+{
+  "linkset": [
+    {
+      "anchor": "https://gta.phall.io/api",
+      "service-desc": [
+        {
+          "href": "https://gta.phall.io/openapi.json",
+          "type": "application/openapi+json"
+        }
+      ],
+      "service-doc": [
+        {
+          "href": "https://gta.phall.io/api/docs",
+          "type": "text/html"
+        },
+        {
+          "href": "https://gta.phall.io/llms.txt",
+          "type": "text/plain"
+        }
+      ],
+      "status": [
+        {
+          "href": "https://gta.phall.io/api/health",
+          "type": "application/json"
+        }
+      ]
+    },
+    {
+      "anchor": "https://gta.phall.io/api/v1",
+      "service-desc": [
+        {
+          "href": "https://gta.phall.io/openapi.json",
+          "type": "application/openapi+json"
+        }
+      ],
+      "service-doc": [
+        {
+          "href": "https://gta.phall.io/api/docs",
+          "type": "text/html"
+        }
+      ],
+      "status": [
+        {
+          "href": "https://gta.phall.io/api/health",
+          "type": "application/json"
+        }
+      ]
+    },
+    {
+      "anchor": "https://gta.phall.io/mcp",
+      "service-desc": [
+        {
+          "href": "https://gta.phall.io/.well-known/mcp/server-card.json",
+          "type": "application/json"
+        }
+      ],
+      "service-doc": [
+        {
+          "href": "https://gta.phall.io/llms.txt",
+          "type": "text/plain"
+        }
+      ]
+    }
+  ]
+}
