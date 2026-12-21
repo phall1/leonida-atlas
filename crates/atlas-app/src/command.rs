@@ -267,7 +267,7 @@ pub fn offers(categories: &[Category], themes: &[(&str, &str)]) -> Vec<Offer> {
             "Switch to 3D at golden hour",
             "world sunset three d",
             "View",
-            Action::World(Some(18.7)),
+            Action::World(Some(atlas_world::sky::golden_hour())),
         ),
         offer(
             "Switch to 3D at noon",
