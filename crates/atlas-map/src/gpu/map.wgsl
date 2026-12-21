@@ -146,22 +146,22 @@ fn visible(size: f32) -> f32 {
 
 // A landcover's texture, a factor round 1: extra.x is the class (0 urban, 1 vegetation, 2 sand,
 // 3 wetland; below 0 bare land), extra.y its strength.
-fn texture_at(world: vec2<f32>, class: f32) -> f32 {
+fn texture_at(world: vec2<f32>, kind: f32) -> f32 {
     var t = 0.0;
-    if class > 0.5 && class < 1.5 {
+    if kind > 0.5 && kind < 1.5 {
         // Canopy: clumps of trees, then single crowns.
         t = (noise(world / 90.0) - 0.5) * 0.9 * visible(90.0)
           + (noise(world / 22.0) - 0.5) * 0.8 * visible(22.0)
           + (noise(world / 7.0) - 0.5) * 0.5 * visible(7.0);
-    } else if class > 1.5 && class < 2.5 {
+    } else if kind > 1.5 && kind < 2.5 {
         // Sand: long soft dunes and a fine grain.
         t = (noise(world * vec2<f32>(1.0 / 140.0, 1.0 / 55.0)) - 0.5) * 0.6 * visible(55.0)
           + (noise(world / 3.0) - 0.5) * 0.35 * visible(3.0);
-    } else if class > 2.5 {
+    } else if kind > 2.5 {
         // Wetland: reed beds in streaks and open pools.
         t = (noise(world * vec2<f32>(1.0 / 40.0, 1.0 / 9.0)) - 0.5) * 0.9 * visible(9.0)
           + (noise(world / 60.0) - 0.5) * 0.6 * visible(60.0);
-    } else if class > -0.5 {
+    } else if kind > -0.5 {
         // Urban: lots, faintly.
         t = (noise(world / 30.0) - 0.5) * 0.35 * visible(30.0);
     } else {
