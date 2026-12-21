@@ -7,6 +7,8 @@ pub mod kit;
 pub mod list;
 pub mod palette;
 pub mod panel;
+#[cfg(test)]
+mod tests;
 
 use atlas_map::map_view;
 use atlas_theme::Weight;
@@ -40,18 +42,25 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             }
         })
         .child(stage(s, k, desktop));
+    // Everything over the map is built again only when what it shows changes: a frame of a
+    // panning map reuses the panel, its rows and the HUD as they are (their layout and paint
+    // too), so the map is all such a frame pays for.
+    let version = ui_version(s, k, w, h);
     root = root.child(if desktop {
-        side_panel(s, k, h)
+        rune::memo("panel", version, || side_panel(s, k, h))
     } else {
-        bottom_sheet(s, k, h)
+        rune::memo("sheet", version, || bottom_sheet(s, k, h))
     });
     if desktop
         && s.filters_open
         && let Panel::List(v) = &s.panel
     {
-        root = root.child(list::filters_aside(s, k, v, h));
+        root = root.child(rune::memo("filters/aside", version, || {
+            list::filters_aside(s, k, v, h)
+        }));
     }
-    root = root.child(chrome::hud(s, k));
+    let world = (s.mode == Mode::World).then(|| (s.world.hours.to_bits(), s.world.drone()));
+    root = root.child(rune::memo("hud", (version, world), || chrome::hud(s, k)));
     if !s.picked.is_empty() && !matches!(s.panel, Panel::Compare(_)) && s.mode == Mode::Map {
         let bottom = if desktop {
             h - 52.0 - 20.0
@@ -59,7 +68,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             let shown = sheet::visible(s.sheet, h, sheet::PEEK);
             h - shown - 52.0 - 10.0
         };
-        root = root.child(list::tray(s, k, desktop, w, bottom));
+        root = root.child(rune::memo("tray", version, || {
+            list::tray(s, k, desktop, w, bottom)
+        }));
     }
     if s.picking_me {
         root = root.child(pill(k, "Tap where you are", desktop, w));
@@ -71,6 +82,72 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         root = root.child(palette::palette(s, k, p, w, h, desktop));
     }
     root
+}
+
+/// A digest of everything the panel, the filters, the HUD and the tray read, apart from the map:
+/// the memos over them build again when it changes. Their handlers capture only ids and the
+/// window's size. A field the panel starts to read belongs here, or the panel goes stale while
+/// the map moves (`tests::memos_never_go_stale` drives the app through its panels to check).
+pub fn ui_version(s: &State, k: K, w: f32, h: f32) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut d = std::collections::hash_map::DefaultHasher::new();
+    let point = |p: &Option<atlas_core::model::Point>| p.map(|p| (p.x.to_bits(), p.y.to_bits()));
+    (
+        k.t.id(),
+        k.still,
+        k.blur,
+        w.to_bits(),
+        h.to_bits(),
+        s.theme.id(),
+    )
+        .hash(&mut d);
+    (s.window[0].to_bits(), s.window[1].to_bits()).hash(&mut d);
+    (&s.load, s.mode, &s.search, &s.list_search, s.filters_open).hash(&mut d);
+    if let Some(l) = &s.live {
+        (&l.query, l.focus, l.near_me, l.items.len(), l.search.total).hash(&mut d);
+    }
+    panel_digest(&s.panel, &mut d);
+    (s.back.len(), s.sheet, s.sheet_drag.map(f32::to_bits)).hash(&mut d);
+    (&s.found, point(&s.me), s.picking_me, &s.hidden, s.chapter).hash(&mut d);
+    (&s.recent, s.all_sets, &s.picked, &s.hover, &s.disclosed).hash(&mut d);
+    if let Some(r) = &s.route {
+        (r.distance, r.seconds, r.path.len(), &r.steps).hash(&mut d);
+    }
+    (&s.hunt, &s.hunt_target, s.hunt_hits.len()).hash(&mut d);
+    s.hunt_hits.first().map(|h| &h.place.id).hash(&mut d);
+    let c = &s.chrome;
+    (c.theme_explicit, c.sources_open, c.touch_hint_seen).hash(&mut d);
+    (s.after_me.is_some(), s.next_after_me.is_some()).hash(&mut d);
+    (s.palette.is_some(), s.palette_recent.len()).hash(&mut d);
+    d.finish()
+}
+
+/// The open panel: which it is, and what changes in it while it stays open (a list's query, a
+/// chapter's plan). What a panel holds otherwise follows from these and the state hashed beside.
+fn panel_digest(p: &Panel, d: &mut impl std::hash::Hasher) {
+    use std::hash::Hash;
+    panel_key(p).hash(d);
+    match p {
+        Panel::Place(p) => {
+            p.entities.len().hash(d);
+            p.preview
+                .as_ref()
+                .map(|r| (r.distance, r.seconds, r.path.len()))
+                .hash(d);
+        }
+        Panel::Ranking(r) => (r.page.total, r.leaders.len()).hash(d),
+        Panel::Plan(p) => (&p.goal, p.sections.len()).hash(d),
+        Panel::List(v) => {
+            let q = &v.query;
+            (&q.q, q.unknown, format!("{:?}{:?}", q.filters, q.sort)).hash(d);
+            (&v.editing, v.out.rows.len(), v.out.unknown).hash(d);
+        }
+        Panel::Compare(c) => {
+            c.kind.hash(d);
+            c.items.iter().for_each(|i| i.entity.id.hash(d));
+        }
+        Panel::Home | Panel::Results | Panel::Entity(_) | Panel::Hunt => {}
+    }
 }
 
 /// The map or the world, filling the window.

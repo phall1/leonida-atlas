@@ -3,7 +3,7 @@
 //! dismisses. Pure, so it is tested; the view moves the sheet and Rune's springs settle it.
 
 /// Where the sheet rests.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Snap {
     Peek,
     Half,
