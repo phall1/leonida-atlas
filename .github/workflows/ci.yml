@@ -84,7 +84,7 @@ jobs:
           curl -fsS 'https://gta.phall.io/api/v1/entities?type=chapter&limit=1' > /dev/null
           # The app's hashed wasm and atlas: the Worker's brotli-11 twins must arrive as br
           # and decode to the real files (a double encoding would break the app).
-          page=$(curl -fsS https://gta.phall.io/)
+          page=$(curl -fsS --retry 6 --retry-delay 10 --retry-all-errors https://gta.phall.io/)
           paths=$(grep -oE '/(app/app_bg|data/atlas)\.[0-9a-f]{16}\.(wasm|bin)' <<<"$page" | sort -u)
           [[ $(grep -c . <<<"$paths") == 2 ]] || { echo "the page names no hashed wasm and atlas: $paths"; exit 1; }
           for path in $paths; do
