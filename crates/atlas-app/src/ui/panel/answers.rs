@@ -191,7 +191,37 @@ fn chapter_plates(s: &State, k: K) -> El {
         .gap(14.0)
         .items_center()
         .child(text("Chapter").font(k.label()).color(k.ui.muted))
-        .child(plates)
+        .child(plates.on_key(scrub_chapter))
+}
+
+/// Left and Right step through the chapters; the map redraws with each.
+fn scrub_chapter(s: &mut State, e: &rune::KeyEvent, _: &mut rune::Tx) -> bool {
+    let next = match e.key {
+        rune::Key::Left => s.chapter.saturating_sub(1),
+        rune::Key::Right => s.chapter + 1,
+        _ => return false,
+    };
+    s.pick_chapter(next.clamp(1, 5));
+    true
+}
+
+/// What the map shows for the chapter: the located records a source dates by it.
+fn unlocked_line(s: &State, k: K) -> El {
+    let Some(atlas) = &s.atlas else { return el() };
+    let tallies = crate::unlocks::tally(atlas, s.chapter);
+    if tallies.is_empty() {
+        return el();
+    }
+    let parts: Vec<String> = tallies.iter().map(crate::unlocks::tally_text).collect();
+    text(format!(
+        "On the map by chapter {}: {}. Names mark what this chapter opens.",
+        s.chapter,
+        parts.join(", ")
+    ))
+    .font(k.small())
+    .color(k.ui.muted)
+    .wrap()
+    .px(16.0)
 }
 
 pub(super) fn planner(s: &State, k: K, plan: &atlas_core::planner::PlannerResult) -> El {
@@ -205,7 +235,7 @@ pub(super) fn planner(s: &State, k: K, plan: &atlas_core::planner::PlannerResult
             s.current_route().to_url(),
         ))
         .child(
-            col().w_full().gap(10.0).child(chapter_plates(s, k)).child(footnote(
+            col().w_full().gap(10.0).child(chapter_plates(s, k)).child(unlocked_line(s, k)).child(footnote(
                 k,
                 format!(
                     "Records a source puts after chapter {} are left out. Most have no sourced chapter; they stay in, unconfirmed.",

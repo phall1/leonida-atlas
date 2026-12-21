@@ -1060,7 +1060,11 @@ impl State {
                 })
                 .filter_map(|(name, p, label)| self.marker(&p.id, &name, p.x, p.y, label))
                 .collect(),
-            Panel::Plan(p) => self.plan_markers(p),
+            Panel::Plan(p) => {
+                let mut m = self.plan_markers(p);
+                m.extend(self.unlock_markers());
+                m
+            }
             Panel::Home => Vec::new(),
         };
         let mut seen = std::collections::HashSet::new();

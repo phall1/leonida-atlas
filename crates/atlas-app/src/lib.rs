@@ -23,6 +23,7 @@ pub mod route;
 pub mod scene;
 pub mod sheet;
 pub mod ui;
+pub mod unlocks;
 
 use atlas_theme::Theme;
 use rune::{App, AppSpec, Key, KeyEvent, Tx};
