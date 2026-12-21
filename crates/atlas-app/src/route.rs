@@ -3,7 +3,7 @@
 //! - `/` the map; `/?at=x,y,zoom,bearing,pitch` the map at a camera (atlas-world `handoff`).
 //! - `/3d/` and `/3d/#x,z,distance,heading,pitch,hours` the 3D world.
 //! - `/places/<id>` a place; `/<type path>/<key>` an entity (`/vehicles/thrax`).
-//! - `/?q=…` a search, `/?intent=cars|scores|flamingos|plan[&chapter=n]` an answer,
+//! - `/?q=…` a search, `/?intent=cars|scores|flamingos|plan|best-car[&chapter=n]` an answer,
 //!   `/?place=<id>` the old place link.
 //! - `/?list=vehicles[&q=…][&f=…][&sort=…][&unknown=1][&sel=<id>]` a list with its text,
 //!   filters (`browse::encode_filters`), sort and open record; `/?compare=<id>,<id>` a
@@ -21,11 +21,14 @@ pub enum Intent {
     Scores,
     Flamingos,
     Plan,
+    /// The fastest car the player can get by their chapter.
+    BestCar,
 }
 
 impl Intent {
-    pub const ALL: [Intent; 4] = [
+    pub const ALL: [Intent; 5] = [
         Intent::Cars,
+        Intent::BestCar,
         Intent::Scores,
         Intent::Flamingos,
         Intent::Plan,
@@ -37,6 +40,7 @@ impl Intent {
             Intent::Scores => "scores",
             Intent::Flamingos => "flamingos",
             Intent::Plan => "plan",
+            Intent::BestCar => "best-car",
         }
     }
 
@@ -50,7 +54,13 @@ impl Intent {
             Intent::Scores => "Robbery targets",
             Intent::Flamingos => "Flamingos",
             Intent::Plan => "Plan by chapter",
+            Intent::BestCar => "Best car for your chapter",
         }
+    }
+
+    /// Answers that depend on the player's chapter carry it in their URL.
+    pub fn takes_chapter(self) -> bool {
+        matches!(self, Intent::Plan | Intent::BestCar)
     }
 }
 
@@ -204,9 +214,9 @@ impl Route {
             Route::Entity { id } => entity_path(id),
             Route::Search { q } => format!("/?q={}", path_segment(q)),
             Route::Intent {
-                intent: Intent::Plan,
+                intent,
                 chapter: Some(c),
-            } => format!("/?intent=plan&chapter={c}"),
+            } if intent.takes_chapter() => format!("/?intent={}&chapter={c}", intent.id()),
             Route::Intent { intent, .. } => format!("/?intent={}", intent.id()),
             Route::List { query, sel } => list_url(query, sel.as_deref()),
             Route::Compare { ids } => format!(
@@ -366,6 +376,24 @@ mod tests {
     }
 
     #[test]
+    fn the_best_car_carries_its_chapter() {
+        let route = Route::parse("/?intent=best-car&chapter=2");
+        assert_eq!(
+            route,
+            Route::Intent {
+                intent: Intent::BestCar,
+                chapter: Some(2)
+            }
+        );
+        assert_eq!(route.to_url(), "/?intent=best-car&chapter=2");
+        let cars = Route::Intent {
+            intent: Intent::Cars,
+            chapter: Some(2),
+        };
+        assert_eq!(cars.to_url(), "/?intent=cars", "only chapter answers carry it");
+    }
+
+    #[test]
     fn lists_keep_text_filters_sort_and_selection() {
         let mut query = ListQuery::new("vehicle");
         assert_eq!(
@@ -387,7 +415,7 @@ mod tests {
             }),
         );
         query.sort = browse::Sort {
-            key: Some("speedRating".into()),
+            key: Some("accelerationRating".into()),
             desc: true,
         };
         query.unknown = true;
@@ -398,7 +426,7 @@ mod tests {
         let url = route.to_url();
         assert_eq!(
             url,
-            "/?list=vehicles&q=super%20car&f=vehicleClass:Super%3BspeedRating:7~9.5&sort=-speedRating&unknown=1&sel=vehicle:thrax"
+            "/?list=vehicles&q=super%20car&f=vehicleClass:Super%3BspeedRating:7~9.5&sort=-accelerationRating&unknown=1&sel=vehicle:thrax"
         );
         assert_eq!(Route::parse(&url), route);
         assert_eq!(

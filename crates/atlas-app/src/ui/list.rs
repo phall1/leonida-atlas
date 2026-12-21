@@ -109,15 +109,11 @@ fn header(s: &State, k: K, v: &ListView, desktop: bool) -> El {
     let list = v.kind();
     let total = v.records.items.len();
     let shown = v.out.rows.len();
-    let count = if shown == total {
+    let count = format!(
+        "{} of {}",
+        format::thousands(shown as f64),
         format::thousands(total as f64)
-    } else {
-        format!(
-            "{} of {}",
-            format::thousands(shown as f64),
-            format::thousands(total as f64)
-        )
-    };
+    );
     let title = row()
         .w_full()
         .px(12.0)
@@ -257,9 +253,11 @@ fn field_row(s: &State, k: K, v: &ListView, desktop: bool) -> El {
 fn sorts(k: K, v: &ListView) -> El {
     let mut r = row()
         .key("list/sorts")
+        .w_full()
         .gap(6.0)
         .px(12.0)
         .items_center()
+        .flex_wrap()
         .role("radiogroup")
         .label("Sort");
     r = r.child(text("Sort").font(k.small()).color(k.ui.subtle).mr(2.0));
@@ -269,10 +267,10 @@ fn sorts(k: K, v: &ListView) -> El {
         let qs = *qs;
         r = r.child(
             el().key(format!("sort/{i}"))
-                .h(28.0)
+                .h(32.0)
                 .px(10.0)
                 .center()
-                .radius(k.radii().plate + 2.0)
+                .radius(k.radii().plate)
                 .fill(if on {
                     k.ui.raised_hover
                 } else {
@@ -318,7 +316,7 @@ fn sorts(k: K, v: &ListView) -> El {
             .px(8.0),
         );
     }
-    row().w_full().scroll_x().child(r)
+    r
 }
 
 fn active_filters(k: K, v: &ListView) -> El {
@@ -500,8 +498,12 @@ fn list_row(s: &State, k: K, v: &ListView, i: usize) -> El {
             }
         })
         .on_key(row_keys(i));
-    if comparable {
-        r_el = r_el.child(pick_box(s, k, e));
+    // The compare box shows while comparing, or on the row under the pointer or focus; its
+    // slot stays on desktop so rows don't shift. Phones compare from the card.
+    let comparing = !s.picked.is_empty();
+    if comparable && (comparing || s.is_desktop()) {
+        let shown = comparing || hovered;
+        r_el = r_el.child(pick_box(s, k, e).opacity(if shown { 1.0 } else { 0.0 }));
     }
     let name = marked(k, &e.name, &r.ranges, k.body(), k.ui.text).truncate();
     let sub = sub_line(v, e);

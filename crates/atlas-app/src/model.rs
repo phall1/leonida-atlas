@@ -167,6 +167,8 @@ pub struct State {
     pub records: std::collections::HashMap<String, crate::lists::Records>,
     /// An action that waits for the player's position ("Route to the nearest ATM").
     pub after_me: Option<crate::command::Action>,
+    /// A hunt's "Next" or the best car's route, waiting for the player's position.
+    pub next_after_me: Option<crate::hunt::AfterMe>,
     #[cfg(target_arch = "wasm32")]
     pub handle: Option<rune::AppHandle<State>>,
 }
@@ -216,6 +218,7 @@ impl State {
             palette_recent: platform::load_json(keys::PALETTE, Vec::new()),
             records: std::collections::HashMap::new(),
             after_me: None,
+            next_after_me: None,
             #[cfg(target_arch = "wasm32")]
             handle: None,
         };
@@ -412,7 +415,7 @@ impl State {
             },
             Panel::Ranking(r) => Route::Intent {
                 intent: r.intent,
-                chapter: None,
+                chapter: r.intent.takes_chapter().then_some(self.chapter),
             },
             Panel::Plan(_) => Route::Intent {
                 intent: Intent::Plan,
@@ -628,6 +631,12 @@ impl State {
                 self.panel = Panel::Home;
                 self.show(Panel::Plan(Box::new(plan)));
             }
+            Intent::BestCar => {
+                let ranking = crate::best::ranking(&atlas, self.chapter);
+                self.panel = Panel::Home;
+                self.show(Panel::Ranking(Box::new(ranking)));
+                self.fit_markers();
+            }
             Intent::Cars | Intent::Scores => {
                 let ranking = ranking(&atlas, intent);
                 self.panel = Panel::Home;
@@ -642,9 +651,14 @@ impl State {
         let Some(atlas) = self.atlas() else { return };
         self.chapter = chapter.clamp(1, 5);
         platform::save_json(keys::CHAPTER, &self.chapter);
-        if let Panel::Plan(p) = &mut self.panel {
-            **p = plan(&atlas, self.chapter);
+        match &mut self.panel {
+            Panel::Plan(p) => **p = plan(&atlas, self.chapter),
+            Panel::Ranking(r) if r.intent == Intent::BestCar => {
+                **r = crate::best::ranking(&atlas, self.chapter);
+            }
+            _ => {}
         }
+        self.sync_map();
         self.mark_url(false);
     }
 
@@ -703,7 +717,9 @@ impl State {
     /// Routes to the nearest place of the hunt not yet found.
     pub fn hunt_nearest(&mut self) {
         let Some(me) = self.me else {
+            self.next_after_me = Some(crate::hunt::AfterMe::HuntNext);
             self.picking_me = true;
+            self.toast("Tap the map where you are".to_owned());
             return;
         };
         let next = self
@@ -736,6 +752,7 @@ impl State {
         if let Some(action) = self.after_me.take() {
             self.run_action(action);
         }
+        self.resume_after_me();
         if let Some(live) = &self.live
             && live.near_me
         {
@@ -1019,7 +1036,10 @@ impl State {
                 .hunt_hits
                 .iter()
                 .filter(|h| !self.is_found(&h.place.id))
-                .filter_map(|h| self.hit_marker(h))
+                .filter_map(|h| {
+                    let at = h.place.position.xy();
+                    self.marker(&h.place.id, &h.place.name, at.x, at.y, false)
+                })
                 .collect(),
             Panel::List(l) => self.list_markers(l),
             Panel::Compare(c) => c
@@ -1034,7 +1054,8 @@ impl State {
                 })
                 .filter_map(|(name, p, label)| self.marker(&p.id, &name, p.x, p.y, label))
                 .collect(),
-            Panel::Plan(_) | Panel::Home => Vec::new(),
+            Panel::Plan(p) => self.plan_markers(p),
+            Panel::Home => Vec::new(),
         };
         let mut seen = std::collections::HashSet::new();
         out.retain(|m| seen.insert(m.id));

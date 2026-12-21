@@ -66,6 +66,7 @@ pub struct ListKind {
     /// The quiet line under a row's name: these keys' values, joined.
     pub sub: &'static [&'static str],
     pub metric: Metric,
+    /// The sort plates; the first is the list's headline and its default.
     pub sorts: &'static [QuickSort],
     /// Facets offered first, in this order; the rest follow in the catalogue's order.
     pub lead: &'static [&'static str],
@@ -81,8 +82,8 @@ pub const LISTS: &[ListKind] = &[
         sub: &["vehicleClass", "make"],
         metric: Metric::Rating("speedRating"),
         sorts: &[
-            BY_NAME,
             by("Fastest", "speedRating", true),
+            BY_NAME,
             by("Quickest off the line", "accelerationRating", true),
             by("Most spawns", "spawnCount", true),
             by("Sell value", "sellValue", true),
@@ -103,8 +104,8 @@ pub const LISTS: &[ListKind] = &[
         sub: &["weaponClass", "manufacturer"],
         metric: Metric::Rating("damageRating"),
         sorts: &[
-            BY_NAME,
             by("Damage", "damageRating", true),
+            BY_NAME,
             by("Accuracy", "accuracyRating", true),
             by("Range", "rangeRating", true),
             by("Price", "price", false),
@@ -119,8 +120,8 @@ pub const LISTS: &[ListKind] = &[
         sub: &["targetKind", "securityLevel"],
         metric: Metric::Money("payoutMin", Some("payoutMax")),
         sorts: &[
-            BY_NAME,
             by("Biggest take", "payoutMax", true),
+            BY_NAME,
             by("Safes", "safes", true),
             by("Chapter", "availableFromChapter", false),
         ],
@@ -153,8 +154,8 @@ pub const LISTS: &[ListKind] = &[
         sub: &["propertyType"],
         metric: Metric::Money("price", None),
         sorts: &[
-            BY_NAME,
             by("Cheapest", "price", false),
+            BY_NAME,
             by("Most bays", "vehicleCapacity", true),
         ],
         lead: &["propertyType", "price", "vehicleCapacity"],
@@ -267,7 +268,8 @@ pub struct ListQuery {
 }
 
 impl ListQuery {
-    /// A list as it opens: no text, no filters, its first quick sort.
+    /// A list as it opens: no text, no filters, its first quick sort (its headline: Fastest,
+    /// Biggest take), unknown values last.
     pub fn new(kind: &str) -> ListQuery {
         let sort = list_kind(kind)
             .and_then(|l| l.sorts.first())
@@ -948,6 +950,28 @@ mod tests {
             names(&items, &run(&items, &q))[..3],
             ["Thrax", "Banshee", "Faggio"]
         );
+    }
+
+    #[test]
+    fn a_list_opens_on_its_headline_sort_with_unknown_last() {
+        let items = garage();
+        let q = ListQuery::new("vehicle");
+        assert_eq!(q.sort.key.as_deref(), Some("speedRating"));
+        assert!(q.sort.desc, "Fastest first");
+        assert_eq!(
+            names(&items, &run(&items, &q)),
+            ["Thrax", "Banshee", "Faggio", "Tractor", "Zentorno"]
+        );
+        let take = ListQuery::new("robbery").sort;
+        assert_eq!((take.key.as_deref(), take.desc), (Some("payoutMax"), true));
+        for list in LISTS {
+            assert_eq!(
+                ListQuery::new(list.kind).sort.key.as_deref(),
+                list.sorts[0].key,
+                "{} opens on its first sort plate",
+                list.path
+            );
+        }
     }
 
     #[test]
