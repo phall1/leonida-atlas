@@ -79,11 +79,7 @@ impl Atlas {
     }
 
     fn category_counts(&self, center: Point, radius: f64) -> Vec<CategoryCount> {
-        let mut counts: BTreeMap<&str, u64> = BTreeMap::new();
-        for i in self.within(center, radius) {
-            *counts.entry(self.place_at(i).category.as_str()).or_default() += 1;
-        }
-        let mut list: Vec<(&str, u64)> = counts.into_iter().collect();
+        let mut list = self.count_by_category(&self.within(center, radius));
         // SQLite's GROUP BY then ORDER BY n DESC leaves ties in descending category order.
         list.sort_by(|a, b| b.1.cmp(&a.1).then(b.0.cmp(a.0)));
         list.into_iter()
@@ -97,6 +93,21 @@ impl Atlas {
                 }
             })
             .collect()
+    }
+
+    /// Places per category id. Counted by category index, not by name: a 10 km
+    /// radius holds most of the map. Ids with no category are counted by name.
+    fn count_by_category(&self, places: &[u32]) -> Vec<(&str, u64)> {
+        let mut known = vec![0u64; self.data.categories.len()];
+        let mut unknown: BTreeMap<&str, u64> = BTreeMap::new();
+        for &i in places {
+            match self.places.category[i as usize] {
+                Some(c) => known[c] += 1,
+                None => *unknown.entry(self.place_at(i).category.as_str()).or_default() += 1,
+            }
+        }
+        let known = known.into_iter().enumerate().filter(|&(_, n)| n > 0).map(|(c, n)| (self.data.categories[c].id.as_str(), n));
+        known.chain(unknown).collect()
     }
 
     /// Named places outside the dense layers, nearest first, one per name.

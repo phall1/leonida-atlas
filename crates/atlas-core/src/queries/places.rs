@@ -45,16 +45,14 @@ impl Atlas {
     pub fn nearby(&self, params: &NearbyParams) -> Vec<PlaceHit> {
         let radius = params.radius.unwrap_or(1500.0).min(20000.0);
         let center = Point { x: finite(params.x), y: finite(params.y) };
-        let mut found: Vec<u32> = self
+        let found: Vec<u32> = self
             .within(center, radius)
             .into_iter()
             .filter(|&i| params.layer.as_deref().is_none_or(|l| self.layer_of(i as usize) == l))
             .filter(|&i| params.category.as_deref().is_none_or(|c| self.place_at(i).category == c))
             .collect();
-        found.sort_unstable();
-        self.sort_by_distance(&mut found, center);
-        found.truncate(params.limit.map_or(25, |l| l as usize));
-        self.hits(&found, Some(center))
+        let nearest = self.nearest_first(found, center, params.limit.map_or(25, |l| l as usize));
+        self.hits(&nearest, Some(center))
     }
 
     /// The place, its category and sources, without the nearby list.

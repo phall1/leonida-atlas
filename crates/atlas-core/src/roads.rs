@@ -74,6 +74,8 @@ pub struct RouteResult {
 
 struct Scratch {
     g: Vec<f64>,
+    /// The straight-line distance to the goal, set when a node is first seen.
+    h: Vec<f64>,
     prev: Vec<i32>,
     seen: Vec<u32>,
     closed: Vec<u32>,
@@ -88,6 +90,10 @@ pub struct Roads {
     linked: Vec<bool>,
     offsets: Vec<u32>,
     targets: Vec<u32>,
+    /// The length of each edge in `targets`, so a search computes none of them.
+    lengths: Vec<f64>,
+    /// Connected component per node: a route between components is answered at once.
+    component: Vec<u32>,
     grid: HashMap<(i32, i32), Vec<u32>>,
     scratch: Mutex<Scratch>,
 }
@@ -108,8 +114,10 @@ impl Roads {
         }
         let linked = (0..n).map(|u| graph.offsets[u + 1] > graph.offsets[u]).collect();
         let (offsets, targets) = both_directions(graph, n);
-        let scratch = Scratch { g: vec![0.0; n], prev: vec![-1; n], seen: vec![0; n], closed: vec![0; n], generation: 0 };
-        Roads { x, y, linked, offsets, targets, grid, scratch: Mutex::new(scratch) }
+        let lengths = edge_lengths(&x, &y, &offsets, &targets);
+        let component = components(&offsets, &targets);
+        let scratch = Scratch { g: vec![0.0; n], h: vec![0.0; n], prev: vec![-1; n], seen: vec![0; n], closed: vec![0; n], generation: 0 };
+        Roads { x, y, linked, offsets, targets, lengths, component, grid, scratch: Mutex::new(scratch) }
     }
 
     pub fn node_count(&self) -> usize {
@@ -154,6 +162,9 @@ impl Roads {
     pub fn route(&self, from: Point, to: Point) -> Option<RouteResult> {
         let (start, start_off) = self.nearest_node(from.x, from.y)?;
         let (goal, goal_off) = self.nearest_node(to.x, to.y)?;
+        if self.component[start as usize] != self.component[goal as usize] {
+            return None;
+        }
         let mut s = self.scratch.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let generation = next_generation(&mut s);
         self.search(&mut s, generation, start as usize, goal as usize);
@@ -178,9 +189,10 @@ impl Roads {
         let (gx, gy) = (self.x[goal], self.y[goal]);
         let mut heap = MinHeap::default();
         s.g[start] = 0.0;
+        s.h[start] = (self.x[start] - gx).hypot(self.y[start] - gy);
         s.prev[start] = -1;
         s.seen[start] = generation;
-        heap.push(start as u32, (self.x[start] - gx).hypot(self.y[start] - gy));
+        heap.push(start as u32, s.h[start]);
         while let Some(u) = heap.pop() {
             let u = u as usize;
             if u == goal {
@@ -195,18 +207,22 @@ impl Roads {
     }
 
     fn relax(&self, s: &mut Scratch, generation: u32, u: usize, goal: (f64, f64), heap: &mut MinHeap) {
-        let (ux, uy, gu) = (self.x[u], self.y[u], s.g[u]);
+        let gu = s.g[u];
         for e in self.offsets[u] as usize..self.offsets[u + 1] as usize {
             let v = self.targets[e] as usize;
             if s.closed[v] == generation {
                 continue;
             }
-            let cost = gu + (ux - self.x[v]).hypot(uy - self.y[v]);
-            if s.seen[v] != generation || cost < s.g[v] {
+            let cost = gu + self.lengths[e];
+            let first = s.seen[v] != generation;
+            if first {
+                s.h[v] = (self.x[v] - goal.0).hypot(self.y[v] - goal.1);
+            }
+            if first || cost < s.g[v] {
                 s.seen[v] = generation;
                 s.g[v] = cost;
                 s.prev[v] = u as i32;
-                heap.push(v as u32, cost + (self.x[v] - goal.0).hypot(self.y[v] - goal.1));
+                heap.push(v as u32, cost + s.h[v]);
             }
         }
     }
@@ -248,6 +264,40 @@ fn both_directions(graph: &RoadGraphData, n: usize) -> (Vec<u32>, Vec<u32>) {
         }
     }
     (offsets, targets)
+}
+
+/// The length of every edge, in the order of `targets`.
+fn edge_lengths(x: &[f64], y: &[f64], offsets: &[u32], targets: &[u32]) -> Vec<f64> {
+    let mut lengths = Vec::with_capacity(targets.len());
+    for u in 0..offsets.len() - 1 {
+        for &v in &targets[offsets[u] as usize..offsets[u + 1] as usize] {
+            lengths.push((x[u] - x[v as usize]).hypot(y[u] - y[v as usize]));
+        }
+    }
+    lengths
+}
+
+/// Labels each node with its connected component (edges go both ways).
+fn components(offsets: &[u32], targets: &[u32]) -> Vec<u32> {
+    let n = offsets.len() - 1;
+    let mut component = vec![u32::MAX; n];
+    let mut stack = Vec::new();
+    for root in 0..n {
+        if component[root] != u32::MAX {
+            continue;
+        }
+        component[root] = root as u32;
+        stack.push(root);
+        while let Some(u) = stack.pop() {
+            for &v in &targets[offsets[u] as usize..offsets[u + 1] as usize] {
+                if component[v as usize] == u32::MAX {
+                    component[v as usize] = root as u32;
+                    stack.push(v as usize);
+                }
+            }
+        }
+    }
+    component
 }
 
 /// Douglas–Peucker, so a 900-node route draws as a light polyline.

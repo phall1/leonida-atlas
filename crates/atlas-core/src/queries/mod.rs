@@ -125,6 +125,20 @@ impl Atlas {
         });
     }
 
+    /// The `limit` places nearest `from`, nearest first, ties by index: the same
+    /// as sorting everything by index then stably by distance, without sorting
+    /// (or measuring) the whole list. A 20 km radius holds most of the map.
+    pub(crate) fn nearest_first(&self, places: Vec<u32>, from: Point, limit: usize) -> Vec<u32> {
+        let mut keyed: Vec<(f64, u32)> = places.into_iter().map(|i| (distance_sq(self.place_at(i).position.xy(), from), i)).collect();
+        let order = |a: &(f64, u32), b: &(f64, u32)| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1));
+        if limit < keyed.len() {
+            keyed.select_nth_unstable_by(limit, order);
+            keyed.truncate(limit);
+        }
+        keyed.sort_unstable_by(order);
+        keyed.into_iter().map(|(_, i)| i).collect()
+    }
+
     /// The first `limit` of a list, nearest first when a point is given.
     pub(crate) fn nearest_of(&self, list: &[u32], from: Option<Point>, limit: usize) -> Vec<u32> {
         let mut out = list.to_vec();
