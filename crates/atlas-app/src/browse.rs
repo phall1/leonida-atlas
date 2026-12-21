@@ -538,7 +538,7 @@ pub fn value_text(e: &Entity, key: &str) -> Option<String> {
 }
 
 /// Keys whose numbers are labels, not quantities: no thousands separator ("2019", not "2,019").
-const PLAIN_NUMBERS: &[&str] = &["year", "order", "number", "chapter", "code"];
+pub const PLAIN_NUMBERS: &[&str] = &["year", "order", "number", "chapter", "code"];
 
 /// A number as a row or a comparison shows it.
 pub fn number_text(key: &str, n: f64) -> String {
