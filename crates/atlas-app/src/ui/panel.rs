@@ -189,7 +189,7 @@ fn hit_row(s: &State, k: K, hit: &PlaceHit, more: usize) -> El {
     let p = &hit.place;
     let id = p.id.clone();
     let sub = [Some(hit.category_name.clone()), if more > 0 { Some(format!("{} places", more + 1)) } else { p.area.first().cloned() }].into_iter().flatten().collect::<Vec<_>>().join(", ");
-    let distance = distance_from(s.me, place_xy(hit)).or(hit.distance);
+    let distance = distance_from(s.me, place_xy(hit));
     let tone = s.layer(&hit.layer).map_or("bone", |l| l.tone.as_str());
     let mut r = press_row(k, format!("hit/{id}"), format!("{}, {sub}", p.name))
         .on_press(move |s: &mut State| s.open_place(&id))

@@ -83,6 +83,15 @@ fn search_row(s: &State, k: K, desktop: bool) -> El {
         .pl(42.0)
         .pr(36.0)
         .on_edit(|s: &mut State| &mut s.search)
+        .on_input_change(|s: &mut State, _: &mut Tx| s.typed())
+        .on_input_key(|s: &mut State, e: &rune::KeyEvent, tx: &mut Tx| {
+            if e.key != rune::Key::Escape {
+                return false;
+            }
+            tx.blur();
+            s.go_back();
+            true
+        })
         .on_submit(|s: &mut State, _| s.submit());
     let clear = if s.search.text.is_empty() {
         let hint = if desktop { text("/").font(k.small()).color(k.ui.subtle).px(6.0).py(1.0).radius(k.radii().tag).border(1.0, k.ui.rule) } else { el() };
@@ -221,6 +230,7 @@ fn bottom_sheet(s: &State, k: K, h: f32) -> El {
         .expanded(s.sheet != Snap::Peek)
         .focusable(true)
         .on_press(|s: &mut State| s.sheet = sheet::toggle(s.sheet))
+        .on_drag(move |s: &mut State, d: &mut Drag, tx: &mut Tx| drag_sheet(s, d, tx, h))
         .child(el().size(36.0, 5.0).radius(2.5).fill(k.ui.rule_strong));
     let top = col()
         .key("sheet/top")

@@ -242,6 +242,7 @@ impl State {
         if let Panel::Place(p) = &self.panel {
             let at = p.detail.hit.place.position.xy();
             let zoom = self.map.camera.zoom.max(15.0);
+            self.map.padding = self.padding();
             self.map.fly_to(at.x, at.y, zoom, 0.0);
         } else {
             self.fit_markers();
@@ -468,6 +469,7 @@ impl State {
         let preview = self.me.and_then(|me| atlas.route(&RouteParams { from: me, to: p }).ok());
         self.show(Panel::Place(Box::new(PlaceSheet { detail, entities, preview })));
         let zoom = self.map.camera.zoom.max(15.0);
+        self.map.padding = self.padding();
         self.map.fly_to(p.x, p.y, zoom, 0.9);
         self.mark_url(true);
     }
@@ -798,6 +800,7 @@ impl State {
 
     /// Frames what the map marks.
     pub fn fit_markers(&mut self) {
+        self.map.padding = self.padding();
         let markers = Arc::clone(&self.map.scene.markers);
         if markers.is_empty() {
             return;
@@ -1037,6 +1040,18 @@ mod tests {
         assert!(s.current_route().to_url().starts_with("/3d/#"));
         s.toggle_world();
         assert_eq!(s.mode, Mode::Map);
+    }
+
+    #[test]
+    fn a_tap_opens_the_place_or_places_the_player() {
+        let Some(mut s) = state(Route::Map { at: None }) else { return };
+        assert!(s.map_events(vec![MapEvent::Tap { hit: Some(Hit::Point(3)), x: 0.0, y: 0.0 }]));
+        let Panel::Place(p) = &s.panel else { panic!("no card") };
+        assert_eq!(p.detail.hit.place.id, s.atlas.as_ref().unwrap().data().places[3].id);
+        s.toggle_pick_me();
+        s.map_events(vec![MapEvent::Tap { hit: None, x: -100.0, y: 200.0 }]);
+        assert_eq!(s.me, Some(Point { x: -100.0, y: 200.0 }));
+        assert!(!s.picking_me);
     }
 
     #[test]
