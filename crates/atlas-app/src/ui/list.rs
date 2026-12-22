@@ -54,44 +54,89 @@ pub fn list_body(s: &State, k: K, v: &ListView, desktop: bool, inline_filters: b
     if v.out.rows.is_empty() {
         return c.child(empty(k, v));
     }
+    let n = v.out.rows.len();
     let rows = col()
         .key(format!("list/rows/{}", v.query.kind))
         .w_full()
-        .growth(GrowthSpec::default())
-        .virtual_rows(
-            v.out.rows.len(),
-            ROW_H,
-            |s: &State, i| {
-                view_of(s)
-                    .and_then(|v| v.item(i))
-                    .map_or(Cow::Owned(format!("row/{i}")), |e| {
-                        Cow::Owned(format!("row/{}", e.id))
-                    })
-            },
-            |s: &State, i| {
-                let k = K::of(s);
-                match view_of(s) {
-                    Some(v) => kept_row(s, k, v, i),
-                    None => el(),
-                }
-            },
-        )
-        .virtual_row_heights(|_: &State, _| Some(ROW_H))
-        .virtual_rows_version(rows_version(v))
         .role("list")
-        .label(format!("{} {}", v.out.rows.len(), v.kind().title));
-    c = c.child(
-        col()
-            .key("list/scroll")
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .px(4.0)
-            .scroll(ScrollSpec::default())
-            .child(rows)
-            .child(el().h(if desktop { 16.0 } else { 140.0 })),
-    );
+        .label(format!("{n} {}", v.kind().title));
+    // The frame a list opens in lays out its header and an empty viewport the rows' height;
+    // the next mounts the rows into a viewport whose size Rune then knows, so it windows them
+    // once instead of guessing from the panel's height and windowing again, and the open is
+    // two shorter tasks.
+    let rows = if v.rows_mounted {
+        rows.growth(GrowthSpec::default())
+            .virtual_rows_key_with(
+                n,
+                ROW_H,
+                |s: &State, i, emit: &mut dyn FnMut(&str)| {
+                    let record = view_of(s).and_then(|v| v.out.rows.get(i)).map(|r| r.i);
+                    emit(RowKey::of(record.unwrap_or(u32::MAX)).as_str());
+                },
+                |s: &State, i| {
+                    let k = K::of(s);
+                    match view_of(s) {
+                        Some(v) => kept_row(s, k, v, i),
+                        None => el(),
+                    }
+                },
+            )
+            .virtual_row_heights(|_: &State, _| Some(ROW_H))
+            .virtual_rows_version(rows_version(v))
+            .virtual_row_set_pos(move |i| Some((i + 1, Some(n))))
+    } else {
+        rows.h(n as f32 * ROW_H)
+    };
+    let mut scroll = col()
+        .key("list/scroll")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .px(4.0)
+        .scroll(ScrollSpec::default())
+        .child(rows)
+        .child(el().h(if desktop { 16.0 } else { 140.0 }));
+    if !v.rows_mounted {
+        scroll = scroll.on_layout(|s: &mut State, _: [f32; 4]| {
+            if let Panel::List(v) = &mut s.panel {
+                v.rows_mounted = true;
+            }
+        });
+    }
+    c = c.child(scroll);
     c
+}
+
+/// A row's key, `row/<record index>`: short enough that Rune keeps it inline, so the keys of a
+/// list of hundreds cost no allocation each time the list mounts or reorders.
+struct RowKey {
+    buf: [u8; 14],
+    len: usize,
+}
+
+impl RowKey {
+    fn of(record: u32) -> RowKey {
+        let mut buf = [0u8; 14];
+        buf[..4].copy_from_slice(b"row/");
+        let mut digits = [0u8; 10];
+        let (mut n, mut d) = (record, 0);
+        loop {
+            digits[d] = b'0' + (n % 10) as u8;
+            d += 1;
+            n /= 10;
+            if n == 0 {
+                break;
+            }
+        }
+        for (j, b) in digits[..d].iter().rev().enumerate() {
+            buf[4 + j] = *b;
+        }
+        RowKey { buf, len: 4 + d }
+    }
+
+    fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.buf[..self.len]).unwrap_or("row/")
+    }
 }
 
 /// Changes when the rows or what they show change, so built rows are rebuilt.
@@ -172,9 +217,8 @@ fn field_row(s: &State, k: K, v: &ListView, desktop: bool) -> El {
         .on_input_change(|s: &mut State, _: &mut Tx| s.list_typed())
         .on_input_key(|s: &mut State, e: &KeyEvent, tx: &mut Tx| match e.key {
             Key::Down | Key::Enter => {
-                let first = view_of(s).and_then(|v| v.item(0)).map(|e| e.id.clone());
-                if let Some(id) = first {
-                    tx.focus(format!("row/{id}"), true);
+                if let Some(r) = view_of(s).and_then(|v| v.out.rows.first()) {
+                    tx.focus(RowKey::of(r.i).as_str(), true);
                 }
                 true
             }
@@ -461,36 +505,47 @@ fn sub_line(v: &ListView, e: &Entity) -> String {
         .join(", ")
 }
 
-/// A row built again only when it would show something else: the rows, the pointer or focus
-/// on it, its pick, the found count a set's row shows, the theme. A frame that only moves the
-/// map, or another row, reuses it as it is.
+/// A row built again only when it would show something else: its letters picked out by the
+/// filter, the pointer or focus on it, its pick, the found count a set's row shows, the theme.
+/// Nothing in it depends on where it sits (its place in the set comes from the list, its keys
+/// find it by record), so a frame that moves the map, another row, or the order of the rows
+/// reuses it as it is.
 fn kept_row(s: &State, k: K, v: &ListView, i: usize) -> El {
-    let Some(e) = v.item(i) else {
+    let (Some(r), Some(e)) = (v.out.rows.get(i), v.item(i)) else {
         return el();
     };
+    let progress = matches!(v.kind().metric, Metric::Progress);
     let version = (
-        rows_version(v),
-        i,
+        &r.ranges,
         s.hover.as_deref() == Some(e.id.as_str()),
         s.is_picked(&e.id),
         s.picked.is_empty(),
         s.is_desktop(),
-        &s.found,
+        progress.then_some(&s.found),
         (k.t.id(), k.still, k.blur),
     );
     rune::memo(format!("row/{}", e.id), version, || list_row(s, k, v, i))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Rows built, for the tests that count them.
+    pub static ROWS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn list_row(s: &State, k: K, v: &ListView, i: usize) -> El {
+    #[cfg(test)]
+    ROWS_BUILT.with(|c| c.set(c.get() + 1));
     let (Some(r), Some(e)) = (v.out.rows.get(i), v.item(i)) else {
         return el();
     };
     let id = e.id.clone();
     let hovered = s.hover.as_deref() == Some(id.as_str());
     let comparable = v.query.kind != browse::CATEGORY;
+    let sub = sub_line(v, e);
     let (id_press, id_hover, id_focus) = (id.clone(), id.clone(), id.clone());
     let mut r_el = row()
-        .key(format!("row/{id}"))
+        .key(RowKey::of(r.i).as_str())
         .w_full()
         .h(ROW_H)
         .px(10.0)
@@ -506,8 +561,7 @@ fn list_row(s: &State, k: K, v: &ListView, i: usize) -> El {
         .press_fill(k.ui.lit)
         .focus_ring(2.0, -2.0, k.ui.rule_focus)
         .role("listitem")
-        .label(format!("{}, {}", e.name, sub_line(v, e)))
-        .position_in_set(i + 1, v.out.rows.len())
+        .label(format!("{}, {sub}", e.name))
         .focusable(true)
         .on_press(move |s: &mut State| s.open_record(&id_press))
         .on_hover_change(move |s: &mut State, on: bool, _: &mut Tx| {
@@ -518,7 +572,7 @@ fn list_row(s: &State, k: K, v: &ListView, i: usize) -> El {
                 s.set_hover(Some(id_focus.clone()));
             }
         })
-        .on_key(row_keys(i));
+        .on_key(row_keys(r.i));
     // The compare box shows while comparing, or on the row under the pointer or focus; its
     // slot stays on desktop so rows don't shift. Phones compare from the card.
     let comparing = !s.picked.is_empty();
@@ -527,7 +581,6 @@ fn list_row(s: &State, k: K, v: &ListView, i: usize) -> El {
         r_el = r_el.child(pick_box(s, k, e).opacity(if shown { 1.0 } else { 0.0 }));
     }
     let name = marked(k, &e.name, &r.ranges, k.body(), k.ui.text).truncate();
-    let sub = sub_line(v, e);
     let mut lines = col().grow(1.0).shrink().min_w(0.0).gap(3.0).child(name);
     if !sub.is_empty() {
         lines = lines.child(text(sub).font(k.small()).color(k.ui.muted).truncate());
@@ -535,10 +588,14 @@ fn list_row(s: &State, k: K, v: &ListView, i: usize) -> El {
     r_el.child(lines).child(metric(s, k, v, e))
 }
 
-/// Up and Down move along the rows; Enter opens (the press does); C picks for comparing.
-fn row_keys(i: usize) -> impl Fn(&mut State, &KeyEvent, &mut Tx) -> bool + 'static {
+/// Up and Down move along the rows; Enter opens (the press does); C picks for comparing. The
+/// row is found by its record, wherever the rows' order has put it since it was built.
+fn row_keys(record: u32) -> impl Fn(&mut State, &KeyEvent, &mut Tx) -> bool + 'static {
     move |s: &mut State, e: &KeyEvent, tx: &mut Tx| {
         let Some(v) = view_of(s) else { return false };
+        let Some(i) = v.out.rows.iter().position(|r| r.i == record) else {
+            return false;
+        };
         let to = match e.key {
             Key::Down => i + 1,
             Key::Up if i == 0 => {
@@ -558,12 +615,12 @@ fn row_keys(i: usize) -> impl Fn(&mut State, &KeyEvent, &mut Tx) -> bool + 'stat
             }
             _ => return false,
         };
-        let Some(id) = v.item(to).map(|e| e.id.clone()) else {
+        let Some(r) = v.out.rows.get(to) else {
             return true;
         };
-        let key = format!("row/{id}");
-        tx.scroll_into_view(&key);
-        tx.focus(&key, true);
+        let key = RowKey::of(r.i);
+        tx.scroll_into_view(key.as_str());
+        tx.focus(key.as_str(), true);
         true
     }
 }
@@ -572,7 +629,8 @@ fn row_keys(i: usize) -> impl Fn(&mut State, &KeyEvent, &mut Tx) -> bool + 'stat
 fn pick_box(s: &State, k: K, e: &Entity) -> El {
     let on = s.is_picked(&e.id);
     let id = e.id.clone();
-    el().key(format!("pick/{}", e.id))
+    let b = el()
+        .key(format!("pick/{}", e.id))
         .size(22.0, 22.0)
         .center()
         .radius(k.radii().tag + 1.0)
@@ -589,12 +647,13 @@ fn pick_box(s: &State, k: K, e: &Entity) -> El {
         .label(format!("Compare {}", e.name))
         .help("Compare (C)")
         .focusable(true)
-        .on_press(move |s: &mut State| s.toggle_pick(&id))
-        .child(if on {
-            glyph(&icons::CHECK, 14.0, k.ui.page)
-        } else {
-            el()
-        })
+        .on_press(move |s: &mut State| s.toggle_pick(&id));
+    // Unpicked, the box holds nothing: no empty child for every row to lay out.
+    if on {
+        b.child(glyph(&icons::CHECK, 14.0, k.ui.page))
+    } else {
+        b
+    }
 }
 
 fn metric(s: &State, k: K, v: &ListView, e: &Entity) -> El {

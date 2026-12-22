@@ -38,6 +38,9 @@ pub struct ListView {
     /// The filters panel's counts and histograms for `query`, worked out the first time the
     /// panel draws after the query changes.
     pub stats: std::cell::OnceCell<browse::FacetStats>,
+    /// Whether the rows are mounted: false for the frame a list opens in, which lays out the
+    /// header and the empty viewport (`ui::list::list_body`), and true from the next.
+    pub rows_mounted: bool,
 }
 
 impl ListView {
@@ -131,12 +134,16 @@ impl State {
         };
         self.list_search = TextEdit::new(&query.q);
         let out = browse::run_in(&records.items, Some(&records.names), &query);
+        // A list opened over itself (a new query of the same type) keeps its rows in place.
+        let rows_mounted = matches!(&self.panel,
+            Panel::List(v) if v.query.kind == query.kind && v.rows_mounted);
         let view = ListView {
             query,
             records,
             out,
             editing: None,
             stats: std::cell::OnceCell::new(),
+            rows_mounted,
         };
         self.live = None;
         self.search = TextEdit::new("");

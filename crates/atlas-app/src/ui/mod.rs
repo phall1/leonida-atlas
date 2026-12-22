@@ -140,7 +140,7 @@ fn panel_digest(p: &Panel, d: &mut impl std::hash::Hasher) {
         Panel::List(v) => {
             let q = &v.query;
             (&q.q, q.unknown, format!("{:?}{:?}", q.filters, q.sort)).hash(d);
-            (&v.editing, v.out.rows.len(), v.out.unknown).hash(d);
+            (&v.editing, v.out.rows.len(), v.out.unknown, v.rows_mounted).hash(d);
         }
         Panel::Compare(c) => {
             c.kind.hash(d);

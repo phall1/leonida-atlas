@@ -203,3 +203,58 @@ fn pan_frames_reuse_the_panel() {
         }
     }
 }
+
+/// Draws `n` frames and returns how many list rows they built.
+fn rows_built(rt: &mut Runtime<State>, t: &mut f64, n: usize) -> usize {
+    let before = super::list::ROWS_BUILT.with(|c| c.get());
+    for _ in 0..n {
+        *t += 1.0 / 60.0;
+        rt.frame(*t);
+    }
+    super::list::ROWS_BUILT.with(|c| c.get()) - before
+}
+
+/// A list of hundreds opens in two short frames: the header and an empty viewport, then the
+/// rows that viewport shows (not all of them). Sorting back to an order already drawn reuses
+/// rows instead of building them all again.
+/// `cargo test --release -p atlas-app list_frames -- --nocapture` prints what the frames cost.
+#[test]
+fn list_frames() {
+    for size in [(390.0, 844.0), (1280.0, 800.0)] {
+        let Some(mut rt) = runtime(size) else { return };
+        let mut t = 0.1;
+        let start = Instant::now();
+        rt.update(|s, _| s.open_list(ListQuery::new("robbery")));
+        let first = rows_built(&mut rt, &mut t, 1);
+        let open_ms = start.elapsed().as_secs_f64() * 1000.0;
+        let start = Instant::now();
+        let second = rows_built(&mut rt, &mut t, 1);
+        let mount_ms = start.elapsed().as_secs_f64() * 1000.0;
+        let mut total = 0;
+        rt.update(|s, _| {
+            if let crate::model::Panel::List(v) = &s.panel {
+                total = v.out.rows.len();
+            }
+        });
+        assert_eq!(first, 0, "{size:?}: the opening frame built rows");
+        assert!(
+            second > 0 && second < 40 && second < total,
+            "{size:?}: the next frame built {second} of {total} rows"
+        );
+        rows_built(&mut rt, &mut t, 30);
+        let flip = |s: &mut State| s.change_list(|q| q.sort.desc = !q.sort.desc);
+        rt.update(|s, _| flip(s));
+        let start = Instant::now();
+        let sorted = rows_built(&mut rt, &mut t, 1);
+        let sort_ms = start.elapsed().as_secs_f64() * 1000.0;
+        rows_built(&mut rt, &mut t, 30);
+        rt.update(|s, _| flip(s));
+        let back = rows_built(&mut rt, &mut t, 3);
+        println!(
+            "list {size:?}: open {open_ms:.2} ms, mount {mount_ms:.2} ms ({second} rows), \
+             sort {sort_ms:.2} ms ({sorted} rows), sort back built {back}"
+        );
+        assert!(sorted > 0, "{size:?}: the sort built no rows");
+        assert!(back < sorted, "{size:?}: sorting back built {back} rows");
+    }
+}
