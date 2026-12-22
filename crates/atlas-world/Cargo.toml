@@ -7,8 +7,9 @@ publish = false
 description = "Leonida Atlas 3D world renderer for Rune: streamed terrain, roads, recorded buildings, sun and sky."
 
 [dependencies]
-# Inter (`embedded-sans`) only: nothing draws monospace, so IBM Plex Mono stays out of the wasm.
-rune = { workspace = true, features = ["full-runtime", "text-full", "embedded-sans", "web-browser"] }
+# No embedded fonts: the app's theme faces come by `font_url`, so Rune's Inter and IBM Plex Mono
+# stay out of the wasm.
+rune = { workspace = true, features = ["full-runtime", "text-full", "web-browser"] }
 rune-gpu = { workspace = true }
 bytemuck = { workspace = true }
 # Pure-Rust inflate for the gzipped tiles.

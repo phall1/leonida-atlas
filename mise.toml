@@ -7,7 +7,7 @@ node = "24"
 just = "1.59.0"
 # Must equal the wasm-bindgen version in Cargo.lock (Rune's web-build.sh refuses a mismatch).
 "cargo:wasm-bindgen-cli" = "0.2.130"
-# wasm-opt: Rune's web-build.sh tries -Oz and keeps it only when it shrinks the transfer size.
+# wasm-opt: web.sh's shrink_wasm folds duplicate functions (2% off the brotli wasm).
 "aqua:WebAssembly/binaryen" = "latest"
 # Rune's web-build.sh minifies app.js and its snippets with esbuild when it is on PATH
 # (716 KB -> 330 KB raw, 135 KB -> 85 KB brotli).

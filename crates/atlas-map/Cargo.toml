@@ -16,9 +16,9 @@ crate-type = ["rlib"]
 build = ["dep:serde_json", "dep:atlas-world"]
 
 [dependencies]
-# Labels use Rune's default sans (Inter, `embedded-sans`). Nothing draws monospace, so IBM Plex
-# Mono (`embedded-mono`, ~150 KB of wasm) stays out.
-rune = { workspace = true, features = ["full-runtime", "text-full", "embedded-sans", "web-browser"] }
+# No embedded fonts: labels are set in the app's theme faces (`MapFonts`, fetched with `font_url`),
+# so Rune's Inter (`embedded-sans`, ~380 KB of wasm) and IBM Plex Mono stay out.
+rune = { workspace = true, features = ["full-runtime", "text-full", "web-browser"] }
 rune-gpu = { workspace = true }
 bytemuck = { workspace = true }
 serde_json = { version = "1", optional = true }
@@ -40,7 +40,8 @@ web-sys = { version = "0.3", features = ["Location", "Response", "Window", "cons
 
 [dev-dependencies]
 # woff2: the tests and the demo load the theme's faces (`static/fonts`), as the app does.
-rune = { workspace = true, features = ["png", "headless", "woff2"] }
+# embedded-sans: `MapFonts::default()` (Rune's sans) in the tests that stand alone.
+rune = { workspace = true, features = ["png", "headless", "woff2", "embedded-sans"] }
 
 [[bin]]
 name = "atlas-map-basemap"

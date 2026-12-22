@@ -33,6 +33,11 @@ const OG_DESCRIPTION: &str =
     "Every known place in GTA VI: fastest cars, biggest scores, collectible hunts and routes.";
 const SITE: &str = "https://gta.phall.io";
 
+/// The service worker that answers a repeat visit to the app's page from the copy it kept, when
+/// everything that copy loads is still in the HTTP cache (see the file). Registered once the app
+/// is interactive and the page idle ([`loader`]).
+const SERVICE_WORKER: &str = include_str!("sw.js");
+
 /// What the page loads, by URL.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Assets {
@@ -40,6 +45,10 @@ struct Assets {
     wasm: String,
     atlas: String,
     basemap: String,
+    /// The JS snippets `app.js` imports (`/app/snippets/<crate>-<hash>/…`), in its order.
+    snippets: Vec<String>,
+    /// The 3D world's whole-island pack (`/3d/k/root.<hash>.bin`), named by `3d/world.json`.
+    world_root: Option<String>,
 }
 
 fn main() {
@@ -61,22 +70,37 @@ fn main() {
 }
 
 fn run(dist: &Path, compress: bool) -> Result<(), String> {
+    let js = fingerprint(dist, "app/app.js", Keep::Rename, false)?;
+    let source = std::fs::read_to_string(dist.join(js.trim_start_matches('/')))
+        .map_err(|e| format!("{js}: {e}"))?;
     let assets = Assets {
-        js: fingerprint(dist, "app/app.js", Keep::Rename, false)?,
+        snippets: snippet_imports(&source),
+        js,
         wasm: fingerprint(dist, "app/app_bg.wasm", Keep::Rename, compress)?,
         atlas: fingerprint(dist, "data/atlas.bin", Keep::Copy, compress)?,
         basemap: fingerprint(dist, "data/basemap.bin", Keep::Copy, compress)?,
+        world_root: world_root(dist),
     };
     let island = std::fs::read(dist.join("data/basemap.bin"))
         .ok()
         .and_then(|bytes| Basemap::from_bytes(&bytes).ok())
         .map(|map| island_svg(&map));
-    let page = page(&assets, island.as_deref().unwrap_or(""));
-    let out = dist.join("index.html");
-    std::fs::write(&out, page).map_err(|e| format!("{}: {e}", out.display()))?;
+    for (rel, view) in [("index.html", View::Map), ("3d/index.html", View::World)] {
+        let out = dist.join(rel);
+        if let Some(folder) = out.parent() {
+            std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+        }
+        let html = page(&assets, island.as_deref().unwrap_or(""), view);
+        std::fs::write(&out, html).map_err(|e| format!("{}: {e}", out.display()))?;
+    }
+    let worker = dist.join("sw.js");
+    std::fs::write(&worker, SERVICE_WORKER).map_err(|e| format!("{}: {e}", worker.display()))?;
     // The build's own page would shadow nothing, but keep one entry point.
     let _ = std::fs::remove_file(dist.join("app/index.html"));
-    println!("atlas-shell: wrote {}", out.display());
+    println!(
+        "atlas-shell: wrote {}/index.html and 3d/index.html",
+        dist.display()
+    );
     Ok(())
 }
 
@@ -129,6 +153,22 @@ fn fingerprint(dist: &Path, rel: &str, keep: Keep, compress: bool) -> Result<Str
     }
     let folder = rel.rsplit_once('/').map_or("", |(d, _)| d);
     Ok(format!("/{folder}/{hashed}"))
+}
+
+/// The snippet modules `app.js` imports statically (`from"./snippets/…js"`), as site paths.
+fn snippet_imports(source: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for (at, _) in source.match_indices("./snippets/") {
+        let rest = &source[at + 2..];
+        let Some(end) = rest.find(['"', '\'']) else {
+            continue;
+        };
+        let path = format!("/app/{}", &rest[..end]);
+        if path.ends_with(".js") && !found.contains(&path) {
+            found.push(path);
+        }
+    }
+    found
 }
 
 fn hash16(bytes: &[u8]) -> String {
@@ -377,6 +417,16 @@ const m=document.querySelector('meta[name=theme-color]');if(m)m.content=getCompu
     )
 }
 
+/// Asks for a WebGPU adapter while the page parses, in parallel with the wasm's download:
+/// `atlasGpu` resolves true for a hardware adapter (no adapter, a software one, an error or no
+/// answer within 2 s leave the app on Rune's CPU-first start). Rune requests its own adapter; a
+/// second request on a warm GPU process answers in milliseconds.
+fn gpu_probe_script() -> &'static str {
+    "globalThis.atlasGpu=(async()=>{try{const g=navigator.gpu;if(!g)return false;\
+const a=await Promise.race([g.requestAdapter(),new Promise(r=>setTimeout(r,2000))]);\
+return!!a&&!(a.info&&a.info.isFallbackAdapter)&&!a.isFallbackAdapter}catch(e){return false}})()"
+}
+
 /// The panel's resting shape, from the app's own constants (`model::PANEL_*`, `sheet::PEEK`,
 /// `ui::chrome::PLATE`), laid out as the app lays out its header (`ui::chrome::wordmark`,
 /// `ui::search_row`), and the island in the padded rectangle the map fits it to
@@ -390,7 +440,7 @@ fn shell_css() -> String {
     format!(
         "html,body{{margin:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;touch-action:pinch-zoom;background:var(--sea)}}\
 #shell{{position:fixed;inset:0;z-index:1;font:400 {s1}px/1.4 {text};pointer-events:none;transition:opacity .18s}}\
-#shell.gone{{opacity:0}}\
+#shell.gone{{opacity:0}}#shell.up>:not(#isl){{display:none}}\
 #shell svg.i{{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}}\
 #isl{{position:absolute;left:{desk_left}px;top:28px;width:calc(100% - {desk_w}px);height:calc(100% - 56px);fill:var(--land)}}\
 html[data-away] #isl{{display:none}}\
@@ -506,22 +556,38 @@ else if(q.get('place')||q.get('compare')||seg[0]==='places'||(seg.length===2&&se
     )
 }
 
-/// Loads the app, then lifts the first paint: once the map has drawn the island (the basemap
-/// landed, `atlas-map`, and the GPU's first frame, Rune's `web.handover.drawn`), or as soon as
-/// the canvas is up where the page shows no island, and at the latest 4 s after the canvas.
+/// Starts the app on the GPU where there is one, then lifts the first paint in two steps: the
+/// placeholder panel as soon as the app's first frame is up (the app's own panel is live under
+/// it), and the island once the map has drawn it (the basemap landed after that first frame,
+/// `atlas-map`), or as soon as the canvas is up where the page shows no island, and at the
+/// latest 4 s after the canvas.
+///
+/// This page is the app's first paint, so the app skips Rune's own CPU first frame and starts on
+/// the GPU (`RUNE_CPU_FIRST = "off"`) when [`gpu_probe_script`] found a hardware adapter: the CPU
+/// frame repainted the frosted panel's backdrop blur in software for over a second before the GPU
+/// took over, and its map slot stayed empty anyway. Without one, Rune starts on the CPU canvas
+/// as before (the panel works; the map needs WebGPU), and its first frame is `web.first.presented`
+/// too; the app's first frame is that mark, except where a GPU is present but Rune was asked to
+/// start on the CPU (`RUNE_CPU_FIRST` set), where it is the hand-over.
+///
+/// Once the app is interactive and the page idle, it registers the service worker that answers
+/// the next visit from the page kept this time ([`SERVICE_WORKER`]).
 ///
 /// The atlas download starts the moment the wasm's has finished (its resource timing entry), and
-/// the app's own fetch picks it up. `atlasFirstFrame` resolves at the first GPU frame (or 2.5 s
-/// after the app starts): the app decodes the atlas, a few hundred milliseconds on a phone, only
-/// then, so the map comes first.
+/// the app's own fetch picks it up. `atlasFirstFrame` resolves at the first frame on screen (or
+/// 2.5 s after the app starts): the app decodes the atlas, a few hundred milliseconds on a phone,
+/// only then, so the first frame comes first.
 fn loader(a: &Assets) -> String {
     format!(
         "import init from '{js}';\
 performance.mark('atlas-shell');\
 const d=document.documentElement,seen=new Set();let drawn;globalThis.atlasFirstFrame=new Promise(r=>drawn=r);\
+const gpu=await globalThis.atlasGpu;if(gpu&&globalThis.RUNE_CPU_FIRST===undefined)globalThis.RUNE_CPU_FIRST='off';\
+const shown=globalThis.RUNE_CPU_FIRST==='off'||!gpu?'web.first.presented':'web.handover.drawn';\
 const lift=()=>{{const s=document.getElementById('shell');if(!s||s.classList.contains('gone'))return;s.classList.add('gone');setTimeout(()=>s.remove(),220)}},\
 soon=()=>requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(lift,60)));\
-new PerformanceObserver(l=>{{for(const e of l.getEntries()){{seen.add(e.name);if(e.name==='atlas-start')setTimeout(drawn,2500)}}if(seen.has('web.handover.drawn')){{drawn();if(seen.has('atlas-map'))soon()}}}}).observe({{type:'mark',buffered:true}});\
+const sw=()=>{{if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{{}})}};\
+new PerformanceObserver(l=>{{for(const e of l.getEntries()){{seen.add(e.name);if(e.name==='atlas-start')setTimeout(drawn,2500);if(e.name==='atlas-interactive')(globalThis.requestIdleCallback||setTimeout)(sw)}}if(seen.has('web.first.presented'))drawn();if(seen.has(shown)){{const s=document.getElementById('shell');if(s)s.classList.add('up');if(seen.has('atlas-map'))soon()}}}}).observe({{type:'mark',buffered:true}});\
 new PerformanceObserver((l,o)=>{{if(l.getEntries().some(e=>e.name.endsWith('{wasm}'))){{o.disconnect();const p=document.createElement('link');p.rel='preload';p.as='fetch';p.crossOrigin='';p.href='{atlas}';document.head.append(p)}}}}).observe({{type:'resource',buffered:true}});\
 new MutationObserver((_,o)=>{{if(document.querySelector('canvas')){{o.disconnect();if('away'in d.dataset)soon();setTimeout(lift,4000)}}}}).observe(document.body,{{childList:true,subtree:true}});\
 try{{await init({{module_or_path:'{wasm}'}})}}catch(e){{drawn();console.error(e);const s=document.querySelector('#shell .sf');if(s)s.textContent='The atlas needs WebGPU or WebGL2: '+e}}",
@@ -531,23 +597,62 @@ try{{await init({{module_or_path:'{wasm}'}})}}catch(e){{drawn();console.error(e)
     )
 }
 
-/// What the first view needs starts at once: the wasm and the basemap. The atlas is not needed
-/// for the map's first frame, so it waits for the wasm (see [`loader`]) instead of taking a
+/// The whole-island pack the 3D world draws first, as `3d/world.json` names it.
+fn world_root(dist: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(dist.join("3d/world.json")).ok()?;
+    let manifest: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let hash = manifest.get("packs")?.get("root")?.as_str()?;
+    Some(format!("{}/k/root.{hash}.bin", atlas_app::WORLD_BASE))
+}
+
+/// Which view a page opens: the map (`/`) or the 3D world (`/3d/`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum View {
+    Map,
+    World,
+}
+
+/// What the first view needs starts at once: the wasm, and the basemap for the map or the
+/// world's manifest for the 3D world (which fetches the basemap once it has drawn). The atlas is
+/// not needed for the first frame, so it waits for the wasm (see [`loader`]) instead of taking a
 /// share of the bandwidth the wasm needs: on a 4G phone that brings the map seconds earlier,
 /// and the places arrive no later.
-fn preloads(a: &Assets) -> String {
+fn preloads(a: &Assets, view: View) -> String {
+    let first = match view {
+        View::Map => format!(
+            "<link rel=\"preload\" href=\"{}\" as=\"fetch\" crossorigin fetchpriority=\"high\">\n",
+            a.basemap
+        ),
+        View::World => {
+            let root = a.world_root.as_ref().map_or(String::new(), |root| {
+                format!("<link rel=\"preload\" href=\"{root}\" as=\"fetch\" crossorigin>\n")
+            });
+            format!(
+                "<link rel=\"preload\" href=\"{}/world.json\" as=\"fetch\" crossorigin fetchpriority=\"high\">\n{root}",
+                atlas_app::WORLD_BASE
+            )
+        }
+    };
     format!(
         "<link rel=\"modulepreload\" href=\"{js}\">\n\
-<link rel=\"preload\" href=\"{wasm}\" as=\"fetch\" type=\"application/wasm\" crossorigin fetchpriority=\"high\">\n\
-<link rel=\"preload\" href=\"{basemap}\" as=\"fetch\" crossorigin fetchpriority=\"high\">\n",
+<link rel=\"preload\" href=\"{wasm}\" as=\"fetch\" type=\"application/wasm\" crossorigin fetchpriority=\"high\">\n{first}",
         js = a.js,
         wasm = a.wasm,
-        basemap = a.basemap,
     )
 }
 
-fn page(assets: &Assets, island: &str) -> String {
+/// The JS snippets `app.js` imports, named in a comment for the service worker, which serves a
+/// kept page only when every hashed file it loads is still cached. Not `modulepreload`: on a
+/// repeat visit that compiled them ahead of the first paint (+20 ms), and on a first visit the
+/// module graph's second round trip hides behind the wasm's download.
+fn snippet_list(a: &Assets) -> String {
+    format!("<!-- snippets: {} -->\n", a.snippets.join(" "))
+}
+
+/// The page for `view`. The world's page leaves out the island, which it never shows.
+fn page(assets: &Assets, island: &str, view: View) -> String {
     let night = Theme::fallback();
+    let island = if view == View::World { "" } else { island };
     format!(
         r#"<!doctype html>
 <html lang="en" data-theme="{default}">
@@ -571,8 +676,8 @@ fn page(assets: &Assets, island: &str) -> String {
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 {preloads}{fonts}<style>{faces}{themes}{shell}</style>
-<script>{pick}</script>
-</head>
+<script>{pick};{gpu}</script>
+{snippets}</head>
 <body>
 <div id="shell" aria-hidden="true">{island}{markup}</div>
 <script>{placeholder}</script>
@@ -584,7 +689,8 @@ fn page(assets: &Assets, island: &str) -> String {
 "#,
         default = night.id(),
         sea = linear_hex(night.map().water),
-        preloads = preloads(assets),
+        preloads = preloads(assets, view),
+        snippets = snippet_list(assets),
         fonts = font_preloads(),
         faces = font_faces(),
         themes = theme_css(),
@@ -592,6 +698,7 @@ fn page(assets: &Assets, island: &str) -> String {
         markup = shell_markup(),
         placeholder = placeholder_script(),
         pick = theme_script(),
+        gpu = gpu_probe_script(),
         atlas = assets.atlas,
         basemap = assets.basemap,
         load = loader(assets),
@@ -608,12 +715,14 @@ mod tests {
             wasm: "/app/app_bg.e5169eb700000000.wasm".into(),
             atlas: "/data/atlas.0123456789abcdef.bin".into(),
             basemap: "/data/basemap.fedcba9876543210.bin".into(),
+            snippets: vec!["/app/snippets/rune-ec7d7e57e0c90cfe/src/platform/web/bridge.js".into()],
+            world_root: Some("/3d/k/root.00112233aabbccdd.bin".into()),
         }
     }
 
     #[test]
     fn the_page_mounts_the_app_with_its_hashed_assets() {
-        let html = page(&assets(), "<svg id=\"isl\"></svg>");
+        let html = page(&assets(), "<svg id=\"isl\"></svg>", View::Map);
         assert!(html.contains(r#"<div id="atlas" data-route="" data-atlas="/data/atlas.0123456789abcdef.bin" data-basemap="/data/basemap.fedcba9876543210.bin"></div>"#));
         assert!(html.contains("import init from '/app/app.84fa2b1d00000000.js'"));
         assert!(html.contains(r#"<link rel="preload" href="/app/app_bg.e5169eb700000000.wasm" as="fetch" type="application/wasm" crossorigin fetchpriority="high">"#));
@@ -633,6 +742,24 @@ mod tests {
         // The first paint's header is the app's: the wordmark, the field and the position plate.
         assert!(html.contains("<span>Leonida Atlas</span>"));
         assert!(html.contains(r#"<div class="me"><svg"#));
+        // The adapter is asked for while the page parses, before the app starts, and a hardware
+        // one starts the app on the GPU instead of Rune's CPU first frame.
+        let probe = html.find("globalThis.atlasGpu=").expect("the GPU probe");
+        assert!(probe < html.find("</head>").unwrap());
+        assert!(html.contains("const gpu=await globalThis.atlasGpu;if(gpu&&globalThis.RUNE_CPU_FIRST===undefined)globalThis.RUNE_CPU_FIRST='off';"));
+        assert!(html.find("RUNE_CPU_FIRST='off'").unwrap() < html.find("await init(").unwrap());
+        // The placeholder panel goes at the app's first frame; the island waits for the map.
+        assert!(html.contains("#shell.up>:not(#isl){display:none}"));
+        assert!(html.contains("if(seen.has(shown)){const s=document.getElementById('shell');if(s)s.classList.add('up');if(seen.has('atlas-map'))soon()}"));
+        // The world's page preloads its manifest instead of the basemap, and has no island.
+        let world = page(&assets(), "<svg id=\"isl\"></svg>", View::World);
+        assert!(world.contains(r#"<link rel="preload" href="/3d/world.json" as="fetch" crossorigin fetchpriority="high">"#));
+        assert!(world.contains(
+            r#"<link rel="preload" href="/3d/k/root.00112233aabbccdd.bin" as="fetch" crossorigin>"#
+        ));
+        assert!(!world.contains(r#"<link rel="preload" href="/data/basemap."#));
+        assert!(!world.contains(r#"<svg id="isl">"#));
+        assert!(world.contains(r#"data-basemap="/data/basemap.fedcba9876543210.bin""#));
         // Deep links name their list or answer before the app draws.
         assert!(html.contains(r#""vehicles":"Vehicles""#));
         assert!(html.contains(r#""plan":"Plan by chapter""#));
@@ -666,6 +793,22 @@ mod tests {
             js
         );
         let _ = std::fs::remove_dir_all(&dist);
+    }
+
+    #[test]
+    fn snippet_imports_are_read_from_the_app_script() {
+        let source = r#"import{a as b}from"./snippets/rune-ec7d7e57e0c90cfe/src/web/bridge.js";import{c}from'./snippets/rune-gpu-31d0099a100a2399/hot.js';import{d}from"./snippets/rune-ec7d7e57e0c90cfe/src/web/bridge.js";"#;
+        assert_eq!(
+            snippet_imports(source),
+            vec![
+                "/app/snippets/rune-ec7d7e57e0c90cfe/src/web/bridge.js",
+                "/app/snippets/rune-gpu-31d0099a100a2399/hot.js",
+            ]
+        );
+        let html = page(&assets(), "", View::Map);
+        assert!(html.contains(
+            "<!-- snippets: /app/snippets/rune-ec7d7e57e0c90cfe/src/platform/web/bridge.js -->"
+        ));
     }
 
     #[test]

@@ -186,10 +186,18 @@ mod load {
         let basemap_url =
             platform::mount_data("basemap").unwrap_or_else(|| crate::BASEMAP_URL.into());
         let bundle_url = platform::mount_data("atlas").unwrap_or_else(|| crate::BUNDLE_URL.into());
-        js_sys::futures::spawn_local(async move {
+        let world = matches!(
+            crate::first_route(&platform::href()),
+            crate::route::Route::World { .. }
+        );
+        let basemap = async move {
             match platform::fetch_bytes(&basemap_url).await {
                 Ok(bytes) => {
                     platform::mark("basemap-fetched");
+                    // Landing the basemap (shores, roofs, upload) takes a few hundred
+                    // milliseconds on a phone; the panel's first frame comes first, over the
+                    // shell's island, and the map follows it.
+                    platform::first_frame().await;
                     map.update(move |s: &mut State, _| {
                         s.land_basemap(&bytes);
                         // The shell page lifts its island once the map has drawn this.
@@ -198,29 +206,57 @@ mod load {
                 }
                 Err(e) => platform::log(&format!("basemap: {e}")),
             }
-        });
+        };
+        // The 3D world's first view draws no map: its tiles and the places go first, and the
+        // basemap (for the way back to the map) follows them.
+        let later = if world {
+            Some(basemap)
+        } else {
+            js_sys::futures::spawn_local(basemap);
+            None
+        };
         js_sys::futures::spawn_local(async move {
             match bundle(&bundle_url).await {
-                Ok(atlas) => handle.update(move |s: &mut State, _| {
-                    s.land(atlas);
-                    platform::mark("atlas-interactive");
-                }),
+                Ok(atlas) => {
+                    handle.update(move |s: &mut State, _| {
+                        s.land(atlas);
+                        platform::mark("atlas-interactive");
+                    });
+                    // What the first view does not read (the road index for routes and tours)
+                    // is built once the page is idle, before anyone asks for a route.
+                    platform::idle().await;
+                    handle.update_if(|s: &mut State, _| {
+                        if let Some(atlas) = &s.atlas {
+                            atlas.warm();
+                        }
+                        false
+                    });
+                }
                 Err(e) => handle.update(move |s: &mut State, _| s.fail(e)),
+            }
+            if let Some(basemap) = later {
+                basemap.await;
             }
             platform::drop_legacy_cache();
         });
     }
 
+    /// Fetches and decodes the bundle in steps, each its own task, so input that arrives
+    /// meanwhile is answered between them rather than after one long one.
     #[cfg(target_arch = "wasm32")]
     async fn bundle(url: &str) -> Result<atlas_core::Atlas, String> {
         use crate::platform;
         let bytes = platform::fetch_bytes(url).await?;
         platform::mark("atlas-fetched");
-        // The bundle usually arrives before the GPU is up; decoding it then would hold the
-        // map's first frame back. The places land a moment after the island instead.
+        // The bundle can arrive before the first frame is up; decoding it then would hold that
+        // frame back. The places land a moment after the island instead.
         platform::first_frame().await;
-        let atlas = atlas_core::Atlas::from_bytes(&bytes).map_err(|e| e.to_string())?;
+        let bundle = atlas_core::Bundle::decode(&bytes).map_err(|e| e.to_string())?;
+        drop(bytes);
+        platform::next_task().await;
+        let atlas = atlas_core::Atlas::from_bundle_deferred(bundle);
         platform::mark("atlas-decoded");
+        platform::next_task().await;
         Ok(atlas)
     }
 

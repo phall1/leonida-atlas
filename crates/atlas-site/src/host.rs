@@ -75,6 +75,8 @@ fn asset_rules() -> Vec<Rule> {
         rule("/app/app.*.js", &[IMMUTABLE]),
         rule("/app/app_bg.*.wasm", &[IMMUTABLE]),
         rule("/icons/*", &["Cache-Control: public, max-age=86400"]),
+        // The app's service worker (atlas-shell): browsers check it for updates on every visit.
+        rule("/sw.js", &["Cache-Control: no-cache"]),
         rule(
             "/manifest.webmanifest",
             &[
